@@ -1,6 +1,6 @@
 # ADR-0013: Layout history file format
 
-**Status:** Proposed
+**Status:** Accepted (Henry, 2026-11-20)
 **Date:** 2026-11-20
 **Deciders:** Henry
 
@@ -58,6 +58,6 @@ Counts at intersections with no events get `layout_history_known = false` and `c
 
 ## Action items
 
-1. [ ] Henry: review and accept or amend this ADR.
+1. [x] Henry: review and accept or amend this ADR. Accepted 2026-11-20.
 2. [ ] Write the pydantic model and the validation in `build` (issue #7).
 3. [ ] Enter the Eglinton Crosstown events in the Study Area, with sources (issue #7).
