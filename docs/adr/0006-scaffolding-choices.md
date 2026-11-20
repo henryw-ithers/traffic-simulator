@@ -1,6 +1,6 @@
 # ADR-0006: Scaffolding choices — workspace layout, bindings, packaging, CI
 
-**Status:** Accepted (Henry, 2026-07-06, after the CI matrix went green on both OSes)
+**Status:** Superseded by [ADR-0009](0009-simulator-sumo.md) (2026-11-19). Previously accepted 2026-07-06.
 **Date:** 2026-07-06
 **Deciders:** Henry
 

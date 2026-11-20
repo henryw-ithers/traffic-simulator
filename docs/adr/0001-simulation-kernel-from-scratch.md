@@ -1,6 +1,6 @@
 # ADR-0001: Build the simulation kernel from scratch instead of adopting an existing traffic simulation engine
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0008](0008-project-direction.md) and [ADR-0009](0009-simulator-sumo.md) (2026-11-19). Previously accepted 2026-07-06.
 **Date:** 2026-07-06
 **Deciders:** Henry
 

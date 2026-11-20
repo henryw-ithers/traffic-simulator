@@ -1,67 +1,72 @@
 # AGENTS.md
 
-Guidance for AI coding agents (and contributors) working in this repository.
+Guidance for AI coding agents and contributors working in this repository.
 
 ## Project status
 
-Scaffolded, pre-simulation. `/core` (Cargo workspace: `sim-kernel` + `traffic-sim-kernel` PyO3 bindings), `/python` (`traffic_sim` package), and CI (Ubuntu + Windows, determinism harness stub) exist — see [ADR-0006](docs/adr/0006-scaffolding-choices.md) — but the kernel is a stub with no simulation logic. The next milestones are the network and demand file formats (ADR-0003/0005) and the first real kernel state. Do not scaffold further code speculatively; confirm scope against [Initial project scope (v0.1)](README.md#initial-project-scope-v01) in the README first.
+The project was redirected in November 2026 ([ADR-0008](docs/adr/0008-project-direction.md)). It is now a Toronto data and machine-learning portfolio project that uses SUMO as its simulator ([ADR-0009](docs/adr/0009-simulator-sumo.md)). ADRs 0001 to 0007 are superseded and kept for history only; don't follow them.
+
+The `/core` Rust kernel is being retired. Until it is removed (ADR-0009, action item 2) it still builds, but don't extend it. The current milestone is the data pipeline (milestone 1 in ADR-0008).
 
 ## Scope discipline
 
-This project has a large long-term vision (transit, ML, natural language interface) documented in the README, but v0.1 is deliberately narrow: one road corridor, cars only, one scenario comparison, no AI. When implementing:
+Work toward the current milestone in ADR-0008. Its list of milestones runs: data pipeline, Volume Model, SUMO Simulation Area, Learned Controller, Sensing Levels, then aspirations.
 
-- Default to v0.1 scope unless the user explicitly asks for later-phase work (transit modes, optimization, ML, NLP interface).
-- Don't add abstractions or generality "for later phases" that aren't needed by the task at hand — the roadmap phases are not yet designed in detail and premature generalization will likely guess wrong.
+- Don't start later-milestone work unless Henry asks for it.
+- Don't add abstractions, options or generality "for later". The aspirations list is not a design target.
 
-## Architecture (see README for full detail)
+## Vocabulary
 
-- **`/core`** — Rust workspace. The simulation kernel (agent/vehicle state, car-following, lane-changing, signal logic) lives here, built from scratch. Exposed to Python via PyO3/maturin bindings.
-- **`/python`** — Python package. Data import (OSM/GTFS/census), demand modeling, scenario engine, evaluation/metrics, visualization. Calls into the Rust kernel through the compiled bindings; does not reimplement simulation physics.
-- **`/data`** — gitignored. Never commit raw or derived datasets here; fetch them via documented scripts.
-- **`/docs`** — architecture decision records, validation methodology, data source/licensing notes.
+Read [GLOSSARY.md](GLOSSARY.md) before naming anything. Use its terms in code, tests, issues and docs (Study Area, Simulation Area, Volume Model, Baseline Controller, Learned Controller, Sensing Level, Vehicle Delay, Experiment), and avoid the synonyms it lists.
 
-## Conventions (apply once code exists)
+## Architecture
 
-- **Rust**: format with `rustfmt`, lint with `clippy` (CI denies warnings). Prefer explicit, readable code over clever generics in the simulation loop — this code needs to be auditable, per the project's transparency principle.
-- **Python**: format/lint with `ruff`/`black`, type-hint public functions. Prefer `dataclasses`/`pydantic` models for scenario and config schemas over loose dicts.
-- **Scenarios** are data (YAML/JSON), not code — don't implement a new scenario as a hardcoded branch in simulation logic; it should be expressible as a graph mutation + demand override loaded from a scenario file.
-- **Reproducibility**: any stochastic behavior must take an explicit seed; don't rely on unseeded global RNG state.
-- **Signal control is a swappable policy, never baked into signal state handling** — AI signal control over a networked sensor grid is a core project goal (see ADR-0002's 2026-07-06 amendment). Don't write signal logic that assumes fixed-time plans structurally.
-- **Toronto is the reference city, never a core assumption** — porting to other cities is a stated long-term goal (README "Beyond Toronto"). City-specific logic (municipal data-source URLs/schemas, local identifiers like PX signal numbers, corridor definitions) belongs in importer/adapter modules and data files, never in the kernel, file formats, scenario vocabulary, or evaluation logic. Litmus test when touching core code: "would this line change for Montreal?" — if yes, it's in the wrong layer. This is a *boundary* discipline, not license to build multi-city features now (see scope discipline above).
-- Don't commit datasets, credentials, or `.env` files.
+- `/python`: the `traffic_sim` package. Data pipeline, Volume Model, SUMO network and demand builds, controllers, experiments and evaluation.
+- SUMO, installed from PyPI and driven through `libsumo` or TraCI. Use it unmodified; don't reimplement simulation physics.
+- `/data`: gitignored. Raw downloads and derived Parquet files. Never commit data.
+- `/docs`: ADRs, validation methodology, data sources and licensing, result write-ups in `docs/results/`.
 
-## Before recommending a build vs. reuse shortcut
+## Conventions
 
-The project has deliberately chosen to build the simulation kernel from scratch rather than adopt an existing engine (e.g. SUMO/MATSim), for two reasons: (1) transparency/ownership of the model, and (2) architectural freedom to add arbitrary new infrastructure/mode/behavior types as first-class citizens, which existing engines' data models and extension points weren't designed for — see README's "[Why build the simulation kernel from scratch](README.md#why-build-the-simulation-kernel-from-scratch)" and [ADR-0001](docs/adr/0001-simulation-kernel-from-scratch.md). Because of reason (2), the kernel's core abstractions (road/lane/signal/mode/zone) must be designed for extensibility from the start — don't hardcode assumptions that only the currently-known set of infrastructure/mode types will ever exist. Don't suggest replacing the kernel with an existing simulator; using an existing engine as an *external validation reference* is fine and encouraged.
+- Python: format and lint with `ruff` and `black`, and type-hint public functions. Use `pydantic` or `dataclasses` for configs, not loose dicts.
+- Data: DuckDB and Parquet, in the raw, staged and marts stages from [ADR-0010](docs/adr/0010-data-platform.md). Every derived table records its source datasets and download dates.
+- Reproducibility: every result comes from an Experiment file ([ADR-0012](docs/adr/0012-experiments.md)). All randomness takes an explicit seed, including SUMO's `--seed`, NumPy `Generator`s, LightGBM and RL libraries.
+- Signal control: the Baseline Controller and Learned Controllers must be interchangeable behind one interface, so an Experiment can swap them without other code changes.
+- Toronto-specific identifiers and schemas (PX numbers, Centreline IDs, City dataset fields) are fine anywhere. The project covers Toronto only.
+- Study Area and Simulation Area boundaries live in data files, not in code.
+- Don't commit datasets, credentials or `.env` files. Google Maps data is never stored in the repo or used for training (see [data-sources.md](docs/data-sources.md)).
 
-## Architecture decisions require the user's sign-off
+## Architecture decisions require Henry's sign-off
 
-Henry (the project owner) wants to be included as a decider on every architecture decision — language/framework choices, storage choices, module boundaries, external dependencies, data formats, etc. Concretely:
+Henry decides every architecture question: language and framework, storage, external dependencies, data formats and module boundaries.
 
-- Don't unilaterally pick or change an architectural approach and present it as settled. Propose options with trade-offs and get explicit agreement first.
-- Every non-trivial architecture decision should be captured as an ADR in `docs/adr/` (numbered sequentially, e.g. `0002-*.md`), following the format used in [ADR-0001](docs/adr/0001-simulation-kernel-from-scratch.md), with Henry listed under **Deciders**.
-- If you're an agent picking up a task that implies an architectural choice not yet covered by an existing ADR, stop and ask rather than deciding silently.
+- Don't pick or change an architectural approach on your own and present it as settled. Propose options with trade-offs and get agreement first.
+- Record non-trivial decisions as ADRs in `docs/adr/`, numbered sequentially, in the format of ADR-0008 onward, with Henry under **Deciders**. Agents write them as Proposed; only Henry accepts them. See [docs/agents/domain.md](docs/agents/domain.md).
+- If a task implies an architectural choice that no accepted ADR covers, stop and ask.
 
 ## Commands
 
-Rust (run from `core/`):
+Python, from the repo root inside a virtual environment:
 
 ```bash
-cargo test --workspace                                # all tests incl. determinism harness
-cargo fmt --check                                     # formatting (CI-enforced)
-cargo clippy --workspace --all-targets -- -D warnings # lint (CI-enforced)
-```
-
-Python (run from the repo root, inside a venv):
-
-```bash
-pip install -e "python[dev]"    # traffic_sim + pytest/ruff/black/maturin
-pip install ./core/bindings     # build + install the compiled kernel (maturin)
-pytest python/tests             # tests incl. determinism harness stub
+pip install -e "python[dev]"    # traffic_sim plus pytest, ruff, black
+pytest python/tests
 ruff check python
 black --check python
 ```
 
-Rust-edit loop for the bindings: `maturin develop --manifest-path core/bindings/Cargo.toml`.
+ADR-0009 moves the project to `uv` and adds SUMO from PyPI; this section changes when that lands. Until `/core` is removed, CI also runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` from `core/`.
 
-The kernel is intentionally not a declared pip dependency of `traffic_sim` while unpublished; `traffic_sim.kernel` raises a clear install hint if the extension is missing, and kernel-dependent tests skip. CI (`.github/workflows/ci.yml`) runs everything above on Ubuntu and Windows and fails if the kernel extension fails to import.
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues for `henryw-ithers/traffic-simulator`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain.md`.

@@ -1,6 +1,6 @@
 # ADR-0004: Scenario definition format — typed operation vocabulary in layerable YAML, with scenario/experiment separation and Python authoring tools
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0012](0012-experiments.md) (2026-11-19). Previously accepted 2026-07-06.
 **Date:** 2026-07-06
 **Deciders:** Henry
 

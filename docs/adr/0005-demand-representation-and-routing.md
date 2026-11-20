@@ -1,6 +1,6 @@
 # ADR-0005: Demand representation and routing locus — trip-list demand format with count-generated v0.1 content; routing in Python, kernel follows given paths
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0011](0011-volume-model-and-demand.md) (2026-11-19). Previously accepted 2026-07-06.
 **Date:** 2026-07-06
 **Deciders:** Henry
 

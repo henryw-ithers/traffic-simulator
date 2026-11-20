@@ -1,79 +1,66 @@
-# Validation & Calibration Methodology
+# Validation
 
-**Status:** Methodology accepted; numeric thresholds provisional until real corridor data is inspected (marked TBD).
-**Last updated:** 2026-07-06
+**Last updated:** 2026-11-19, rewritten for [ADR-0008](adr/0008-project-direction.md)
 
-The project's credibility rests on one claim: the simulator reproduces observed reality before it is used to evaluate anything hypothetical. This document defines what that claim means, how it is tested, and what "good enough to trust" is.
+This document says how the project checks its results. The standard is that of a portfolio project: every result is reproducible and states its limits. It does not aim to support policy decisions.
 
-## Three distinct activities (never conflate them)
+## Three kinds of checking
 
-1. **Verification** — is the code correct? Does the kernel do what its model says it does (no bugs)? Covered by unit tests, property tests, the determinism harness (ADR-0003: same seed + platform ⇒ byte-identical), and cross-checks against an independent engine.
-2. **Calibration** — tuning model parameters (car-following parameters, lane-change aggressiveness, signal compliance, etc.) so simulated output matches observed reality on the focus corridor.
-3. **Validation** — testing the *calibrated* model against observations it was **not** tuned on. Only validation earns trust; calibration alone proves nothing (enough free parameters can fit anything).
+1. Verification asks whether the code does what it is meant to. Tests, determinism checks and sanity checks cover it.
+2. Calibration tunes parameters so the model matches observations, for example SUMO's car-following parameters against Turning Movement Counts.
+3. Validation tests the tuned model against observations it was not tuned on. Only validation shows that a model generalizes.
 
-## The consistency-check trap (ADR-0005 obligation)
+## Volume Model
 
-v0.1 demand is *generated from* turning movement counts (boundary inflows + turning proportions, per [ADR-0005](adr/0005-demand-representation-and-routing.md)). Therefore:
+The Volume Model is supervised ML, so its evaluation follows standard ML practice ([ADR-0011](adr/0011-volume-model-and-demand.md)).
 
-> **Reproducing turning counts is a consistency check, not validation.** It confirms the demand generator and kernel don't lose or invent vehicles — necessary, but circular. True validation must come from observations that played no role in generating demand: travel times, queue lengths, saturation behavior.
+- Training uses TMCs from the whole city. Evaluation uses only the Study Area.
+- Two held-out test sets: intersections the model never saw in training, and time periods it never saw. Both are fixed and recorded before any tuning, and neither is used to choose models or features.
+- Metrics: mean absolute error, the share of predictions with GEH under 5, and coverage of the uncertainty band (how often the true count falls inside it).
+- Every model is compared with the historical-average baseline. A model that doesn't beat the baseline is not reported as an improvement.
 
-Any report of calibration quality must label each comparison as *consistency* or *validation*. Conflating them is the fastest way to fool ourselves.
+If a model is changed after looking at test results, the test set has been used for tuning. The write-up must say so, or the split must be redrawn.
 
-## Verification gates (pre-calibration)
+## Simulation
 
-These must pass before calibration is even attempted:
+### Verification gates
 
-- **Determinism:** same seed + network + demand ⇒ byte-identical results on the same platform/binary, in CI from the first runnable kernel (ADR-0003).
-- **Conservation:** every vehicle that enters either exits or is still present at sim end; no creation/loss. Exact, not statistical.
-- **Physical sanity:** no negative speeds, no overlapping vehicles on a lane, no teleports; speeds bounded by limits + model parameters.
-- **Cross-engine sanity check (ADR-0001):** run the same OSM extract through SUMO with comparable demand; corridor-level travel times and throughput should agree within order-of-agreement bounds (provisionally ±20% — this is a *bug detector*, not a validation standard; SUMO is not ground truth).
+These must pass before calibration starts:
 
-## Calibration targets & acceptance criteria (v0.1)
+- Determinism: the same SUMO version, network, demand and seed give identical output. CI checks this.
+- Conservation: every vehicle that enters either leaves or is still in the network at the end. SUMO's teleports (vehicles it removes when stuck) are counted and reported, and a run with many teleports is treated as broken.
+- Signal programs: the Baseline Controller's phases match the City's published timing for each signal.
 
-Standards below follow common traffic-engineering practice (UK DMRB/TAG conventions), provisional until corridor data is inspected.
+### Calibration against TMCs
 
-| Quantity | Test | Acceptance (provisional) | Type |
-|---|---|---|---|
-| Link/turning flows | GEH statistic per count location, per time period | GEH < 5 for ≥ 85% of locations; no location > 10 | **Consistency** (v0.1 demand derives from these) |
-| Corridor travel times | Simulated vs observed end-to-end and segment times, by period (AM/PM/off-peak) | Within ±15% or ±1 minute (whichever larger) for ≥ 85% of routes | **Validation** |
-| Queue lengths | Simulated vs observed max/average queues at key approaches (esp. Allen/Eglinton) | Order-of-magnitude + pattern agreement (which approaches queue, when); numeric threshold TBD after data inspection | **Validation** |
-| Bottleneck behavior | Onset/dissipation timing of congestion at Allen/Eglinton | Congestion appears/clears within TBD minutes of observed | **Validation** |
+Simulated turning flows are compared with TMCs using the GEH statistic:
 
-**GEH reference:** GEH = √(2(m−c)²/(m+c)), m = modeled hourly flow, c = counted hourly flow. Standard in traffic engineering because it tolerates proportionally more error on low flows.
+GEH = √(2(m − c)² / (m + c)), where m is the modelled hourly flow and c is the counted hourly flow.
 
-## Stochastic discipline
+The target is GEH under 5 for at least 85% of movements, with none above 10.
 
-- Results are **distributions, not single runs**: every reported metric comes from N seeded replications (provisionally N = 10) with mean and spread. A comparison ("scenario A vs B") is made on distributions with identical seed sets (per ADR-0004's experiment files, which pin seeds).
-- Calibration is judged on the ensemble, not a lucky seed.
+The demand comes from the same TMCs (directly, or through the Volume Model trained on them), so meeting this target is a consistency check, not validation. It shows that demand generation and the simulation don't lose or invent vehicles.
 
-## Hold-out discipline
+### Validation (optional)
 
-- Independent observations (travel times, queues) are split: a **calibration set** (tune against) and a **validation set** (never tuned against; e.g. hold out time periods or days). The split is declared *before* tuning begins and recorded in the experiment files.
-- If validation fails, the model changes and re-validation uses fresh or re-split data — iterating against the validation set until it passes converts it into a calibration set.
+Independent observations would make the simulation results stronger, but they are optional under ADR-0008:
 
-## Transparency of assumptions
+- floating-car GPS runs through the Simulation Area;
+- queue observations at key approaches, from video or City traffic cameras;
+- midblock speed counts from Toronto Open Data, as spot checks on link speeds;
+- Google travel times, as a private sanity check only (see [data-sources.md](data-sources.md)).
 
-- Every calibrated parameter (car-following constants, reaction times, compliance rates) lives in **versioned config, never hardcoded** — a calibration result is a config artifact, referenced by experiment files like any other input.
-- The chosen car-following model (IDM vs. Krauss vs. other — to be decided at implementation) is documented with its equations and the rationale, as a visible assumption.
+Without them, write-ups say plainly that the simulation is calibrated, not validated.
 
-## Data needed (v0.1 corridor) — availability confirmed 2026-07-06 (see [data-sources.md](data-sources.md))
+## Comparing controllers
 
-| Need | Candidate source | Status |
-|---|---|---|
-| Turning movement counts (demand input + consistency) | City of Toronto Open Data (turning movement counts) | **FOUND** — every key corridor junction has a recent 14-h count (Allen/Eglinton W+E 2026-03-24; others 2025–2026); supports a 2025–2026 baseline year |
-| Travel times (validation) | City of Toronto travel time studies; Bluetooth/WiFi sensor data if published; otherwise floating-car runs | **GAP CONFIRMED** — the only public source (Travel Times – Bluetooth) is 2014–2017, dormant, and from the Crosstown-construction era, so it can't validate a 2025–2026 baseline; primary mitigation is floating-car GPS runs (protocol to be defined), with licensed probe data as the paid alternative and midblock speed counts as weak spot checks |
-| Signal timing **and controller type** (input, not target) | City of Toronto signal timing data / FOI if needed | **FOUND** — no FOI needed: Traffic Signal Timing (rolling 7-day TransSuite phasing; archive windows we care about) + Traffic Signals Tabular (`CONTROL_MODE` per intersection). Finding: key corridor junctions are predominantly **semi-actuated** (Eglinton/Allen = SA1/SAV; only Dufferin/Eglinton and Bathurst/Bloor are fixed-time) — the actuated policy (ADR-0002 amendment) **moves up the schedule** |
-| Queue observations (validation) | May require manual observation/video at Allen/Eglinton if no dataset exists | **MISSING (confirmed)** — no portal dataset; manual observation/video fallback stands |
+- The headline measure is average Vehicle Delay across the Simulation Area. Worst-approach delay, maximum queue and throughput are reported with it.
+- Every comparison runs the Baseline Controller and the Learned Controller over the same seed set (provisionally 10 seeds) and the same demand samples, and reports means with spread.
+- A Learned Controller is evaluated on seeds and demand samples it did not train on.
 
-**Open risk (updated 2026-07-06):** the travel-time gap is confirmed for a modern baseline. Unless floating-car runs (or paid probe data) materialize, validation degrades to queue-pattern plausibility plus midblock speed spot checks — acceptable for a first milestone but must be stated honestly in any result. Secondary consequence: because the corridor's key signals are semi-actuated, a fixed-time-only signal model may not reproduce baseline behavior; the vehicle-actuated policy is likely needed for calibration, not merely optional.
+## Limitations every write-up states
 
-## What "v0.1 is calibrated" means (exit criteria)
-
-All of:
-1. All verification gates pass in CI.
-2. Consistency: GEH criterion met on turning counts.
-3. Validation: travel-time criterion met on held-out observations (or, if travel-time data proves unavailable, the documented fallback with the limitation stated).
-4. Queue/bottleneck pattern agreement at Allen/Eglinton.
-5. All calibrated parameters committed as versioned config with the calibration experiment file that produced them.
-
-Only after these hold do scenario comparisons (baseline vs. turning lane) carry weight.
+- Routes are fixed for a run, so the simulation can't show drivers changing route in response to better or worse signals.
+- Most TMCs are a single weekday, so day-to-day variation comes from the Volume Model's uncertainty, not from repeated observations.
+- Car-following and lane changing use SUMO's built-in models with calibrated parameters.
+- Whether the simulation was validated against independent data, and if so which.

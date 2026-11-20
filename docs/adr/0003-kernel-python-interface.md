@@ -1,6 +1,6 @@
 # ADR-0003: Kernel ↔ Python interface — batch-run API over step()-structured internals, columnar data transfer, Python-built network via a defined format
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0009](0009-simulator-sumo.md) (2026-11-19). Previously accepted 2026-07-06.
 **Date:** 2026-07-06
 **Deciders:** Henry
 

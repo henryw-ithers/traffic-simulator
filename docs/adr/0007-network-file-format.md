@@ -1,6 +1,6 @@
 # ADR-0007: v0.1 network file format — lane-level logical schema, readable stable IDs, columnar container
 
-**Status:** Accepted (Henry, 2026-07-06 review) — schema, IDs, and versioning as proposed; container **amended during review** from the originally proposed canonical JSON to columnar-first (Parquet bundle)
+**Status:** Superseded by [ADR-0009](0009-simulator-sumo.md) (2026-11-19). Previously accepted 2026-07-06.
 **Date:** 2026-07-06
 **Deciders:** Henry
 

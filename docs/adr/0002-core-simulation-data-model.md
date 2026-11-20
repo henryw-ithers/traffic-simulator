@@ -1,6 +1,6 @@
 # ADR-0002: Core simulation data model — ECS entities on a lane-level, unified multi-modal graph
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0009](0009-simulator-sumo.md) (2026-11-19). Previously accepted 2026-07-06.
 **Date:** 2026-07-06
 **Deciders:** Henry
 
