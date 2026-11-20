@@ -32,8 +32,7 @@ def build_signals_mart(
 ) -> Path:
     """Signals with an in-Study-Area flag."""
     out = marts_dir / "signals.parquet"
-    con.execute(
-        f"""
+    con.execute(f"""
         COPY (
             SELECT
                 px,
@@ -45,6 +44,5 @@ def build_signals_mart(
             FROM read_parquet({sql_string(staged_dir / "signals.parquet")})
             ORDER BY px
         ) TO {sql_string(out)} (FORMAT parquet)
-        """
-    )
+        """)
     return out

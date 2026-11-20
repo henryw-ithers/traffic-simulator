@@ -70,9 +70,7 @@ def signal_row(
             "GEO_ID": "11075761",
             "NODE_ID": "13466793",
             "LPI_COMMENT": comment,
-            "geometry": json.dumps(
-                {"coordinates": [[lon, lat]], "type": "MultiPoint"}
-            ),
+            "geometry": json.dumps({"coordinates": [[lon, lat]], "type": "MultiPoint"}),
         }
     )
     return row
@@ -124,14 +122,12 @@ def query(sql: str) -> list[tuple]:
 
 
 def test_staged_signals_are_typed(built: Path) -> None:
-    rows = query(
-        f"""
+    rows = query(f"""
         SELECT px, signal_system, control_mode,
                round(ST_X(location), 2), round(ST_Y(location), 2)
         FROM '{built / "staged" / "signals.parquet"}'
         ORDER BY px
-        """
-    )
+        """)
     assert rows == [
         (2, "TransSuite", "SA1", -79.37, 43.65),
         (450, "SCOOT", "FT", -79.35, 43.69),
@@ -140,24 +136,20 @@ def test_staged_signals_are_typed(built: Path) -> None:
 
 
 def test_signals_mart_flags_study_area(built: Path) -> None:
-    rows = query(
-        f"""
+    rows = query(f"""
         SELECT px, in_study_area
         FROM '{built / "marts" / "signals.parquet"}'
         ORDER BY px
-        """
-    )
+        """)
     assert rows == [(2, True), (450, True), (3000, False)]
 
 
 @pytest.mark.parametrize("table", ["staged", "marts"])
 def test_tables_record_provenance(built: Path, table: str) -> None:
-    rows = query(
-        f"""
+    rows = query(f"""
         SELECT DISTINCT unnest(provenance, recursive := true)
         FROM '{built / table / "signals.parquet"}'
-        """
-    )
+        """)
     assert rows == [("traffic-signals-tabular", date(2026, 11, 20))]
 
 
@@ -172,13 +164,11 @@ def test_default_study_area_is_the_committed_file(tmp_path: Path) -> None:
         ],
     )
     build(raw_dir, tmp_path / "out")
-    rows = query(
-        f"""
+    rows = query(f"""
         SELECT px, in_study_area
         FROM '{tmp_path / "out" / "marts" / "signals.parquet"}'
         ORDER BY px
-        """
-    )
+        """)
     assert rows == [(101, True), (124, False), (200, False)]
 
 

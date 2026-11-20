@@ -66,14 +66,15 @@ SIGNALS_COLUMNS = [
 ]
 
 
-def stage_signals(con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path) -> Path:
+def stage_signals(
+    con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path
+) -> Path:
     """Traffic Signals Tabular, one row per signal, keyed by PX number."""
     raw = latest(raw_dir, TRAFFIC_SIGNALS, SIGNALS_CSV)
     relation = read_csv_sql(raw.path)
     require_columns(con, raw, relation, SIGNALS_COLUMNS)
     out = staged_dir / "signals.parquet"
-    con.execute(
-        f"""
+    con.execute(f"""
         COPY (
             SELECT
                 CAST(PX AS INTEGER) AS px,
@@ -92,6 +93,5 @@ def stage_signals(con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Pat
             FROM {relation}
             ORDER BY px
         ) TO {sql_string(out)} (FORMAT parquet)
-        """
-    )
+        """)
     return out

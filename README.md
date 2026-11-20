@@ -73,7 +73,7 @@ An earlier version of the project, with a simulation kernel written from scratch
 
 ## Getting started
 
-There's nothing to run end to end yet. Install [uv](https://docs.astral.sh/uv/), then:
+Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
 cd python
@@ -81,7 +81,16 @@ uv sync --all-extras    # Python 3.12, dev tools, data stack and SUMO 1.28
 uv run pytest           # includes a check that SUMO runs deterministically
 ```
 
-The data fetch scripts are described in [docs/data-sources.md](docs/data-sources.md).
+The data pipeline is two commands:
+
+```bash
+uv run traffic-sim fetch    # download raw files into /data/raw/<source>/<download date>/
+uv run traffic-sim build    # build /data/staged/*.parquet and /data/marts/*.parquet
+```
+
+`fetch` skips files already downloaded; `--force` downloads them again under today's date. `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. Both commands take `--help`.
+
+The pipeline currently covers Traffic Signals Tabular. The remaining reconnaissance scripts are described in [docs/data-sources.md](docs/data-sources.md).
 
 ## Documentation
 

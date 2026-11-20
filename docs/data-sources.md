@@ -10,6 +10,8 @@ The current fetch scripts still use the old corridor's bounding box, `(-79.475, 
 ```bash
 cd python
 uv sync --all-extras
+uv run traffic-sim fetch                            # → /data/raw/ (pipeline sources)
+uv run traffic-sim build                            # → /data/staged/, /data/marts/
 uv run python scripts/fetch_corridor_osm.py         # → /data/osm/
 uv run python scripts/fetch_toronto_open_data.py    # → /data/open/
 uv run python scripts/audit_osm_lanes.py            # → docs/osm-lane-audit.md
@@ -55,7 +57,7 @@ Counts taken before a junction's current layout was built describe a different r
 
 ## Signals
 
-[Traffic Signals Tabular](https://open.toronto.ca/dataset/traffic-signals-tabular/) lists about 2,550 signals with their PX number, signal system (`SIGNALSYSTEM`) and control mode (`CONTROL_MODE`), plus a data dictionary.
+[Traffic Signals Tabular](https://open.toronto.ca/dataset/traffic-signals-tabular/) lists about 2,550 signals with their PX number, signal system (`SIGNALSYSTEM`) and control mode (`CONTROL_MODE`), plus a data dictionary. `traffic-sim fetch` downloads the `- 4326.csv` file resource (`aeda8fd7-e1d6-4d34-b62a-a7d6be10cc96`) and the readme (`8098ddfa-ec61-4c23-afd7-76830be73e4e`) to `/data/raw/traffic-signals-tabular/<download date>/`. The file CSV is used rather than the datastore dump because the dump has embedded newlines that DuckDB's strict CSV parser rejects. The readme (last updated 2022) is out of date: it doesn't document the `SCATS` signal system or the `SA1`, `FA`, `PA - MPS` and `PA - IPS` control modes found in the data. `traffic-sim build` writes `staged/signals.parquet` and `marts/signals.parquet`, which flags each signal as inside or outside the Study Area.
 
 [Traffic Signal Timing](https://open.toronto.ca/dataset/traffic-signal-timing/), refreshed daily, gives phasing and intervals for the past 7 days at about 2,300 TransSuite signals. It excludes SCOOT and SCATS adaptive signals. The portal keeps only 7 days, so `fetch_toronto_open_data.py` saves a dated snapshot on every run under `/data/open/signal_timing/`. Run it at least weekly and back up the snapshots.
 

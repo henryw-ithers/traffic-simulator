@@ -12,6 +12,9 @@ dependencies = [
     "duckdb>=2.0.0",
 ]
 
+[project.scripts]
+traffic-sim = "traffic_sim.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8",

@@ -2,9 +2,6 @@
 
 Downloads into ``/data/open/`` (gitignored):
 
-- ``traffic_signals.csv``          — all ~2,550 signals with SIGNALSYSTEM and
-  CONTROL_MODE per intersection (datastore dump)
-- ``traffic_signal_readme.xlsx``   — data dictionary (decodes CONTROL_MODE)
 - ``tmc_most_recent_summary.csv``  — most recent turning movement count per
   intersection (datastore dump)
 - ``bluetooth_routes_wgs84.zip``   — Bluetooth travel-time route geometries
@@ -13,6 +10,9 @@ Downloads into ``/data/open/`` (gitignored):
   Signal Timing dataset. The portal only serves a **rolling 7-day window**, so
   each run archives that day's window; snapshots accumulate locally and are
   never overwritten. Run at least weekly once corridor timing matters.
+
+Traffic Signals Tabular has moved to the pipeline's ``traffic-sim fetch``
+command (issue #2); the rest moves as the milestone 1 tickets land.
 
 Sources are recorded with licenses in ``docs/data-sources.md``.
 
@@ -38,8 +38,6 @@ CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 # url field (resolved at runtime via resource_show, so filenames can change
 # portal-side without breaking us).
 RESOURCES = [
-    ("traffic_signals.csv", "139e5357-0caf-4c9a-a6be-ce94d38bcfeb", "dump"),
-    ("traffic_signal_readme.xlsx", "8098ddfa-ec61-4c23-afd7-76830be73e4e", "file"),
     ("tmc_most_recent_summary.csv", "6afa3b1f-f6a5-4235-8bd6-7568411c19f4", "dump"),
     ("bluetooth_routes_wgs84.zip", "f24bd6d6-5333-47ad-b20c-93167489550a", "file"),
 ]

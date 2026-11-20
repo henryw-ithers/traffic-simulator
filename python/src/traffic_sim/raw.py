@@ -33,7 +33,9 @@ class Source:
     resources: tuple[Resource, ...]
 
 
-SIGNALS_CSV = Resource("traffic_signals_4326.csv", "aeda8fd7-e1d6-4d34-b62a-a7d6be10cc96")
+SIGNALS_CSV = Resource(
+    "traffic_signals_4326.csv", "aeda8fd7-e1d6-4d34-b62a-a7d6be10cc96"
+)
 SIGNALS_README = Resource(
     "traffic_signal_readme.xlsx", "8098ddfa-ec61-4c23-afd7-76830be73e4e"
 )
