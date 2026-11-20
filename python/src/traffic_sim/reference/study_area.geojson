@@ -1,0 +1,34 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Study Area",
+        "description": "Keele St / Parkside Dr east to the Don Valley, Lawrence Ave south to Lake Ontario. Hand-drawn approximation in WGS84 (lon, lat); the south edge sits in the lake so shoreline signals are inside.",
+        "drawn": "2026-11-20"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-79.4880, 43.7130],
+            [-79.4022, 43.7252],
+            [-79.3850, 43.7275],
+            [-79.3700, 43.7080],
+            [-79.3640, 43.6860],
+            [-79.3580, 43.6700],
+            [-79.3520, 43.6440],
+            [-79.3500, 43.6250],
+            [-79.4540, 43.6250],
+            [-79.4540, 43.6375],
+            [-79.4566, 43.6535],
+            [-79.4600, 43.6560],
+            [-79.4755, 43.6890],
+            [-79.4880, 43.7130]
+          ]
+        ]
+      }
+    }
+  ]
+}
