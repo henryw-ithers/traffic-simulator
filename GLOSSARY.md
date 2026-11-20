@@ -32,6 +32,14 @@ _Avoid_: downtown core (a smaller area), corridor (the old, narrower scope)
 The small cluster of signalized intersections (roughly 4 to 8) inside the Study Area that is simulated and used for signal-control learning; it grows outward over time.
 _Avoid_: corridor, study area (when you mean the simulated part)
 
+**Layout Period**:
+The span of time during which a location's lanes, turns and signal phasing stayed the same; a permanent layout change ends one Layout Period and starts the next.
+_Avoid_: road version, geometry era
+
+**Construction Period**:
+A span of time when construction temporarily restricted or detoured traffic at a location, without by itself starting a new Layout Period.
+_Avoid_: construction era, closure (unless the road was fully closed)
+
 ### Modelling
 
 **Volume Model**:
