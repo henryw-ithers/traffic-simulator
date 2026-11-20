@@ -6,7 +6,7 @@ Guidance for AI coding agents and contributors working in this repository.
 
 The project was redirected in November 2026 ([ADR-0008](docs/adr/0008-project-direction.md)). It is now a Toronto data and machine-learning portfolio project that uses SUMO as its simulator ([ADR-0009](docs/adr/0009-simulator-sumo.md)). ADRs 0001 to 0007 are superseded and kept for history only; don't follow them.
 
-The `/core` Rust kernel is being retired. Until it is removed (ADR-0009, action item 2) it still builds, but don't extend it. The current milestone is the data pipeline (milestone 1 in ADR-0008).
+The earlier Rust kernel was removed from main; it's kept at the git tag `archive/rust-kernel`. The current milestone is the data pipeline (milestone 1 in ADR-0008).
 
 ## Scope discipline
 
@@ -46,16 +46,16 @@ Henry decides every architecture question: language and framework, storage, exte
 
 ## Commands
 
-Python, from the repo root inside a virtual environment:
+From `python/`, using [uv](https://docs.astral.sh/uv/). It installs Python 3.12 from `.python-version` and SUMO from PyPI:
 
 ```bash
-pip install -e "python[dev]"    # traffic_sim plus pytest, ruff, black
-pytest python/tests
-ruff check python
-black --check python
+uv sync --all-extras    # dev tools, data stack, SUMO (pinned in pyproject.toml)
+uv run pytest           # tests incl. the SUMO determinism check
+uv run ruff check .
+uv run black --check .
 ```
 
-ADR-0009 moves the project to `uv` and adds SUMO from PyPI; this section changes when that lands. Until `/core` is removed, CI also runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` from `core/`.
+Add dependencies with `uv add` so `uv.lock` stays current; CI installs with `--locked`. Changing the SUMO version is a deliberate change (ADR-0009). CI (`.github/workflows/ci.yml`) runs the above on Ubuntu and Windows.
 
 ## Agent skills
 

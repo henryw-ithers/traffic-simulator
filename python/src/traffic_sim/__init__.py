@@ -1,9 +1,7 @@
-"""Toronto Transportation Digital Twin — Python periphery.
+"""Toronto traffic data pipeline, Volume Model and SUMO signal-control experiments.
 
-Data import, demand modeling, scenario engine, evaluation, and visualization
-live in this package. Simulation physics lives in the Rust kernel (``/core``)
-and is reached through the compiled ``traffic_sim_kernel`` bindings — this
-package must never reimplement it (see AGENTS.md).
+Simulation runs in SUMO, used unmodified (ADR-0009). This package must not
+reimplement simulation physics.
 """
 
 __version__ = "0.1.0"

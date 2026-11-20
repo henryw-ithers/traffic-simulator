@@ -5,12 +5,9 @@ build-backend = "hatchling.build"
 [project]
 name = "traffic-sim"
 version = "0.1.0"
-description = "Toronto Transportation Digital Twin — Python periphery (data import, demand, scenarios, evaluation, visualization)"
+description = "Toronto traffic data pipeline, Volume Model and SUMO signal-control experiments"
 requires-python = ">=3.12"
 license = "MIT"
-# The compiled kernel (traffic-sim-kernel, from core/bindings) is installed
-# separately via pip/maturin — see README "Getting started". It is not listed
-# here because it is not published to PyPI yet (revisit when it is).
 dependencies = []
 
 [project.optional-dependencies]
@@ -18,12 +15,9 @@ dev = [
     "pytest>=8",
     "ruff>=0.5",
     "black>=24",
-    "maturin>=1.9,<2",
 ]
-# Geo/data stack per the README tech-stack table (osmnx/networkx/geopandas/
-# shapely), plus two small utilities the recon scripts need: requests (CKAN
-# API; already transitive via osmnx) and openpyxl (City data dictionaries
-# ship as .xlsx).
+# Geo and data stack for the fetch scripts. requests calls the CKAN API;
+# openpyxl reads the City's .xlsx data dictionaries.
 data = [
     "osmnx>=2",
     "networkx>=3",
@@ -31,6 +25,12 @@ data = [
     "shapely>=2",
     "requests>=2",
     "openpyxl>=3",
+]
+# SUMO from PyPI, pinned exactly: the SUMO version is part of every Experiment (ADR-0009, ADR-0012).
+sim = [
+    "eclipse-sumo==1.28.0",
+    "libsumo==1.28.0",
+    "traci==1.28.0",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -48,10 +48,3 @@ target-version = ["py312"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-# The project's enforced linters are ruff + black (see AGENTS.md and CI).
-# This section only keeps editor-integrated pylint from reporting false
-# positives: compiled extension modules must be allow-listed before pylint
-# will introspect their members.
-[tool.pylint.main]
-extension-pkg-allow-list = ["traffic_sim_kernel"]

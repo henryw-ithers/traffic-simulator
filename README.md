@@ -67,20 +67,21 @@ The reasoning behind each choice is in the [ADRs](docs/adr/).
 /python     traffic_sim package: pipeline, models, simulation, experiments
 /data       gitignored: raw downloads and derived Parquet files
 /docs       ADRs, validation method, data sources, result write-ups
-/core       Rust kernel from the project's earlier direction, being removed
 ```
+
+An earlier version of the project, with a simulation kernel written from scratch in Rust, is kept at the git tag `archive/rust-kernel`.
 
 ## Getting started
 
-There's nothing to run end to end yet. The Python package and its tests install with:
+There's nothing to run end to end yet. Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e "python[dev,data]"
-pytest python/tests
+cd python
+uv sync --all-extras    # Python 3.12, dev tools, data stack and SUMO 1.28
+uv run pytest           # includes a check that SUMO runs deterministically
 ```
 
-The data fetch scripts are described in [docs/data-sources.md](docs/data-sources.md). The setup moves to `uv`, with SUMO installed from PyPI, as part of [ADR-0009](docs/adr/0009-simulator-sumo.md).
+The data fetch scripts are described in [docs/data-sources.md](docs/data-sources.md).
 
 ## Documentation
 

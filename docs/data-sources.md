@@ -8,10 +8,11 @@ Raw and derived data are never committed; `/data` is gitignored. Toronto Open Da
 The current fetch scripts still use the old corridor's bounding box, `(-79.475, 43.650, -79.395, 43.745)`. They move to the Study Area polygon when the data pipeline is built (ADR-0010).
 
 ```bash
-pip install -e "python[dev,data]"
-python python/scripts/fetch_corridor_osm.py         # → /data/osm/
-python python/scripts/fetch_toronto_open_data.py    # → /data/open/
-python python/scripts/audit_osm_lanes.py            # → docs/osm-lane-audit.md
+cd python
+uv sync --all-extras
+uv run python scripts/fetch_corridor_osm.py         # → /data/osm/
+uv run python scripts/fetch_toronto_open_data.py    # → /data/open/
+uv run python scripts/audit_osm_lanes.py            # → docs/osm-lane-audit.md
 ```
 
 The two fetch scripts skip files that already exist unless given `--force`. The audit script has no options.

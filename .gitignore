@@ -9,12 +9,6 @@
 *.dbf
 *.prj
 
-# Rust
-/core/target/
-**/target/
-Cargo.lock.bak
-*.pdb
-
 # Python
 __pycache__/
 *.py[cod]

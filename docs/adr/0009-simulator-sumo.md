@@ -65,7 +65,7 @@ The current commit is tagged `archive/rust-kernel`. `core/` and the PyO3 binding
 ## Action items
 
 1. [x] Henry: review and accept or amend this ADR. Accepted 2026-11-19.
-2. [ ] Tag `archive/rust-kernel`, remove `core/`, and switch CI and packaging to `uv` with Python-only jobs plus the SUMO determinism check.
+2. [x] Tag `archive/rust-kernel`, remove `core/`, and switch CI and packaging to `uv` with Python-only jobs plus the SUMO determinism check. Done 2026-11-19 (SUMO 1.28.0).
 3. [ ] Build the network for a candidate Simulation Area with netconvert and produce the crosswalk table.
 4. [ ] Convert City timing for those signals into SUMO programs and check them against the published phasing.
 5. [ ] Apply the selection rule to candidate clusters and record the chosen first Simulation Area.
