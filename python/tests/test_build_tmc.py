@@ -125,10 +125,17 @@ def test_turning_volumes_record_provenance(built: Path, table: str) -> None:
     rows = query(f"""
         SELECT DISTINCT count_id, unnest(provenance, recursive := true)
         FROM '{built / "marts" / table}.parquet'
-        ORDER BY count_id
+        ORDER BY ALL
         """)
+    # Count locations are matched to the Centreline and signals.
+    joined = [
+        ("intersection-file-city-of-toronto", date(2026, 11, 20)),
+        ("traffic-signals-tabular", date(2026, 11, 20)),
+    ]
     assert rows == [
+        *[(3, *p) for p in joined],
         (3, TMC_PACKAGE, date(2026, 11, 20)),
+        *[(39555, *p) for p in joined],
         (39555, TMC_PACKAGE, date(2026, 11, 21)),
     ]
 

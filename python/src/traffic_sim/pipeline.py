@@ -13,6 +13,7 @@ import duckdb
 
 from traffic_sim.marts import (
     build_centreline_intersections_mart,
+    build_count_locations_marts,
     build_signals_mart,
     build_turning_volumes_marts,
 )
@@ -59,4 +60,5 @@ def build(raw_dir: Path, out_dir: Path, study_area: Path = STUDY_AREA_FILE) -> N
         build_centreline_intersections_mart(con, staged_dir, marts_dir, study_area)
         build_signals_mart(con, staged_dir, marts_dir, study_area)
         stage_tmc(con, raw_dir, staged_dir)
+        build_count_locations_marts(con, staged_dir, marts_dir, study_area)
         build_turning_volumes_marts(con, staged_dir, marts_dir, study_area)
