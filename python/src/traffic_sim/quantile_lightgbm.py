@@ -1,0 +1,148 @@
+"""The LightGBM quantile Volume Model (issue #18): one LightGBM model per
+quantile in the Model Config's band, objective ``quantile``.
+
+Select, then refit, like the baseline: each quantile's model trains on
+``label_examples``'s ``training`` set with early stopping on ``validation`` and
+predicts validation; a refit on training and validation, for the best iteration
+count, predicts the location and time test sets. Test set and ``unused`` rows
+never reach a fit. Text features are LightGBM categoricals over the values in
+training and validation. At location test rows (``never_counted``),
+``years_since_last_count`` is blanked: at a never-counted intersection there is
+no last count. The three predictions are sorted per row so q10 <= q50 <= q90.
+
+Permutation importance: the validation q50 model's increase in MAE on the
+validation set when one feature is shuffled (seeded).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import duckdb
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+from sklearn.inspection import permutation_importance
+
+from traffic_sim.model_config import ModelConfig
+from traffic_sim.raw import BuildError
+from traffic_sim.split import label_examples, load_split
+from traffic_sim.staging import sql_string
+
+QUANTILE_COLUMNS = ["q10", "q50", "q90"]
+IMPORTANCE_ROWS = 100_000  # validation rows sampled per permutation
+IMPORTANCE_REPEATS = 5
+
+
+def quantile_lightgbm(
+    examples: Path, config: ModelConfig, out: Path
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Write the predictions table to ``out``.
+
+    Returns the permutation importance table and each quantile's best
+    iteration count. Raises BuildError if an input or feature is missing.
+    """
+    if not Path(examples).is_file():
+        raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
+    drawn = load_split(config.split)
+    con = duckdb.connect()
+    label_examples(con, examples, drawn).create_view("examples")
+    con.execute("""CREATE TABLE labelled AS
+        SELECT row_number() OVER () AS row_id, * FROM examples""")
+    present = set(con.table("labelled").columns)
+    needed = config.features + (
+        ["pandemic_period"] if config.pandemic_weight != 1 else []
+    )
+    if missing := [f for f in needed if f not in present]:
+        raise BuildError(f"{examples} has no column {', '.join(missing)}")
+    columns = ", ".join(dict.fromkeys(needed))
+    frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
+            {columns}
+        FROM labelled WHERE split_set <> 'unused' ORDER BY row_id""").df()
+
+    fit_sets = frame.split_set.isin(["training", "validation"])
+    if (frame.count_date[fit_sets] >= pd.Timestamp(drawn.cut_off)).any():
+        raise BuildError("a training or validation example is on or after the cut-off")
+    train, valid = frame.split_set == "training", frame.split_set == "validation"
+    test = ~fit_sets
+
+    x = frame[config.features].copy()
+    if "years_since_last_count" in x:
+        x.loc[frame.never_counted, "years_since_last_count"] = np.nan
+    for column in config.features:
+        if pd.api.types.is_numeric_dtype(x[column]):
+            x[column] = x[column].to_numpy(dtype=float, na_value=np.nan)
+        else:
+            known = sorted(x.loc[fit_sets, column].dropna().unique())
+            x[column] = pd.Categorical(x[column], categories=known)
+    y = frame.volume.to_numpy(dtype=float)
+    weight = np.ones(len(frame))
+    if config.pandemic_weight != 1:
+        weight[frame.pandemic_period.fillna(False).to_numpy(bool)] = (
+            config.pandemic_weight
+        )
+
+    params = dict(config.hyperparameters)
+    rounds = int(params.pop("num_boost_round", 1000))
+    patience = int(params.pop("early_stopping_rounds", 50))
+    if "force_row_wise" not in params:
+        params.setdefault("force_col_wise", True)  # deterministic needs one
+    params |= {"objective": "quantile", "random_state": config.seed,
+               "deterministic": True, "verbosity": -1}  # fmt: skip
+
+    def fit(rows: pd.Series, alpha: float, n: int, **kwargs) -> lgb.LGBMRegressor:
+        model = lgb.LGBMRegressor(n_estimators=n, alpha=alpha, **params)
+        return model.fit(x[rows], y[rows], sample_weight=weight[rows], **kwargs)
+
+    predicted = np.zeros((len(frame), len(QUANTILE_COLUMNS)))
+    best: dict[str, int] = {}
+    for i, (name, alpha) in enumerate(
+        zip(QUANTILE_COLUMNS, config.quantiles, strict=True)
+    ):
+        selected = fit(
+            train,
+            alpha,
+            rounds,
+            eval_X=(x[valid],),
+            eval_y=(y[valid],),
+            eval_sample_weight=[weight[valid]],
+            callbacks=[lgb.early_stopping(patience, verbose=False)],
+        )
+        # best_iteration_ is 0 if early stopping never triggered a best
+        best[name] = selected.best_iteration_ or rounds
+        predicted[valid, i] = selected.predict(x[valid])
+        predicted[test, i] = fit(fit_sets, alpha, best[name]).predict(x[test])
+        if name == "q50":
+            median_model = selected
+    predicted.sort(axis=1)
+
+    preds = pd.DataFrame(predicted, columns=QUANTILE_COLUMNS)
+    preds.insert(0, "row_id", frame.row_id.to_numpy())
+    preds = preds[valid.to_numpy() | test.to_numpy()]  # noqa: F841 (read by DuckDB)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    con.execute(f"""
+        COPY (
+            SELECT {sql_string(config.name)} AS model, l.split_set AS test_set,
+                l.* EXCLUDE (row_id, split_set), p.* EXCLUDE (row_id)
+            FROM labelled AS l JOIN preds AS p ON p.row_id = l.row_id
+            ORDER BY count_id, hour, approach, movement
+        ) TO {sql_string(out)} (FORMAT parquet)
+        """)
+
+    result = permutation_importance(
+        median_model,
+        x[valid],
+        y[valid],
+        scoring=lambda model, xs, ys: -np.mean(np.abs(model.predict(xs) - ys)),
+        n_repeats=IMPORTANCE_REPEATS,
+        random_state=config.seed,
+        max_samples=min(int(valid.sum()), IMPORTANCE_ROWS),
+    )
+    importance = pd.DataFrame(
+        {
+            "feature": config.features,
+            "mae_increase_mean": result.importances_mean,
+            "mae_increase_std": result.importances_std,
+        }
+    ).sort_values("mae_increase_mean", ascending=False, ignore_index=True)
+    return importance, best
