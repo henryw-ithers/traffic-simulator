@@ -130,6 +130,12 @@ Travel-time validation is optional under ADR-0008 (see [validation.md](validatio
 | Commercial probe data (TomTom, HERE, INRIX) | Expensive | Licences forbid redistribution. |
 | TTC GTFS-Realtime vehicle positions | Free | Weak proxy for car travel times. |
 
+## Volume Model examples
+
+`traffic-sim examples` reads the marts and the staged Centreline segments and writes `/data/examples/examples.parquet`: one row per count, approach, movement and clock hour from `turning_volumes_hourly`, with motor-vehicle `volume` as the label. Rows are dropped, in this order, when the count has no Centreline intersection, the hour is only partly counted, the count fell in a Construction Period, or a layout change came after it (`current_layout` false); counts with unknown layout history are kept. The rows dropped by each filter are printed and saved in `examples_dropped.csv`. On the 2026-12-04 build, 2,719,128 of 3,620,700 hourly rows became examples.
+
+Columns: `count_id`, `count_date`, `centreline_intersection_id`, `in_study_area`; when: `hour`, `day_of_week` (ISO, Monday 1), `month`, `year`, `is_peak` (a weekday hour starting 07:00 to 09:00 or 16:00 to 18:00); what: `approach`, `movement`; where: `highest_road_class` and `lowest_road_class` (the biggest and smallest roads meeting there, ranked by Centreline feature code; only road codes 2011xx to 2018xx count as legs), `leg_count`, `road_class_group` (`arterial` if an expressway or arterial meets there, else `collector` if a collector does, else `local`), `signal_system` and `control_mode` (of the intersection's full traffic signal, null if none), `longitude`, `latitude`; history: `years_since_last_count` (days since the intersection's previous TMC on an earlier date, any TMC, over 365.25; null if none) and `layout_history_known`; then `volume` and `provenance`. Road classes and signals come from today's Centreline and signals list, so they describe the current intersection, not the one counted.
+
 ## Volume Model predictions and metrics
 
 `traffic-sim evaluate PREDICTIONS` reads a predictions table (Parquet, one row per test example, any number of models) and writes `metrics.parquet` beside it (or to `--out`). Both are derived from the TMCs and live under `/data`, never in the repo.
