@@ -41,7 +41,15 @@ SIGNALS_README = Resource(
 )
 TRAFFIC_SIGNALS = Source("traffic-signals-tabular", (SIGNALS_CSV, SIGNALS_README))
 
-SOURCES: tuple[Source, ...] = (TRAFFIC_SIGNALS,)
+# Centreline segments and intersections are published in two separate packages.
+CENTRELINE_CSV = Resource("centreline_4326.csv", "4dec5884-a5cf-49e7-b562-f835150dc0b1")
+CENTRELINE = Source("toronto-centreline-tcl", (CENTRELINE_CSV,))
+INTERSECTIONS_CSV = Resource(
+    "centreline_intersection_4326.csv", "eb42b978-02ad-4528-a033-8bebb9360c57"
+)
+INTERSECTIONS = Source("intersection-file-city-of-toronto", (INTERSECTIONS_CSV,))
+
+SOURCES: tuple[Source, ...] = (TRAFFIC_SIGNALS, CENTRELINE, INTERSECTIONS)
 
 
 @dataclass(frozen=True)

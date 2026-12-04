@@ -30,8 +30,31 @@ def study_area_sql(study_area: Path) -> str:
 def build_signals_mart(
     con: duckdb.DuckDBPyConnection, staged_dir: Path, marts_dir: Path, study_area: Path
 ) -> Path:
-    """Signals with an in-Study-Area flag."""
+    """Signals with an in-Study-Area flag and their Centreline intersection.
+
+    A signal's NODE_ID is its Centreline intersection ID. Signals whose NODE_ID
+    is missing or not in the Intersection File keep a null
+    ``centreline_intersection_id`` here and are listed, with the reason, in
+    ``unmatched_signals``.
+    """
     out = marts_dir / "signals.parquet"
+    unmatched_out = marts_dir / "unmatched_signals.parquet"
+    signals = f"read_parquet({sql_string(staged_dir / 'signals.parquet')})"
+    intersections = (
+        f"read_parquet({sql_string(staged_dir / 'centreline_intersections.parquet')})"
+    )
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE signal_matches AS
+        SELECT
+            s.*,
+            i.centreline_intersection_id AS matched_intersection_id,
+            list_distinct(list_concat(
+                s.provenance,
+                (SELECT any_value(provenance) FROM {intersections})
+            )) AS joined_provenance
+        FROM {signals} AS s
+        LEFT JOIN {intersections} AS i USING (centreline_intersection_id)
+        """)
     con.execute(f"""
         COPY (
             SELECT
@@ -39,10 +62,49 @@ def build_signals_mart(
                 location,
                 signal_system,
                 control_mode,
+                matched_intersection_id AS centreline_intersection_id,
+                ST_Contains({study_area_sql(study_area)}, location) AS in_study_area,
+                joined_provenance AS provenance
+            FROM signal_matches
+            ORDER BY px
+        ) TO {sql_string(out)} (FORMAT parquet)
+        """)
+    con.execute(f"""
+        COPY (
+            SELECT
+                px,
+                centreline_intersection_id AS signal_node_id,
+                CASE
+                    WHEN centreline_intersection_id IS NULL THEN 'no_node_id'
+                    ELSE 'node_id_not_in_centreline'
+                END AS reason,
+                joined_provenance AS provenance
+            FROM signal_matches
+            WHERE matched_intersection_id IS NULL
+            ORDER BY px
+        ) TO {sql_string(unmatched_out)} (FORMAT parquet)
+        """)
+    return out
+
+
+def build_centreline_intersections_mart(
+    con: duckdb.DuckDBPyConnection, staged_dir: Path, marts_dir: Path, study_area: Path
+) -> Path:
+    """Centreline intersections with an in-Study-Area flag."""
+    out = marts_dir / "centreline_intersections.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                centreline_intersection_id,
+                intersection_name,
+                classification,
+                location,
                 ST_Contains({study_area_sql(study_area)}, location) AS in_study_area,
                 provenance
-            FROM read_parquet({sql_string(staged_dir / "signals.parquet")})
-            ORDER BY px
+            FROM read_parquet(
+                {sql_string(staged_dir / "centreline_intersections.parquet")}
+            )
+            ORDER BY centreline_intersection_id
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
     return out

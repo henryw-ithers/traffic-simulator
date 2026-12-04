@@ -12,6 +12,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from centreline_fixtures import write_centreline
 from traffic_sim.pipeline import BuildError, build
 
 SIGNALS_HEADER = (
@@ -51,7 +52,13 @@ STUDY_AREA = {
 
 
 def signal_row(
-    px: str, lon: float, lat: float, system: str, mode: str, comment: str = "None"
+    px: str,
+    lon: float,
+    lat: float,
+    system: str,
+    mode: str,
+    comment: str = "None",
+    node_id: str = "13466793",
 ) -> dict[str, str]:
     """One raw row, with the portal's text 'None' for null text fields."""
     row = {column: "" for column in SIGNALS_HEADER}
@@ -68,7 +75,7 @@ def signal_row(
             "NON_SYSTEM": "None",
             "CONTROL_MODE": mode,
             "GEO_ID": "11075761",
-            "NODE_ID": "13466793",
+            "NODE_ID": node_id,
             "LPI_COMMENT": comment,
             "geometry": json.dumps({"coordinates": [[lon, lat]], "type": "MultiPoint"}),
         }
@@ -110,6 +117,7 @@ def study_area(tmp_path: Path) -> Path:
 def built(tmp_path: Path, study_area: Path) -> Path:
     raw_dir = tmp_path / "raw"
     write_signals(raw_dir, FIXTURE_SIGNALS)
+    write_centreline(raw_dir)
     out_dir = tmp_path / "out"
     build(raw_dir, out_dir, study_area=study_area)
     return out_dir
@@ -144,13 +152,21 @@ def test_signals_mart_flags_study_area(built: Path) -> None:
     assert rows == [(2, True), (450, True), (3000, False)]
 
 
-@pytest.mark.parametrize("table", ["staged", "marts"])
-def test_tables_record_provenance(built: Path, table: str) -> None:
+@pytest.mark.parametrize(
+    ("table", "datasets"),
+    [
+        ("staged", ["traffic-signals-tabular"]),
+        # The mart matches signals to Centreline intersections.
+        ("marts", ["intersection-file-city-of-toronto", "traffic-signals-tabular"]),
+    ],
+)
+def test_tables_record_provenance(built: Path, table: str, datasets: list) -> None:
     rows = query(f"""
-        SELECT DISTINCT unnest(provenance, recursive := true)
+        SELECT DISTINCT unnest(provenance, recursive := true) AS p
         FROM '{built / table / "signals.parquet"}'
+        ORDER BY ALL
         """)
-    assert rows == [("traffic-signals-tabular", date(2026, 11, 20))]
+    assert rows == [(dataset, date(2026, 11, 20)) for dataset in datasets]
 
 
 def test_default_study_area_is_the_committed_file(tmp_path: Path) -> None:
@@ -163,6 +179,7 @@ def test_default_study_area_is_the_committed_file(tmp_path: Path) -> None:
             signal_row("0200", -79.5400, 43.6400, "TransSuite", "FT"),  # Etobicoke
         ],
     )
+    write_centreline(raw_dir)
     build(raw_dir, tmp_path / "out")
     rows = query(f"""
         SELECT px, in_study_area
