@@ -8,7 +8,9 @@ SELECT px, layout_assumed, latest_current_layout_count_date,
     centreline_intersection_id, control_mode
 FROM 'data/marts/signals.parquet'
 WHERE in_study_area
-    AND coalesce(control_mode, '') NOT LIKE 'PA%'  -- full traffic signals
+    -- full traffic signals; the Python definition is FULL_TRAFFIC_SIGNAL in
+    -- python/src/traffic_sim/marts.py, keep the two in step
+    AND coalesce(control_mode, '') NOT LIKE 'PA%'
     AND adaptive = false
     AND (latest_current_layout_count_date IS NOT NULL OR layout_assumed)
 ORDER BY px;

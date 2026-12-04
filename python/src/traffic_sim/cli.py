@@ -8,9 +8,12 @@ from pathlib import Path
 
 from traffic_sim.coverage import coverage
 from traffic_sim.fetch import fetch
-from traffic_sim.pipeline import STUDY_AREA_FILE, BuildError, build
+from traffic_sim.pipeline import STUDY_AREA_FILE, build
+from traffic_sim.raw import BuildError
 
 # /data at the repo root (gitignored). The package lives at python/src/traffic_sim.
+# shortcut: resolves only from a repo checkout (editable install); pass
+# --raw-dir/--data-dir/--out-dir explicitly if this is ever packaged.
 DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 
 

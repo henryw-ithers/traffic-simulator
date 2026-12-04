@@ -26,7 +26,8 @@ from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
 from traffic_sim.coverage import coverage
-from traffic_sim.pipeline import BuildError, build
+from traffic_sim.pipeline import build
+from traffic_sim.raw import BuildError
 
 INTERSECTIONS = [
     intersection_row(cid, f"{cid}1", f"Intersection {cid}", "MJRSL", "", "1", "",

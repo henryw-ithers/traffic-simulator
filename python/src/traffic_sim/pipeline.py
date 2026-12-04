@@ -19,7 +19,6 @@ from traffic_sim.marts import (
     build_signals_mart,
     build_turning_volumes_marts,
 )
-from traffic_sim.raw import BuildError
 from traffic_sim.staging import (
     stage_centreline_intersections,
     stage_centreline_segments,
@@ -28,7 +27,7 @@ from traffic_sim.staging import (
     stage_tmc,
 )
 
-__all__ = ["BuildError", "LAYOUT_HISTORY_FILE", "STUDY_AREA_FILE", "build", "connect"]
+__all__ = ["LAYOUT_HISTORY_FILE", "STUDY_AREA_FILE", "build", "connect"]
 
 REFERENCE_DIR = Path(str(files("traffic_sim") / "reference"))
 STUDY_AREA_FILE = REFERENCE_DIR / "study_area.geojson"

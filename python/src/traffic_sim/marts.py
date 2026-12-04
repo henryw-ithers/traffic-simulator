@@ -28,6 +28,10 @@ def study_area_sql(study_area: Path) -> str:
     )
 
 
+FULL_TRAFFIC_SIGNAL = "coalesce(control_mode, '') NOT LIKE 'PA%'"
+"""SQL condition on a signal's ``control_mode``: a full traffic signal, not a
+pedestrian-actuated (PA) crossing. docs/queries/screening.sql repeats it."""
+
 NEAREST_INTERSECTION_TOLERANCE_M = 30.0
 """How far a count location or signal without a usable Centreline ID may sit
 from the Centreline intersection it is matched to."""
@@ -55,7 +59,7 @@ def intersection_match_sql(locations: str, intersections: str) -> str:
     """
     tolerance = NEAREST_INTERSECTION_TOLERANCE_M
     return f"""
-        WITH xs AS (
+        WITH intersection_points AS (
             SELECT centreline_intersection_id, {projected("location")} AS xy
             FROM {intersections}
         ),
@@ -63,7 +67,8 @@ def intersection_match_sql(locations: str, intersections: str) -> str:
             SELECT location_row, centreline_intersection_id,
                 ST_Distance(l.xy, x.xy) AS distance_m
             FROM {locations} AS l
-            JOIN xs AS x ON x.centreline_intersection_id = l.centreline_id
+            JOIN intersection_points AS x
+                ON x.centreline_intersection_id = l.centreline_id
             WHERE NOT l.midblock
         ),
         -- shortcut: a cross join with every intersection; fine for the few hundred
@@ -74,7 +79,7 @@ def intersection_match_sql(locations: str, intersections: str) -> str:
                 count(*) FILTER (ST_Distance(l.xy, x.xy) <= {tolerance}) AS within,
                 arg_min(x.centreline_intersection_id, ST_Distance(l.xy, x.xy))
                     AS nearest_id
-            FROM {locations} AS l, xs AS x
+            FROM {locations} AS l, intersection_points AS x
             WHERE NOT l.midblock
                 AND location_row NOT IN (SELECT location_row FROM by_id)
             GROUP BY location_row
@@ -246,7 +251,7 @@ def build_count_locations_marts(
         full_signals AS (
             SELECT centreline_intersection_id, min(px) AS px
             FROM {signals}
-            WHERE coalesce(control_mode, '') NOT LIKE 'PA%'
+            WHERE {FULL_TRAFFIC_SIGNAL}
             GROUP BY centreline_intersection_id
         ),
         matched AS (
@@ -360,7 +365,7 @@ def build_turning_volumes_marts(
     """
     load_layout_events(con, staged_dir, events)
     staged = f"read_parquet({sql_string(staged_dir / 'tmc.parquet')})"
-    min15 = marts_dir / "turning_volumes_15min.parquet"
+    volumes_15min = marts_dir / "turning_volumes_15min.parquet"
     con.execute(f"""
         COPY (
             WITH count_locations AS (
@@ -433,7 +438,7 @@ def build_turning_volumes_marts(
             JOIN layout_tags USING (count_id)
             WHERE mode IN ('cars', 'truck', 'bus')
             GROUP BY ALL
-        ) TO {sql_string(min15)} (FORMAT parquet)
+        ) TO {sql_string(volumes_15min)} (FORMAT parquet)
         """)
     hourly = marts_dir / "turning_volumes_hourly.parquet"
     con.execute(f"""
@@ -455,11 +460,11 @@ def build_turning_volumes_marts(
                 any_value(current_layout) AS current_layout,
                 any_value(layout_history_known) AS layout_history_known,
                 any_value(provenance) AS provenance  -- one count = one source file
-            FROM read_parquet({sql_string(min15)})
+            FROM read_parquet({sql_string(volumes_15min)})
             GROUP BY ALL
         ) TO {sql_string(hourly)} (FORMAT parquet)
         """)
-    return min15, hourly
+    return volumes_15min, hourly
 
 
 LAYOUT_ASSUMED_MAX_AGE_YEARS = 5

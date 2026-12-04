@@ -14,7 +14,8 @@ from centreline_fixtures import INTERSECTIONS_HEADER, SEGMENTS_HEADER, write_cen
 from test_build_signals import query, signal_row, study_area, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
-from traffic_sim.pipeline import BuildError, build
+from traffic_sim.pipeline import build
+from traffic_sim.raw import BuildError
 
 __all__ = ["study_area"]  # the fixture, re-used from the signals tests
 

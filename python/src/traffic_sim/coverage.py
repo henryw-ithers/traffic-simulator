@@ -19,17 +19,18 @@ matplotlib.use("Agg")  # files only, no display
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 
-from traffic_sim.marts import study_area_sql
-from traffic_sim.pipeline import STUDY_AREA_FILE, BuildError, connect
+from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, study_area_sql
+from traffic_sim.pipeline import STUDY_AREA_FILE, connect
+from traffic_sim.raw import SIGNAL_TIMING, SIGNAL_TIMING_CHECKS, BuildError
 from traffic_sim.staging import sql_string
 
+# shortcut: resolves only from a repo checkout (editable install); ship the query
+# as package data if this is ever packaged.
 SCREENING_QUERY = Path(__file__).resolve().parents[3] / "docs/queries/screening.sql"
 
 LOCATION_MISMATCH_M = 100.0
 """An ID match further than this from its Centreline intersection is reported as
 a data-quality finding (the match itself stands)."""
-
-FULL_SIGNAL = "coalesce(control_mode, '') NOT LIKE 'PA%'"
 
 TABLES = {
     "signals": "marts/signals.parquet",
@@ -161,7 +162,7 @@ def summary_rows(
     # Area; N is what the documented screening query returns.
     add(
         "study_area_signals",
-        f"SELECT count(*) FROM {signals} WHERE in_study_area AND {FULL_SIGNAL}",
+        f"SELECT count(*) FROM {signals} WHERE in_study_area AND {FULL_TRAFFIC_SIGNAL}",
     )
     screening = screening_sql(signals)
     add("screening_pass", f"SELECT count(*) FROM ({screening})")
@@ -172,7 +173,8 @@ def summary_rows(
     add(
         "study_area_signals_by_signal_system",
         f"""SELECT coalesce(signal_system, 'None'), count(*) FROM {signals}
-            WHERE in_study_area AND {FULL_SIGNAL} GROUP BY 1 ORDER BY 2 DESC, 1""",
+            WHERE in_study_area AND {FULL_TRAFFIC_SIGNAL}
+            GROUP BY 1 ORDER BY 2 DESC, 1""",
     )
 
     counts = f"""(SELECT DISTINCT count_id, count_date, centreline_intersection_id,
@@ -235,7 +237,7 @@ def date_range(first: date, last: date) -> str:
 
 def timing_checks(data_dir: Path) -> list[dict[str, str]]:
     """The timing archive's checks log (``fetch``), oldest first; empty if none."""
-    path = data_dir / "raw" / "traffic-signal-timing" / "checks.csv"
+    path = data_dir / "raw" / SIGNAL_TIMING.name / SIGNAL_TIMING_CHECKS
     if not path.is_file():
         return []
     with path.open(newline="", encoding="utf-8") as handle:
@@ -393,7 +395,7 @@ def draw_map(
                 WHEN layout_assumed THEN 'Passes, layout assumed'
                 ELSE 'Passes, TMC under current layout' END AS signal_class
         FROM {tables["signals"]}
-        WHERE in_study_area AND {FULL_SIGNAL}
+        WHERE in_study_area AND {FULL_TRAFFIC_SIGNAL}
         """).fetchall()
     by_year = con.execute(f"""
         SELECT year(count_date), count(DISTINCT count_id)
@@ -420,10 +422,10 @@ def draw_map(
         axes.add_collection(LineCollection(lines, colors=ROADS, linewidths=0.6))
         for ring in rings:
             axes.plot(*zip(*ring, strict=True), color=TEXT_SECONDARY, linewidth=1)
-        xs = [x for ring in rings for x, _ in ring]
-        ys = [y for ring in rings for _, y in ring]
-        axes.set_xlim(min(xs) - 0.005, max(xs) + 0.005)
-        axes.set_ylim(min(ys) - 0.005, max(ys) + 0.005)
+        lons = [lon for ring in rings for lon, _ in ring]
+        lats = [lat for ring in rings for _, lat in ring]
+        axes.set_xlim(min(lons) - 0.005, max(lons) + 0.005)
+        axes.set_ylim(min(lats) - 0.005, max(lats) + 0.005)
         axes.set_aspect(1 / 0.7254)  # 1 / cos(43.7°): metres equal both ways
         axes.set_xticks([])
         axes.set_yticks([])

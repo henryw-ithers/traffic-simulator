@@ -15,7 +15,8 @@ from centreline_fixtures import write_centreline
 from test_build_signals import FIXTURE_SIGNALS, STUDY_AREA, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import TMC_HEADER, TMC_PACKAGE, write_tmc_fixture
-from traffic_sim.pipeline import BuildError, build
+from traffic_sim.pipeline import build
+from traffic_sim.raw import BuildError
 
 
 def write_other_sources(raw_dir: Path) -> None:

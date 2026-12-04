@@ -15,7 +15,8 @@ import pytest
 from centreline_fixtures import write_centreline
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
-from traffic_sim.pipeline import BuildError, build
+from traffic_sim.pipeline import build
+from traffic_sim.raw import BuildError
 
 SIGNALS_HEADER = (
     "_id,PX,MAIN_STREET,MIDBLOCK_ROUTE,SIDE1_STREET,SIDE2_STREET,PRIVATE_ACCESS,"
