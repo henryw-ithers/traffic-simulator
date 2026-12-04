@@ -26,7 +26,7 @@ uv run python scripts/audit_osm_lanes.py            # → docs/osm-lane-audit.md
 - `data_quality_findings.csv`: every cross-dataset mismatch, citywide, for reporting to the City. Findings are signals at an intersection with no `NODE_ID`, signal `NODE_ID`s and TMC location IDs missing from the Intersection File, and signals or TMC locations matched by ID but more than 100 m (`LOCATION_MISMATCH_M`) from that intersection. Those matches are kept.
 - `coverage_map.png`: counted intersections by year of latest count, full traffic signals by screening result, and TMCs by year.
 
-Every file carries a `provenance` column naming the source datasets and download dates.
+Every file carries a `provenance` column naming the source datasets and download dates. The marts also depend on the two reference files in `python/src/traffic_sim/reference/` (the Study Area and the layout history), which the column doesn't record; their git history is their provenance.
 
 ## Licences
 

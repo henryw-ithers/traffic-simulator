@@ -1,8 +1,8 @@
 # Corridor data audit — OSM tagging, signals, counts, travel times
 
 Generated 2026-07-06 by `python/scripts/audit_osm_lanes.py`
-from data fetched by `fetch_corridor_osm.py` and
-`fetch_toronto_open_data.py`. Regenerate by rerunning those scripts.
+from data fetched by `fetch_corridor_osm.py` and the old
+Toronto Open Data fetch script. Regenerate by rerunning those scripts.
 Evidence base for ADR-0007 (network format) and `docs/validation.md`.
 
 ## OSM extract overview
