@@ -8,8 +8,12 @@ validation plan depend on:
 - Which corridor intersections have turning movement counts, and how recent?
 - Did the 2014-2017 Bluetooth travel-time program cover the corridor?
 
-Inputs are produced by ``fetch_corridor_osm.py`` and
-``fetch_toronto_open_data.py``; rerun those first (both cache into ``/data``).
+Inputs are produced by ``fetch_corridor_osm.py`` and the old Toronto Open Data
+fetch script; rerun those first (both cache into ``/data``). The second was
+removed in issue #9 (the pipeline replaced it). To regenerate the signals, TMC
+and Bluetooth sections, find its last version with
+``git log --diff-filter=D -- python/scripts/fetch_toronto_open_data.py`` and
+restore it from the parent of the commit that log shows.
 
 Usage (venv with the ``data`` extra installed):
     python python/scripts/audit_osm_lanes.py
@@ -284,8 +288,8 @@ def main() -> int:
         "# Corridor data audit — OSM tagging, signals, counts, travel times",
         "",
         f"Generated {date.today().isoformat()} by `python/scripts/audit_osm_lanes.py`",
-        "from data fetched by `fetch_corridor_osm.py` and",
-        "`fetch_toronto_open_data.py`. Regenerate by rerunning those scripts.",
+        "from data fetched by `fetch_corridor_osm.py` and the old",
+        "Toronto Open Data fetch script. Regenerate by rerunning those scripts.",
         "Evidence base for ADR-0007 (network format) and `docs/validation.md`.",
         "",
     ]

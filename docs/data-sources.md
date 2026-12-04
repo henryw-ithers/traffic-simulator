@@ -1,27 +1,38 @@
 # Data sources
 
-**Last updated:** 2026-11-19 (revised for [ADR-0008](adr/0008-project-direction.md) and [ADR-0010](adr/0010-data-platform.md)). Coverage findings below date from the 2026-07-06 reconnaissance of the old corridor unless marked otherwise.
+**Last updated:** 2026-12-04 (milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md)). OSM findings below date from the 2026-07-06 audit of the old corridor.
 **OSM coverage evidence:** [osm-lane-audit.md](osm-lane-audit.md)
 
 Raw and derived data are never committed; `/data` is gitignored. Toronto Open Data is the primary source. Other free, openly licensed sources are added when a specific need calls for them and are listed here with their licences.
 
-The current fetch scripts still use the old corridor's bounding box, `(-79.475, 43.650, -79.395, 43.745)`. They move to the Study Area polygon when the data pipeline is built (ADR-0010).
+The pipeline commands cover every Toronto Open Data source below. The OSM scripts, used from milestone 3, still use the old corridor's bounding box, `(-79.475, 43.650, -79.395, 43.745)`.
 
 ```bash
 cd python
 uv sync --all-extras
+uv run traffic-sim fetch                            # → /data/raw/ (pipeline sources)
+uv run traffic-sim build                            # → /data/staged/, /data/marts/
+uv run traffic-sim coverage                         # → /data/coverage/
 uv run python scripts/fetch_corridor_osm.py         # → /data/osm/
-uv run python scripts/fetch_toronto_open_data.py    # → /data/open/
 uv run python scripts/audit_osm_lanes.py            # → docs/osm-lane-audit.md
 ```
 
-The two fetch scripts skip files that already exist unless given `--force`. The audit script has no options.
+`fetch` and the OSM fetch script skip files that already exist unless given `--force`. The audit script has no options; its signals, TMC and Bluetooth sections read files from an older fetch script that the pipeline replaced, so only its OSM section can be regenerated as it stands.
+
+`traffic-sim coverage` reads the marts and writes four files to `/data/coverage/`:
+
+- `coverage_summary.csv`: the Study Area summary as `measure, group, value` rows. It covers full traffic signals by `SIGNALSYSTEM`, the screening result (`screening_pass` is the row count of [`docs/queries/screening.sql`](queries/screening.sql); it and its split into passes with a TMC under the current layout and passes via `layout_assumed` also appear as `_percent` rows, out of the Study Area's full traffic signals), TMCs by year, counts during a Construction Period or before the current layout, match rejects by reason, and the timing archive's checks and snapshots (`timing_feed_last_change_seen` is the date of the last change the archive's checks log saw).
+- `layout_flags_by_location.csv`: Study Area intersections with counts during a Construction Period or before the current layout.
+- `data_quality_findings.csv`: every cross-dataset mismatch, citywide, for reporting to the City. Findings are signals at an intersection with no `NODE_ID`, signal `NODE_ID`s and TMC location IDs missing from the Intersection File, and signals or TMC locations matched by ID but more than 100 m (`LOCATION_MISMATCH_M`) from that intersection. Those matches are kept.
+- `coverage_map.png`: counted intersections by year of latest count, full traffic signals by screening result, and TMCs by year.
+
+Every file carries a `provenance` column naming the source datasets and download dates. The marts also depend on the two reference files in `python/src/traffic_sim/reference/` (the Study Area and the layout history), which the column doesn't record; their git history is their provenance.
 
 ## Licences
 
 | Source | Licence | Attribution |
 |---|---|---|
-| City of Toronto Open Data | [Open Government Licence – Toronto](https://open.toronto.ca/open-data-license/) | "Contains information licensed under the Open Government Licence – Toronto." Some packages show no licence in their CKAN metadata; the portal's blanket licence applies. |
+| City of Toronto Open Data | [Open Government Licence – Toronto](https://open.toronto.ca/open-data-license/) | "Contains information licensed under the Open Government Licence – Toronto." Some packages show no licence in their CKAN metadata; Toronto Open Data's blanket licence applies. |
 | OpenStreetMap | [ODbL 1.0](https://www.openstreetmap.org/copyright) | "© OpenStreetMap contributors". Share-alike: a published derived database, such as a SUMO network built from OSM, must be ODbL-compatible. |
 | Ontario Road Network | [Open Government Licence – Ontario](https://www.ontario.ca/page/open-government-licence-ontario) | Attribution per the licence. Not fetched yet. |
 
@@ -31,7 +42,7 @@ The two fetch scripts skip files that already exist unless given `--force`. The 
 
 [Toronto Centreline](https://open.toronto.ca/dataset/toronto-centreline-tcl/) is the City's road network, refreshed daily, with about 64,000 segments (checked 2026-11-19). Fields include segment and intersection IDs, street names, address ranges, one-way direction, road class (`FEATURE_CODE`) and geometry. It has no lane counts, lane widths or turn lanes.
 
-City traffic datasets key their locations to Centreline intersections and PX numbers, so the Centreline is the reference that TMCs, signals and model outputs join to. Not fetched yet.
+City traffic datasets key their locations to Centreline intersections and PX numbers, so the Centreline is the reference that TMCs, signals and model outputs join to. `traffic-sim fetch` downloads the segments and the Intersection File.
 
 ### OpenStreetMap
 
@@ -49,15 +60,34 @@ The [ORN](https://data.ontario.ca/en/dataset/ontario-road-network-orn-composite)
 
 [Traffic Volumes – Multimodal Intersection Turning Movement Counts](https://open.toronto.ca/dataset/traffic-volumes-at-intersections-for-all-modes/) (CKAN package `811c4c10-7e5d-4c76-8d42-dab4e31c8265`) has vehicle, bike and pedestrian counts by approach and movement from 1984 to the present, refreshed often. Most counts cover 8 or 14 hours on a single day.
 
-These are the Volume Model's training data and the simulation's calibration target. The old corridor bbox holds 314 counted locations, and every key junction there has a recent 14-hour count, for example Allen/Eglinton W and E on 2026-03-24. Coverage of the full Study Area is part of milestone 1.
+These are the Volume Model's training data and the simulation's calibration target. The old corridor bbox holds 314 counted locations, and every key junction there has a recent 14-hour count, for example Allen/Eglinton W and E on 2026-03-24. Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md).
 
-Counts taken before a junction's current layout was built describe a different road. Eglinton Ave was under Crosstown construction for years, so Eglinton counts need checking against the construction dates.
+Counts taken before a junction's current layout was built describe a different road. Eglinton Ave was under Crosstown construction for years, so the turning-volume marts tag every count against the [layout history](#layout-history).
 
 ## Signals
 
-[Traffic Signals Tabular](https://open.toronto.ca/dataset/traffic-signals-tabular/) lists about 2,550 signals with their PX number, signal system (`SIGNALSYSTEM`) and control mode (`CONTROL_MODE`), plus a data dictionary.
+[Traffic Signals Tabular](https://open.toronto.ca/dataset/traffic-signals-tabular/) lists about 2,550 signals with their PX number, signal system (`SIGNALSYSTEM`) and control mode (`CONTROL_MODE`), plus a data dictionary. `traffic-sim fetch` downloads the `- 4326.csv` file resource (`aeda8fd7-e1d6-4d34-b62a-a7d6be10cc96`) and the readme (`8098ddfa-ec61-4c23-afd7-76830be73e4e`) to `/data/raw/traffic-signals-tabular/<download date>/`. The file CSV is used rather than the datastore dump because the dump has embedded newlines that DuckDB's strict CSV parser rejects. The readme (last updated 2022) is out of date: it doesn't document the `SCATS` signal system or the `SA1`, `FA`, `PA - MPS` and `PA - IPS` control modes found in the data. `traffic-sim build` writes `staged/signals.parquet` and `marts/signals.parquet`, which flags each signal as inside or outside the Study Area and as `adaptive` (true for `SCATS` and `SCOOT`, false for `TransSuite`, null where `SIGNALSYSTEM` is `None`; [ADR-0014](adr/0014-signal-timing-source.md)). A signal matches its Centreline intersection by `NODE_ID`. A signal with no `MIDBLOCK_ROUTE` whose `NODE_ID` is missing or not in the Intersection File falls back to the nearest intersection within 30 m, with the same rules as TMC count locations; midblock signals without a usable `NODE_ID` stay unmatched. `marts/unmatched_signals.parquet` lists the rest with a reason.
 
-[Traffic Signal Timing](https://open.toronto.ca/dataset/traffic-signal-timing/), refreshed daily, gives phasing and intervals for the past 7 days at about 2,300 TransSuite signals. It excludes SCOOT and SCATS adaptive signals. The portal keeps only 7 days, so `fetch_toronto_open_data.py` saves a dated snapshot on every run under `/data/open/signal_timing/`. Run it at least weekly and back up the snapshots.
+For Simulation Area screening ([ADR-0014](adr/0014-signal-timing-source.md) section 1), the signals mart also has `latest_current_layout_count_date`, the date of the most recent TMC at the signal's intersection taken under its current layout (null if none), and `layout_assumed`. `layout_assumed` is true when the intersection has no [layout history](#layout-history) and its latest TMC is no more than 5 years (`LAYOUT_ASSUMED_MAX_AGE_YEARS`) before the newest count date in the data; milestone 3 confirms those layouts against current imagery. [`docs/queries/screening.sql`](queries/screening.sql) lists the Study Area full traffic signals (control mode not `PA%`) that pass the data conditions: a TMC under the current layout or `layout_assumed`, and TransSuite (`adaptive` false). Run it from the repo root after a build:
+
+```bash
+uv run --project python python -c "import duckdb; duckdb.sql(open('docs/queries/screening.sql').read()).show(max_rows=10000)"
+```
+
+[Traffic Signal Timing](https://open.toronto.ca/dataset/traffic-signal-timing/) says it is refreshed daily with the phasing and intervals of the past 7 days at about 2,300 TransSuite signals. In fact the feed is frozen ([ADR-0014](adr/0014-signal-timing-source.md)): its one ZIP has been unchanged since 2026-09-04 and holds 66,912 phase status events from a single day, 2024-06-20, for 851 signals, with no cycle lengths, splits or offsets. It can't tell a modelled signal from an unmodelled one, so screening doesn't use it.
+
+`traffic-sim fetch` still downloads the ZIP (resource `02c90a3a-d754-4023-a283-ed5687e87f1f`) on every run, in case the City fixes it. It saves a new snapshot to `/data/raw/traffic-signal-timing/<date>/traffic-signals-timing.zip` only when the file's SHA-256 differs from the latest snapshot, and never overwrites one. Every check is appended to `/data/raw/traffic-signal-timing/checks.csv` (`checked_on,sha256,result`, where result is `saved`, `unchanged` or `kept_existing`), so missed days show up as gaps. `traffic-sim build` stages every snapshot as `staged/phase_events.parquet`: PX number (the feed's `TCS`), phase, status text, event time (UTC), event date (Toronto) and snapshot date.
+
+To archive daily without remembering to, register a Windows scheduled task once, from PowerShell in the repo's `python/` folder after `uv sync`. It runs the `traffic-sim` command that `uv sync` installs in `.venv`, so it doesn't need `uv` on the task's PATH. `-StartWhenAvailable` runs a missed day's check as soon as the computer is next on:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "$PWD\.venv\Scripts\traffic-sim.exe" -Argument "fetch" -WorkingDirectory $PWD
+$trigger = New-ScheduledTaskTrigger -Daily -At 9am
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
+Register-ScheduledTask -TaskName "traffic-sim fetch" -Action $action -Trigger $trigger -Settings $settings
+```
+
+A plain `fetch` skips the other sources once downloaded, so the daily run only checks the timing feed and looks for new TMC decade files.
 
 Most key junctions on the old corridor are semi-actuated:
 
@@ -66,6 +96,25 @@ Most key junctions on the old corridor are semi-actuated:
 - Dufferin/Eglinton and Bathurst/Bloor are fixed time (`FT`).
 
 From the data dictionary: SAV is semi-actuated with presence loops, vehicle extensions and no pedestrian buttons; SA2 is semi-actuated with pedestrian push buttons; FXT or FT is fixed time. The Baseline Controller uses SUMO's actuated control for actuated signals (ADR-0009). Signals listed as actuated also show where loop detectors exist, which defines the lowest Sensing Level.
+
+## Layout history
+
+Toronto Open Data has no usable record of past construction or lane changes (checked 2026-12-04), so nothing is fetched or staged as a seed:
+
+| Dataset | What it holds | Why it isn't a seed |
+|---|---|---|
+| [Road Restrictions](https://open.toronto.ca/dataset/road-restrictions/) | A real-time feed of current closures and restrictions. | No history is kept. |
+| [Capital Project Pipeline](https://open.toronto.ca/dataset/capital-project-pipeline/) | Upcoming capital projects for procurement. | Forward-looking only. |
+| [Cycling Network](https://open.toronto.ca/dataset/cycling-network/) | 1,581 bikeway segments with `INSTALLED` and `UPGRADED` years (1976 to 2025). | Years only, no dates, and nothing says whether a traffic lane was removed. |
+
+The layout history is therefore entered by hand in [`python/src/traffic_sim/reference/layout_history.yaml`](../python/src/traffic_sim/reference/layout_history.yaml), in the format set by [ADR-0013](adr/0013-layout-history-format.md). Each event cites its sources with an accessed date. City and Metrolinx documents are preferred over news. Centreline intersection IDs come from the staged Intersection File.
+
+It currently holds:
+
+- Eglinton Crosstown construction along Eglinton Ave in the Study Area (Keele St to the Don Valley Parkway), 2011-11-09 to 2026-02-08. This is one envelope for the whole corridor, from groundbreaking to the line's opening, because per-station dates aren't published in one place.
+- Crosstown layout changes: the at-grade section from Brentcliffe Rd east and a surface restoration of Eglinton Ave, both dated at the line's opening, and the Eglinton / Allen Rd ramps (2023-06-01). The surface restoration is a conservative envelope, so counts from before the construction aren't taken to describe today's road.
+- The eglintonTOday cycle tracks from Chaplin Cres to Avenue Rd (fall 2024) and the Yonge St ActiveTO Midtown cycle tracks (July 2021). Their sources give only a month or season, so each has a construction period covering that whole window and a layout change the day after (see the file's header).
+- The King Street Transit Priority Corridor from Bathurst St to Jarvis St (2017-11-12). Counts at intersections with no events get `layout_history_known = false`.
 
 ## Travel times
 
@@ -87,7 +136,7 @@ Travel-time validation is optional under ADR-0008 (see [validation.md](validatio
 
 ## Queue observations
 
-No queue dataset exists on the portal (searched 2026-07-06). Video or City traffic-camera images are the optional fallback.
+No queue dataset exists on Toronto Open Data (searched 2026-07-06). Video or City traffic-camera images are the optional fallback.
 
 ## Not in scope
 

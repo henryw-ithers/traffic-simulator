@@ -1,0 +1,211 @@
+# Layout history: Construction Periods and layout changes (ADR-0013).
+#
+# One event per real-world change. `build` validates this file and tags every
+# turning-volume count with its Layout Period, `during_construction`,
+# `current_layout` and `layout_history_known`. Dates are inclusive; an empty
+# `end` means ongoing. A layout_change takes effect on its `start` date.
+#
+# Centreline intersection IDs come from the staged Intersection File
+# (intersection-file-city-of-toronto, downloaded 2026-12-04): every
+# intersection on a segment of the named street inside the Study Area,
+# between the limits given in the description.
+#
+# Imprecise dates: where a source gives only a month or season, the uncertain
+# window is a `construction` event spanning that whole month or season,
+# followed by a `layout_change` starting the day after it ends. Seasons are
+# meteorological: fall is Sep 1 to Nov 30 (winter Dec 1 to Feb 28/29, spring
+# Mar 1 to May 31, summer Jun 1 to Aug 31). If an existing construction event
+# already covers the window at every listed intersection, only the
+# layout_change is added.
+
+- id: eglinton-crosstown-construction
+  kind: construction
+  description: >-
+    Eglinton Crosstown LRT (Line 5) construction along Eglinton Ave, Keele St
+    to the Don Valley Parkway. An envelope for the whole corridor: from the
+    project's groundbreaking to the line's opening. Restrictions at any one
+    intersection were shorter; per-station dates aren't published in one place.
+  start: 2011-11-09
+  end: 2026-02-08
+  sources:
+    - url: https://en.wikipedia.org/wiki/Line_5_Eglinton
+      accessed: 2026-12-04
+    - url: https://nationalpost.com/news/canada/ford-mcguinty-get-up-close-look-at-eglinton-lrt-construction
+      accessed: 2026-12-04
+    - url: https://www.ttc.ca/news/2026/February/TTC-to-begin-phased-start-to-service-on-Line-5-Eglinton
+      accessed: 2026-12-04
+  centreline_intersection_ids: [
+    13460119, 13460062, 13460008, 13459957, 13459915, 13459890, 13459878,
+    13459821, 13459781, 13459751, 30069501, 13459710, 13459649, 13459608,
+    13459569, 13459519, 13459506, 13459452, 13459413, 13459369, 13459361,
+    13459320, 13459303, 13459265, 13459208, 13459187, 13459148, 13459134,
+    13459093, 13459078, 13459036, 13458928, 13458906, 13458815, 13458775,
+    13458706, 13458604, 13458567, 13458563, 13458554, 13458518, 13458511,
+    13458471, 13458466, 13458434, 13458420, 13458384, 13458376, 13458339,
+    13458311, 13458307, 13458280, 13458248, 13458244, 13458213, 13458180,
+    13458146, 13458138, 13458117, 13458084, 13458006, 13457970, 13457927,
+    13457890, 13457863, 30008169, 13457799, 13457788, 13457743, 13457726,
+    13457708, 13457687, 13457668, 13457640, 13457599, 13457580, 13457557,
+    13457501, 13457449, 13457409, 13457377, 13457359, 30098919, 13457310,
+    30098916, 13457261, 13457225, 13457187, 13457177, 13457135, 13457078,
+    30012727, 13457029, 13456978, 13456944, 13456902, 13456858, 13456819,
+    13456781, 13456741, 13456728, 13456681, 13456636, 13456580, 13456567,
+    13456522, 13456488, 13456473, 13456448, 13456432, 13456391, 13456348,
+    30093359, 13456221, 13456213, 13456160, 13456085, 13455990, 13455899,
+    13455811, 30124299, 13455720, 13455442, 30004006, 13455296, 13455190,
+    60069248, 13455057, 30158748, 13454870, 13454752, 13454651, 30130879,
+    13454565, 60029965, 13454454, 13454380, 13454373, 60029886, 13454313
+  ]
+
+- id: eglinton-crosstown-at-grade-layout
+  kind: layout_change
+  description: >-
+    Eglinton Ave E from Brentcliffe Rd to the Don Valley Parkway rebuilt with
+    the LRT in a dedicated median: left turns and U-turns across it only at
+    signals, new right-turn-only lanes and signals. The City put the
+    by-laws in place before revenue service; dated at the line's opening.
+  start: 2026-02-08
+  sources:
+    - url: https://www.toronto.ca/legdocs/mmis/2025/ie/bgrd/backgroundfile-259393.pdf
+      accessed: 2026-12-04
+    - url: https://www.ttc.ca/news/2026/February/TTC-to-begin-phased-start-to-service-on-Line-5-Eglinton
+      accessed: 2026-12-04
+  centreline_intersection_ids: [
+    13455720, 13455442, 30004006, 13455296, 13455190, 60069248, 13455057,
+    30158748, 13454870, 13454752, 13454651, 30130879, 13454565, 60029965,
+    13454454, 13454380, 13454373, 60029886, 13454313
+  ]
+
+- id: eglinton-allen-reconfiguration
+  kind: layout_change
+  description: >-
+    Eglinton Ave W at the Allen Rd ramps rebuilt by the Crosstown: alternating
+    dual eastbound left turns and dual westbound right turns onto the
+    northbound on-ramp, and new north-south crosswalks. Metrolinx reopened it
+    in May 2023 (no day published): under the imprecise-dates rule the change
+    starts 2023-06-01, and eglinton-crosstown-construction already covers May
+    2023 at both intersections.
+  start: 2023-06-01
+  sources:
+    - url: https://www.toronto.ca/legdocs/mmis/2025/ie/bgrd/backgroundfile-259436.pdf
+      accessed: 2026-12-04
+    - url: https://www.ttc.ca/news/2026/February/TTC-to-begin-phased-start-to-service-on-Line-5-Eglinton
+      accessed: 2026-12-04
+    - url: https://www.toronto.ca/community-people/get-involved/public-consultations/infrastructure-projects/eglinton-allen-intersection-study/
+      accessed: 2026-12-04
+  centreline_intersection_ids: [
+    13458434, 13458384
+  ]
+
+- id: eglinton-crosstown-surface-restoration
+  kind: layout_change
+  description: >-
+    A conservative envelope, not a documented change at each intersection:
+    Eglinton Ave's surface was rebuilt after Crosstown construction, so counts
+    from before the construction are not assumed to describe today's road.
+    Covers every intersection in eglinton-crosstown-construction that isn't in
+    another Crosstown layout change, dated at the line's opening.
+  start: 2026-02-08
+  sources:
+    - url: https://www.ttc.ca/news/2026/February/TTC-to-begin-phased-start-to-service-on-Line-5-Eglinton
+      accessed: 2026-12-04
+  centreline_intersection_ids: [
+    13460119, 13460062, 13460008, 13459957, 13459915, 13459890, 13459878,
+    13459821, 13459781, 13459751, 30069501, 13459710, 13459649, 13459608,
+    13459569, 13459519, 13459506, 13459452, 13459413, 13459369, 13459361,
+    13459320, 13459303, 13459265, 13459208, 13459187, 13459148, 13459134,
+    13459093, 13459078, 13459036, 13458928, 13458906, 13458815, 13458775,
+    13458706, 13458604, 13458567, 13458563, 13458554, 13458518, 13458511,
+    13458471, 13458466, 13458420, 13458376, 13458339, 13458311, 13458307,
+    13458280, 13458248, 13458244, 13458213, 13458180, 13458146, 13458138,
+    13458117, 13458084, 13458006, 13457970, 13457927, 13457890, 13457863,
+    30008169, 13457799, 13457788, 13457743, 13457726, 13457708, 13457687,
+    13457668, 13457640, 13457599, 13457580, 13457557, 13457501, 13457449,
+    13457409, 13457377, 13457359, 30098919, 13457310, 30098916, 13457261,
+    13457225, 13457187, 13457177, 13457135, 13457078, 30012727, 13457029,
+    13456978, 13456944, 13456902, 13456858, 13456819, 13456781, 13456741,
+    13456728, 13456681, 13456636, 13456580, 13456567, 13456522, 13456488,
+    13456473, 13456448, 13456432, 13456391, 13456348, 30093359, 13456221,
+    13456213, 13456160, 13456085, 13455990, 13455899, 13455811, 30124299
+  ]
+
+- id: eglintontoday-cycle-tracks-installation
+  kind: construction
+  description: >-
+    eglintonTOday cycle tracks on Eglinton Ave W, Chaplin Cres to Avenue Rd,
+    "installed in fall 2024" (no dates published). Spans fall 2024 under the
+    imprecise-dates rule.
+  start: 2024-09-01
+  end: 2024-11-30
+  sources:
+    - url: https://www.toronto.ca/community-people/get-involved/public-consultations/infrastructure-projects/eglintontoday/
+      accessed: 2026-12-04
+  centreline_intersection_ids: &eglintontoday [
+    13457799, 13457788, 13457743, 13457726, 13457708, 13457687, 13457668,
+    13457640, 13457599, 13457580, 13457557, 13457501, 13457449
+  ]
+
+- id: eglintontoday-cycle-tracks
+  kind: layout_change
+  description: >-
+    eglintonTOday Complete Street: cycle tracks on Eglinton Ave W from Chaplin
+    Cres to Avenue Rd, installed in fall 2024. Starts the day after fall ends
+    under the imprecise-dates rule.
+  start: 2024-12-01
+  sources:
+    - url: https://www.toronto.ca/community-people/get-involved/public-consultations/infrastructure-projects/eglintontoday/
+      accessed: 2026-12-04
+  centreline_intersection_ids: *eglintontoday
+
+- id: yonge-activeto-cycle-tracks-installation
+  kind: construction
+  description: >-
+    ActiveTO Midtown Complete Street Pilot cycle tracks on Yonge St, "installed
+    in July 2021" (no dates published). Spans July 2021 under the
+    imprecise-dates rule.
+  start: 2021-07-01
+  end: 2021-07-31
+  sources:
+    - url: https://www.toronto.ca/legdocs/mmis/2023/ie/bgrd/backgroundfile-233866.pdf
+      accessed: 2026-12-04
+  centreline_intersection_ids: &yonge_activeto [
+    13463608, 13463436, 13463281, 13463257, 13463167, 13463136, 13463047,
+    13463015, 13462676, 13462611, 13462557, 14014263, 13462438, 30078034,
+    13462319, 13462305, 13462255, 13462159, 13462084, 13461921, 13461783,
+    13973615, 13461576, 13461519, 13461419, 13461390, 13461257, 13461211,
+    13461050, 13460866, 13460709, 13460639, 13460473, 13460295, 13460106,
+    14242420, 13459944, 13459913, 13459811, 13459743, 30118754, 30118751,
+    30086603, 13458904, 13458807, 13458578, 13458407, 13458253
+  ]
+
+- id: yonge-activeto-cycle-tracks
+  kind: layout_change
+  description: >-
+    ActiveTO Midtown cycle tracks on Yonge St. The 2023 staff report gives
+    their limits as 150 m north of Davisville Ave to 100 m south of Bloor St:
+    Millwood Rd (114 m north) to Hayden St (98 m south) on the Centreline. Starts the day after July 2021 under the imprecise-dates rule.
+  start: 2021-08-01
+  sources:
+    - url: https://www.toronto.ca/legdocs/mmis/2023/ie/bgrd/backgroundfile-233866.pdf
+      accessed: 2026-12-04
+  centreline_intersection_ids: *yonge_activeto
+
+- id: king-street-transit-priority
+  kind: layout_change
+  description: >-
+    King Street Transit Pilot, Bathurst St to Jarvis St: no through traffic at
+    Bathurst and Jarvis, no left turns at signals, right turns only from
+    King. Made a permanent Transit Priority Corridor on 2019-04-16 with the
+    same rules.
+  start: 2017-11-12
+  sources:
+    - url: https://www.toronto.ca/services-payments/streets-parking-transportation/transportation-projects/king-street-pilot/
+      accessed: 2026-12-04
+    - url: https://www.toronto.ca/services-payments/streets-parking-transportation/transportation-projects/king-street-pilot/how-to-use-the-king-street-transit-pilot/
+      accessed: 2026-12-04
+  centreline_intersection_ids: [
+    13467722, 14674279, 13467654, 13467592, 13467505, 13467465, 13467412,
+    13467365, 13467321, 13467253, 13467173, 13467146, 13467123, 13467083,
+    13466960, 13466888, 13466851, 13466814, 13466780, 13466774, 13466729,
+    13466630
+  ]

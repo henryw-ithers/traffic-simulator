@@ -1,0 +1,52 @@
+"""Fetch finds TMC decade files from the package's resource list (issue #4).
+
+No network: ``fetch`` takes an injectable HTTP function.
+"""
+
+import json
+from datetime import date
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from tmc_fixtures import TMC_PACKAGE
+from traffic_sim.fetch import fetch
+
+# Names as Toronto Open Data lists them: file resources end in .csv/.xml/.json, the
+# datastore copies of the same tables have no extension.
+TMC_RESOURCES = [
+    ("tmc_raw_data_1980_1989", "CSV", "ds-1980"),
+    ("tmc_raw_data_1980_1989.csv", "CSV", "rid-1980"),
+    ("tmc_raw_data_1980_1989.json", "JSON", "rid-1980-json"),
+    ("tmc_summary_data.csv", "CSV", "rid-summary"),
+    # A decade the code has never heard of.
+    ("tmc_raw_data_2030_2039.csv", "CSV", "rid-2030"),
+]
+
+
+def fake_get(url: str) -> bytes:
+    parsed = urlparse(url)
+    query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
+    if parsed.path.endswith("/package_show"):
+        assert query["id"] == TMC_PACKAGE
+        resources = [
+            {"name": name, "format": fmt, "id": rid} for name, fmt, rid in TMC_RESOURCES
+        ]
+        return json.dumps({"result": {"resources": resources}}).encode()
+    if parsed.path.endswith("/resource_show"):
+        rid = query["id"]
+        return json.dumps({"result": {"url": f"https://files/{rid}"}}).encode()
+    return f"contents of {parsed.path}".encode()
+
+
+def test_fetch_downloads_every_decade_file_in_the_resource_list(
+    tmp_path: Path,
+) -> None:
+    fetch(tmp_path, today=date(2026, 12, 4), get=fake_get)
+    folder = tmp_path / TMC_PACKAGE / "2026-12-04"
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "tmc_raw_data_1980_1989.csv",
+        "tmc_raw_data_2030_2039.csv",
+    ]
+    assert (folder / "tmc_raw_data_2030_2039.csv").read_bytes() == (
+        b"contents of /rid-2030"
+    )

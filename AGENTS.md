@@ -57,6 +57,14 @@ uv run black --check .
 
 Add dependencies with `uv add` so `uv.lock` stays current; CI installs with `--locked`. Changing the SUMO version is a deliberate change (ADR-0009). CI (`.github/workflows/ci.yml`) runs the above on Ubuntu and Windows.
 
+The data pipeline (needs network for `fetch`; CI doesn't run it):
+
+```bash
+uv run traffic-sim fetch      # raw Toronto Open Data into /data/raw/
+uv run traffic-sim build      # staged and mart Parquet tables
+uv run traffic-sim coverage   # Study Area coverage summary, data-quality findings, map
+```
+
 ## Agent skills
 
 ### Issue tracker

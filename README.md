@@ -13,13 +13,19 @@ The second question is answered in simulation. The project uses [SUMO](https://e
 
 | Milestone | What it produces | Status |
 |---|---|---|
-| 1. Data pipeline | Turning Movement Counts, Centreline, signal locations and timing for the Study Area, in DuckDB and Parquet, with a coverage map | In progress |
+| 1. Data pipeline | Turning Movement Counts, Centreline, signal locations and timing for the Study Area, in DuckDB and Parquet, with a coverage map | Done: [write-up](docs/results/milestone-1-data-pipeline.md) |
 | 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Not started |
 | 3. Simulation Area | A calibrated SUMO model of 4 to 8 signals, using the City's real timing | Not started |
 | 4. Learned Controller | An RL controller compared with the City's timing on Vehicle Delay | Not started |
 | 5. Sensing Levels | How much of that improvement survives with only the sensors Toronto's signals actually have | Not started |
 
 Each finished milestone gets a short write-up in `docs/results/` with its charts, numbers and limitations.
+
+### Milestone 1 result
+
+**619 of 877 Study Area signals have a TMC under their current layout and run on TransSuite.** 576 of them rely on an assumed layout: no recorded layout history, and a recent count. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-1-data-pipeline.md).
+
+![Study Area coverage map](docs/results/milestone-1-coverage-map.png)
 
 ## How it works
 
@@ -46,7 +52,7 @@ Experiments → Vehicle Delay, worst-approach delay, throughput, over 10 seeds
 
 ## Study Area
 
-The project covers Toronto from Keele St and Parkside Dr east to the Don Valley, and from Lawrence Ave south to Lake Ontario. The edges shrink where the data is too thin to support accurate predictions. Simulation starts with a small cluster of signals inside that area, chosen because every signal has a recent count and published timing. The Allen Rd and Eglinton Ave W junction, one of the city's hardest, comes later.
+The project covers Toronto from Keele St and Parkside Dr east to the Don Valley, and from Lawrence Ave south to Lake Ontario. The edges shrink where the data is too thin to support accurate predictions. Simulation starts with a small cluster of signals inside that area, chosen because every signal has a recent count under its current layout and runs on TransSuite, whose timing can be reproduced. The Allen Rd and Eglinton Ave W junction, one of the city's hardest, comes later.
 
 ## Stack
 
@@ -73,7 +79,7 @@ An earlier version of the project, with a simulation kernel written from scratch
 
 ## Getting started
 
-There's nothing to run end to end yet. Install [uv](https://docs.astral.sh/uv/), then:
+Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
 cd python
@@ -81,7 +87,15 @@ uv sync --all-extras    # Python 3.12, dev tools, data stack and SUMO 1.28
 uv run pytest           # includes a check that SUMO runs deterministically
 ```
 
-The data fetch scripts are described in [docs/data-sources.md](docs/data-sources.md).
+The data pipeline is three commands:
+
+```bash
+uv run traffic-sim fetch    # download raw files into /data/raw/<source>/<download date>/
+uv run traffic-sim build    # build /data/staged/*.parquet and /data/marts/*.parquet
+uv run traffic-sim coverage # write the coverage summary, findings and map to /data/coverage/
+```
+
+`fetch` skips files already downloaded; `--force` downloads them again under today's date. `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. `coverage` reads the marts and writes the Study Area coverage summary, the data-quality findings and the coverage map. Each command takes `--help`. The datasets, and the OSM scripts used for milestone 3, are described in [docs/data-sources.md](docs/data-sources.md).
 
 ## Documentation
 
