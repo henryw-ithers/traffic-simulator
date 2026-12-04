@@ -1,6 +1,6 @@
 # ADR-0015: Model Configs for Volume Model training
 
-**Status:** Proposed
+**Status:** Accepted (Henry, 2026-12-04)
 **Date:** 2026-12-04
 **Deciders:** Henry
 **Amends:** [ADR-0012](0012-experiments.md), section 1
@@ -37,5 +37,5 @@
 
 ## Action items
 
-1. [ ] Henry: review and accept or amend this ADR.
+1. [x] Henry: review and accept or amend this ADR. Accepted 2026-12-04.
 2. [ ] Add the Model Config pydantic model and `train CONFIG` (issue #18).
