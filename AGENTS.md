@@ -17,7 +17,7 @@ Work toward the current milestone in ADR-0008. Its list of milestones runs: data
 
 ## Vocabulary
 
-Read [GLOSSARY.md](GLOSSARY.md) before naming anything. Use its terms in code, tests, issues and docs (Study Area, Simulation Area, Volume Model, Baseline Controller, Learned Controller, Sensing Level, Vehicle Delay, Experiment), and avoid the synonyms it lists.
+Read [GLOSSARY.md](GLOSSARY.md) before naming anything. Use its terms in code, tests, issues and docs (Study Area, Simulation Area, Volume Model, Baseline Controller, Learned Controller, Sensing Level, Vehicle Delay, Experiment, Model Config), and avoid the synonyms it lists.
 
 ## Architecture
 
@@ -30,7 +30,7 @@ Read [GLOSSARY.md](GLOSSARY.md) before naming anything. Use its terms in code, t
 
 - Python: format and lint with `ruff` and `black`, and type-hint public functions. Use `pydantic` or `dataclasses` for configs, not loose dicts.
 - Data: DuckDB and Parquet, in the raw, staged and marts stages from [ADR-0010](docs/adr/0010-data-platform.md). Every derived table records its source datasets and download dates.
-- Reproducibility: every result comes from an Experiment file ([ADR-0012](docs/adr/0012-experiments.md)). All randomness takes an explicit seed, including SUMO's `--seed`, NumPy `Generator`s, LightGBM and RL libraries.
+- Reproducibility: every result comes from an Experiment file ([ADR-0012](docs/adr/0012-experiments.md)) or, for Volume Model training, a Model Config ([ADR-0015](docs/adr/0015-model-configs.md)). All randomness takes an explicit seed, including SUMO's `--seed`, NumPy `Generator`s, LightGBM and RL libraries.
 - Signal control: the Baseline Controller and Learned Controllers must be interchangeable behind one interface, so an Experiment can swap them without other code changes.
 - Toronto-specific identifiers and schemas (PX numbers, Centreline IDs, City dataset fields) are fine anywhere. The project covers Toronto only.
 - Study Area and Simulation Area boundaries live in data files, not in code.

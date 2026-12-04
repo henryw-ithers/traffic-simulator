@@ -66,6 +66,10 @@ _Avoid_: congestion, traffic (as a measured quantity), wait time
 
 ### Reproducibility
 
+**Model Config**:
+One config that pins everything a Volume Model training result depends on: model type, features, hyperparameters, quantiles, seed, and the split it was trained and tested on ([ADR-0015](docs/adr/0015-model-configs.md)).
+_Avoid_: experiment (that's a simulation config), training run, recipe
+
 **Experiment**:
 One config that pins everything a result depends on: network version, demand version, controller, Sensing Level and seed set.
 _Avoid_: run, scenario (a deferred concept for network changes)
