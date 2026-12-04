@@ -8,7 +8,9 @@ movements), so each kept or dropped count is 12 rows.
   trail (not a road, so not a leg). Counts in 2010 (during construction, dropped),
   2019 (before the layout change, dropped), 2022 (also a partial 09:00 hour,
   dropped) and 2023.
-- Intersection 300: no layout history, no signal, one Collector leg; one count.
+- Intersection 300: no layout history, no signal, one Collector leg; a 2018
+  count, then counts either side of the pandemic period's edges (2020-03-16,
+  2020-03-17 and 2021-12-31).
 - A 2020 count with retired Centreline ID 999, nowhere near an intersection.
 """
 
@@ -91,6 +93,9 @@ COUNTS = [
     count("4", "2023-05-02", "100", -79.37),
     count("5", "2018-05-01", "300", -79.36),  # no layout history
     count("6", "2020-06-02", "999", -79.33),  # retired ID, unmatched
+    count("7", "2020-03-16", "300", -79.36),  # the day before the pandemic period
+    count("8", "2020-03-17", "300", -79.36),  # its first day
+    count("9", "2021-12-31", "300", -79.36),  # its last day
 ]
 
 
@@ -137,8 +142,8 @@ def read_examples(made: Path) -> list[dict]:
 
 def test_filters_keep_only_usable_full_hours(made: Path) -> None:
     rows = read_examples(made)
-    assert sorted({row["count_id"] for row in rows}) == [3, 4, 5]
-    assert len(rows) == 36
+    assert sorted({row["count_id"] for row in rows}) == [3, 4, 5, 7, 8, 9]
+    assert len(rows) == 72
     assert {row["hour"] for row in rows} == {8}
 
 
@@ -206,6 +211,15 @@ def test_features_of_an_unsignalized_intersection_without_history(made: Path) ->
     assert row["road_class_group"] == "collector"
 
 
+def test_pandemic_period_runs_from_the_emergency_to_the_end_of_2021(
+    made: Path,
+) -> None:
+    rows = read_examples(made)
+    assert {
+        c: row_for(rows, c, "N", "through")["pandemic_period"] for c in (3, 5, 7, 8, 9)
+    } == {3: False, 5: False, 7: False, 8: True, 9: True}
+
+
 def test_provenance_names_every_source(made: Path) -> None:
     [(datasets,)] = duckdb.connect().execute(f"""
         SELECT list_sort(list_distinct([p.dataset FOR p IN provenance]))
@@ -225,4 +239,4 @@ def test_command_prints_rows_dropped_and_examples(
     assert main(["examples", "--data-dir", str(data_dir), "--out-dir", str(made)]) == 0
     printed = capsys.readouterr().out
     assert "partial_hour: 12" in printed
-    assert "examples: 36" in printed
+    assert "examples: 72" in printed

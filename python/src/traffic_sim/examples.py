@@ -28,6 +28,12 @@ PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to
 18:00 (PM peak)."""
 
+# Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
+# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020). The
+# end, 2021-12-31, is Henry's call (2026-12-04), not a legal date.
+PANDEMIC = "h.count_date BETWEEN DATE '2020-03-17' AND DATE '2021-12-31'"
+"""``pandemic_period``: counted while COVID-19 made traffic abnormal."""
+
 ROAD_CLASS_GROUP = """CASE
     WHEN r.highest_road_class_code < 201400 THEN 'arterial'
     WHEN r.highest_road_class_code < 201500 THEN 'collector'
@@ -139,6 +145,7 @@ def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
                     CAST(month(h.count_date) AS INTEGER) AS month,
                     CAST(year(h.count_date) AS INTEGER) AS year,
                     {PEAK} AS is_peak,
+                    {PANDEMIC} AS pandemic_period,
                     h.approach, h.movement,
                     r.highest_road_class, r.lowest_road_class, r.leg_count,
                     {ROAD_CLASS_GROUP} AS road_class_group,
