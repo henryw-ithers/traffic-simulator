@@ -1,4 +1,4 @@
-"""Command line: ``traffic-sim fetch``, ``build`` and ``coverage``."""
+"""Command line: ``traffic-sim fetch``, ``build``, ``coverage`` and ``examples``."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from traffic_sim.coverage import coverage
+from traffic_sim.examples import examples
 from traffic_sim.fetch import fetch
 from traffic_sim.pipeline import STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
@@ -48,6 +49,15 @@ def main(argv: list[str] | None = None) -> int:
     coverage_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "coverage")
     coverage_parser.add_argument("--study-area", type=Path, default=STUDY_AREA_FILE)
 
+    examples_parser = commands.add_parser(
+        "examples",
+        help="write the Volume Model's examples, one row per usable hourly movement",
+    )
+    examples_parser.add_argument(
+        "--data-dir", type=Path, default=DATA_DIR, help="holds staged/ and marts/"
+    )
+    examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "examples")
+
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args.raw_dir, force=args.force)
@@ -55,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "coverage":
             coverage(args.data_dir, args.out_dir, study_area=args.study_area)
+            print(f"wrote {args.out_dir}")
+            return 0
+        if args.command == "examples":
+            for name, rows in examples(args.data_dir, args.out_dir).items():
+                print(f"{name}: {rows:,}")
             print(f"wrote {args.out_dir}")
             return 0
         build(args.raw_dir, args.out_dir, study_area=args.study_area)
