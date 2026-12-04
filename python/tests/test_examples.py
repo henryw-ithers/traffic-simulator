@@ -174,6 +174,7 @@ def test_features_of_a_signalized_intersection_with_history(made: Path) -> None:
     assert row["road_class_group"] == "arterial"
     assert row["is_peak"] is True  # Tuesday 08:00
     assert (row["signal_system"], row["control_mode"]) == ("TransSuite", "SA1")
+    assert row["is_signalized"] is True
     assert (round(row["longitude"], 2), round(row["latitude"], 2)) == (-79.37, 43.65)
     assert row["layout_history_known"] is True
     assert row["in_study_area"] is True
@@ -199,6 +200,7 @@ def test_features_of_an_unsignalized_intersection_without_history(made: Path) ->
     assert row["years_since_last_count"] is None
     assert row["layout_history_known"] is False
     assert (row["signal_system"], row["control_mode"]) == (None, None)
+    assert row["is_signalized"] is False
     assert (row["highest_road_class"], row["lowest_road_class"]) == (
         "Collector", "Collector",
     )  # fmt: skip

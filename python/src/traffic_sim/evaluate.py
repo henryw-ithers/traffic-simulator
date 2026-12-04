@@ -15,12 +15,16 @@ Predictions table contract (any number of models and test sets):
 - ``years_since_last_count`` (number): null when never counted. Sliced as
   ``never counted`` whenever ``never_counted`` is true.
 - ``is_peak`` (boolean): the hour is an AM or PM peak hour.
+- ``is_signalized`` (boolean): the intersection has a full traffic signal on a
+  signal system (from the examples).
 
 Metrics table: ``model``, ``test_set``, ``slice``, ``slice_value``, ``n``,
 ``mae`` (vehicles per hour), ``geh_under_5_share`` and ``band_coverage`` (share
 of rows with q10 <= volume <= q90). Slice ``all`` (value ``all``) is the whole
-test set. GEH = sqrt(2(m - c)^2 / (m + c)) on hourly flows, taken as 0 when
-m + c = 0.
+test set. Slice ``headline`` (D6 on #13) is signalized intersections at
+peak hours: its ``true`` value is the headline number. The test sets are Study
+Area only, so it needs no Study Area flag. GEH = sqrt(2(m - c)^2 / (m + c))
+on hourly flows, taken as 0 when m + c = 0.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ PREDICTION_COLUMNS = [
     "road_class_group",
     "years_since_last_count",
     "is_peak",
+    "is_signalized",
 ]
 
 # slice name -> SQL for its value (text). Years buckets are half-open: [0, 3) ...
@@ -59,6 +64,7 @@ SLICES = {
         WHEN years_since_last_count < 11 THEN '6-11'
         ELSE '11+' END""",
     "peak": "is_peak::VARCHAR",
+    "headline": "(is_signalized AND is_peak)::VARCHAR",
 }
 
 
@@ -85,7 +91,7 @@ def evaluate(predictions: Path, out: Path) -> None:
             WITH scored AS (
                 SELECT
                     model, test_set, never_counted, road_class_group,
-                    years_since_last_count, is_peak,
+                    years_since_last_count, is_peak, is_signalized,
                     abs(q50 - volume) AS error,
                     -- a negative prediction is a flow of 0 for GEH
                     CASE WHEN greatest(q50, 0) + volume = 0 THEN 0

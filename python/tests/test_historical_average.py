@@ -104,6 +104,7 @@ def paths(tmp_path: Path) -> tuple[Path, Path]:
             CAST(isodow(count_date) AS INTEGER) AS day_of_week,
             isodow(count_date) <= 5 AND hour IN (7, 8, 9, 16, 17, 18) AS is_peak,
             'arterial' AS road_class_group,
+            true AS is_signalized,
             1.0 AS years_since_last_count,
             [{{'dataset': 'tmc', 'download_date': DATE '2026-12-04'}}]
                 AS provenance
