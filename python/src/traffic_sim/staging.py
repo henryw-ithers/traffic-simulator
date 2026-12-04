@@ -12,6 +12,10 @@ from pathlib import Path
 import duckdb
 
 from traffic_sim.raw import (
+    CENTRELINE,
+    CENTRELINE_CSV,
+    INTERSECTIONS,
+    INTERSECTIONS_CSV,
     SIGNALS_CSV,
     TMC,
     TRAFFIC_SIGNALS,
@@ -100,6 +104,99 @@ def stage_signals(
                 {provenance_sql(raw)} AS provenance
             FROM {relation}
             ORDER BY px
+        ) TO {sql_string(out)} (FORMAT parquet)
+        """)
+    return out
+
+
+SEGMENTS_COLUMNS = [
+    "CENTRELINE_ID",
+    "LINEAR_NAME_FULL",
+    "FROM_INTERSECTION_ID",
+    "TO_INTERSECTION_ID",
+    "ONEWAY_DIR_CODE",
+    "FEATURE_CODE",
+    "FEATURE_CODE_DESC",
+    "geometry",
+]
+
+
+def stage_centreline_segments(
+    con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path
+) -> Path:
+    """Centreline segments, one row per segment ID.
+
+    The layer includes non-road features (rail, rivers, trails); ``road_class``
+    keeps the City's feature description so later stages can filter.
+    ``oneway_dir_code`` is 1 (one-way along the digitized direction), -1
+    (against it) or NULL (two-way).
+    """
+    raw = latest(raw_dir, CENTRELINE, CENTRELINE_CSV)
+    relation = read_csv_sql(raw.path)
+    require_columns(con, raw, relation, SEGMENTS_COLUMNS)
+    out = staged_dir / "centreline_segments.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                CAST(CENTRELINE_ID AS BIGINT) AS centreline_segment_id,
+                {text("LINEAR_NAME_FULL")} AS street_name,
+                CAST(FROM_INTERSECTION_ID AS BIGINT) AS from_intersection_id,
+                CAST(TO_INTERSECTION_ID AS BIGINT) AS to_intersection_id,
+                {text("FEATURE_CODE_DESC")} AS road_class,
+                CAST(FEATURE_CODE AS INTEGER) AS road_class_code,
+                CAST(ONEWAY_DIR_CODE AS SMALLINT) AS oneway_dir_code,
+                ST_SetCRS(ST_GeomFromGeoJSON(geometry), 'OGC:CRS84') AS geometry,
+                {provenance_sql(raw)} AS provenance
+            FROM {relation}
+            ORDER BY centreline_segment_id
+        ) TO {sql_string(out)} (FORMAT parquet)
+        """)
+    return out
+
+
+INTERSECTIONS_COLUMNS = [
+    "INTERSECTION_ID",
+    "ELEVATION_ID",
+    "INTERSECTION_DESC",
+    "CLASSIFICATION",
+    "CLASSIFICATION_DESC",
+    "NUMBER_OF_ELEVATIONS",
+    "ELEVATION_LEVEL",
+    "geometry",
+]
+
+
+def stage_centreline_intersections(
+    con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path
+) -> Path:
+    """Centreline intersections, one row per intersection ID.
+
+    The Intersection File has one row per elevation of a multi-level
+    intersection. The lowest elevation is kept so joins on the ID don't fan out.
+    """
+    raw = latest(raw_dir, INTERSECTIONS, INTERSECTIONS_CSV)
+    relation = read_csv_sql(raw.path)
+    require_columns(con, raw, relation, INTERSECTIONS_COLUMNS)
+    out = staged_dir / "centreline_intersections.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                CAST(INTERSECTION_ID AS BIGINT) AS centreline_intersection_id,
+                {text("INTERSECTION_DESC")} AS intersection_name,
+                {text("CLASSIFICATION_DESC")} AS classification,
+                {text("CLASSIFICATION")} AS classification_code,
+                CAST(NUMBER_OF_ELEVATIONS AS INTEGER) AS number_of_elevations,
+                ST_SetCRS(
+                    ST_PointOnSurface(ST_GeomFromGeoJSON(geometry)), 'OGC:CRS84'
+                ) AS location,
+                {provenance_sql(raw)} AS provenance
+            FROM {relation}
+            QUALIFY row_number() OVER (
+                PARTITION BY INTERSECTION_ID
+                ORDER BY TRY_CAST(ELEVATION_LEVEL AS INTEGER) NULLS FIRST,
+                    CAST(ELEVATION_ID AS BIGINT)
+            ) = 1
+            ORDER BY centreline_intersection_id
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
     return out

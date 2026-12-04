@@ -11,9 +11,16 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from centreline_fixtures import write_centreline
 from test_build_signals import FIXTURE_SIGNALS, STUDY_AREA, write_signals
 from tmc_fixtures import TMC_HEADER, TMC_PACKAGE, write_tmc_fixture
 from traffic_sim.pipeline import BuildError, build
+
+
+def write_other_sources(raw_dir: Path) -> None:
+    """``build`` needs every source's raw files, not only the TMCs."""
+    write_signals(raw_dir, FIXTURE_SIGNALS)
+    write_centreline(raw_dir)
 
 
 def query(sql: str) -> list[tuple]:
@@ -32,7 +39,7 @@ def study_area(tmp_path: Path) -> Path:
 @pytest.fixture
 def built(tmp_path: Path, study_area: Path) -> Path:
     raw_dir = tmp_path / "raw"
-    write_signals(raw_dir, FIXTURE_SIGNALS)
+    write_other_sources(raw_dir)
     write_tmc_fixture(raw_dir)
     out_dir = tmp_path / "out"
     build(raw_dir, out_dir, study_area=study_area)
@@ -128,14 +135,14 @@ def test_turning_volumes_record_provenance(built: Path, table: str) -> None:
 
 def test_missing_tmc_files_fail_clearly(tmp_path: Path, study_area: Path) -> None:
     raw_dir = tmp_path / "raw"
-    write_signals(raw_dir, FIXTURE_SIGNALS)
+    write_other_sources(raw_dir)
     with pytest.raises(BuildError, match="tmc_raw_data"):
         build(raw_dir, tmp_path / "out", study_area=study_area)
 
 
 def test_missing_tmc_column_fails_clearly(tmp_path: Path, study_area: Path) -> None:
     raw_dir = tmp_path / "raw"
-    write_signals(raw_dir, FIXTURE_SIGNALS)
+    write_other_sources(raw_dir)
     write_tmc_fixture(raw_dir, [c for c in TMC_HEADER if c != "w_appr_bus_l"])
     with pytest.raises(BuildError, match="w_appr_bus_l"):
         build(raw_dir, tmp_path / "out", study_area=study_area)
@@ -144,7 +151,7 @@ def test_missing_tmc_column_fails_clearly(tmp_path: Path, study_area: Path) -> N
 def test_new_tmc_volume_column_fails_clearly(tmp_path: Path, study_area: Path) -> None:
     # e.g. the City starts publishing U-turns; dropping them would undercount.
     raw_dir = tmp_path / "raw"
-    write_signals(raw_dir, FIXTURE_SIGNALS)
+    write_other_sources(raw_dir)
     write_tmc_fixture(raw_dir, TMC_HEADER + ["n_appr_cars_u"])
     with pytest.raises(BuildError, match="n_appr_cars_u"):
         build(raw_dir, tmp_path / "out", study_area=study_area)
