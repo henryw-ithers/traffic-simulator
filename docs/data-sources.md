@@ -32,7 +32,7 @@ Every file carries a `provenance` column naming the source datasets and download
 
 | Source | Licence | Attribution |
 |---|---|---|
-| City of Toronto Open Data | [Open Government Licence – Toronto](https://open.toronto.ca/open-data-license/) | "Contains information licensed under the Open Government Licence – Toronto." Some packages show no licence in their CKAN metadata; the portal's blanket licence applies. |
+| City of Toronto Open Data | [Open Government Licence – Toronto](https://open.toronto.ca/open-data-license/) | "Contains information licensed under the Open Government Licence – Toronto." Some packages show no licence in their CKAN metadata; Toronto Open Data's blanket licence applies. |
 | OpenStreetMap | [ODbL 1.0](https://www.openstreetmap.org/copyright) | "© OpenStreetMap contributors". Share-alike: a published derived database, such as a SUMO network built from OSM, must be ODbL-compatible. |
 | Ontario Road Network | [Open Government Licence – Ontario](https://www.ontario.ca/page/open-government-licence-ontario) | Attribution per the licence. Not fetched yet. |
 
@@ -136,7 +136,7 @@ Travel-time validation is optional under ADR-0008 (see [validation.md](validatio
 
 ## Queue observations
 
-No queue dataset exists on the portal (searched 2026-07-06). Video or City traffic-camera images are the optional fallback.
+No queue dataset exists on Toronto Open Data (searched 2026-07-06). Video or City traffic-camera images are the optional fallback.
 
 ## Not in scope
 

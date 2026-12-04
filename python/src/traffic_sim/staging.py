@@ -65,7 +65,7 @@ def require_columns(
 
 
 def text(column: str) -> str:
-    """The portal writes null text as the string 'None'."""
+    """Toronto Open Data writes null text as the string 'None'."""
     return f"nullif(trim({column}), 'None')"
 
 

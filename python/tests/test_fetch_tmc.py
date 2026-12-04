@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 from tmc_fixtures import TMC_PACKAGE
 from traffic_sim.fetch import fetch
 
-# Names as the portal lists them: file resources end in .csv/.xml/.json, the
+# Names as Toronto Open Data lists them: file resources end in .csv/.xml/.json, the
 # datastore copies of the same tables have no extension.
 TMC_RESOURCES = [
     ("tmc_raw_data_1980_1989", "CSV", "ds-1980"),

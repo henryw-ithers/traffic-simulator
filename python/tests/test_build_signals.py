@@ -62,7 +62,7 @@ def signal_row(
     comment: str = "None",
     node_id: str = "13466793",
 ) -> dict[str, str]:
-    """One raw row, with the portal's text 'None' for null text fields."""
+    """One raw row, with Toronto Open Data's text 'None' for null text fields."""
     row = {column: "" for column in SIGNALS_HEADER}
     row.update(
         {

@@ -48,7 +48,7 @@ FIXTURE_TIMING = [
 def timing_zip(
     rows: list[dict] = FIXTURE_TIMING, header: list[str] = TIMING_HEADER
 ) -> bytes:
-    """A ZIP holding one CSV, as the portal publishes it."""
+    """A ZIP holding one CSV, as Toronto Open Data publishes it."""
     text = io.StringIO()
     writer = csv.DictWriter(text, fieldnames=header, extrasaction="ignore")
     writer.writeheader()
