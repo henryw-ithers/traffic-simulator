@@ -1,5 +1,6 @@
 """Historical-average baseline seam tests (issue #17): write a fixture examples
-table and a hand-made split, run ``train baseline``, read the predictions.
+table and a hand-made split, run the baseline (directly or
+through a Model Config), read the predictions.
 
 Split: intersection 2 is the location test set, intersection 5 a validation
 intersection; cut-off 2025-01-01; 2024 rows are validation. Validation rows are
