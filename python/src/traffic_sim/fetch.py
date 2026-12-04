@@ -64,6 +64,15 @@ def discovered_resources(source: Source, get: HttpGet) -> tuple[Resource, ...]:
     )
 
 
+def write_whole(dest: Path, payload: bytes) -> None:
+    """Write via a ``.partial`` file, so an interrupted write never leaves a
+    truncated ``dest`` that later runs would take as downloaded."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".partial")
+    partial.write_bytes(payload)
+    partial.replace(dest)
+
+
 def fetch_resource(
     raw_dir: Path,
     source: Source,
@@ -80,10 +89,7 @@ def fetch_resource(
     url = resource_url(resource, get)
     print(f"fetching {url} ...")
     payload = get(url)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    partial = dest.with_name(dest.name + ".partial")
-    partial.write_bytes(payload)
-    partial.replace(dest)
+    write_whole(dest, payload)
     print(f"wrote {dest} ({len(payload):,} bytes)")
     return dest
 
@@ -105,10 +111,7 @@ def archive_signal_timing(raw_dir: Path, today: date, get: HttpGet) -> str:
     elif dest.exists():
         result = "kept_existing"  # changed again today; never overwrite
     else:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        partial = dest.with_name(dest.name + ".partial")
-        partial.write_bytes(payload)
-        partial.replace(dest)
+        write_whole(dest, payload)
         result = "saved"
     log = raw_dir / SIGNAL_TIMING.name / SIGNAL_TIMING_CHECKS
     is_new = not log.exists()
