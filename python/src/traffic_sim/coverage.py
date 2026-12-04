@@ -240,7 +240,7 @@ def summary_rows(
         changes = [r["checked_on"] for r in checks if r["result"] != "unchanged"]
         if changes:
             # The archive's own evidence; the feed may have been frozen longer.
-            rows.append(("timing_feed_unchanged_since", "", changes[-1]))
+            rows.append(("timing_feed_last_change_seen", "", changes[-1]))
     [(first, last)] = con.execute(
         f"SELECT min(event_date), max(event_date) FROM {tables['phase_events']}"
     ).fetchall()

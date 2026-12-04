@@ -184,7 +184,7 @@ def test_summary_counts_layout_rejects_and_timing(covered: Path) -> None:
     assert summary[("study_area_signal_rejects", "beyond_tolerance")] == "1"
     assert summary[("timing_feed_checks", "")] == "5"
     assert summary[("timing_feed_snapshots", "")] == "2"
-    assert summary[("timing_feed_unchanged_since", "")] == "2026-10-01"
+    assert summary[("timing_feed_last_change_seen", "")] == "2026-10-01"
     assert summary[("timing_feed_event_dates", "")] == "2024-06-20"
     assert all("traffic-signals-tabular" in row["provenance"] for row in rows)
 
