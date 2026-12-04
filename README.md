@@ -23,7 +23,7 @@ Each finished milestone gets a short write-up in `docs/results/` with its charts
 
 ### Milestone 1 result
 
-**685 of 989 Study Area signals have a TMC under their current layout and run on TransSuite.** 642 of them rely on an assumed layout: no recorded layout history, and a recent count. These numbers are for the Study Area as extended on 2026-12-04. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-1-data-pipeline.md), which reports the original Study Area.
+**680 of 989 Study Area signals have a TMC under their current layout and run on TransSuite.** 631 of them rely on an assumed layout: no recorded layout history, and a recent count. These numbers are for the Study Area as extended on 2026-12-04. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-1-data-pipeline.md), which reports the original Study Area.
 
 ![Study Area coverage map](docs/results/milestone-1-coverage-map.png)
 

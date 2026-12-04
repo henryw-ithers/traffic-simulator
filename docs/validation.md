@@ -39,6 +39,8 @@ Location test rows are the `never_counted` slice in `evaluate`. The milestone 2 
 | Training | 4,449 | 20,689 | 1,711,452 |
 | Unused | 897 | 1,100 | 184,800 |
 
+Later the same day the layout history was extended to the new area (the Crosstown west of Keele St and the Bloor St W cycle tracks west of Keele St). The rebuild drops counts taken during construction or before the current layout there, leaving 2,704,272 examples. The split file is unchanged: sets are assigned by intersection and date, so the dropped examples simply leave their sets.
+
 An intersection can sit in more than one of the last four sets in different years; the location test intersections are in no other set.
 
 If a model is changed after looking at test results, the test set has been used for tuning. The write-up must say so, or the split must be redrawn.
