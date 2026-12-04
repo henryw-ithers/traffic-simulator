@@ -11,10 +11,11 @@ from traffic_sim.coverage import coverage
 from traffic_sim.evaluate import evaluate
 from traffic_sim.examples import examples
 from traffic_sim.fetch import fetch
-from traffic_sim.historical_average import historical_average
+from traffic_sim.model_config import load_model_config
 from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
 from traffic_sim.split import split
+from traffic_sim.train import train
 
 # /data at the repo root (gitignored). The package lives at python/src/traffic_sim.
 # shortcut: resolves only from a repo checkout (editable install); pass
@@ -75,20 +76,17 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     train_parser = commands.add_parser(
-        "train", help="predict the validation and test examples with a Volume Model"
+        "train",
+        help="train the Volume Model a Model Config names, evaluate it, log to MLflow",
     )
-    # shortcut: a fixed model name, no config file; #18 adds the training config
-    # once D4 on #13 names it.
-    train_parser.add_argument("model", choices=["baseline"])
+    train_parser.add_argument("config", type=Path, help="a Model Config (YAML)")
     train_parser.add_argument(
         "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
     )
     train_parser.add_argument(
-        "--split", type=Path, default=REFERENCE_DIR / "split.yaml"
+        "--out-dir", type=Path, help="default: data/<the config's name>"
     )
-    train_parser.add_argument(
-        "--out", type=Path, default=DATA_DIR / "baseline" / "predictions.parquet"
-    )
+    train_parser.add_argument("--mlflow-dir", type=Path, default=DATA_DIR / "mlflow")
 
     evaluate_parser = commands.add_parser(
         "evaluate",
@@ -120,11 +118,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out}")
             return 0
         if args.command == "train":
-            for fallback, rows in historical_average(
-                args.examples, args.split, args.out
-            ).items():
-                print(f"{fallback}: {rows:,}")
-            print(f"wrote {args.out}")
+            out_dir = args.out_dir or DATA_DIR / load_model_config(args.config).name
+            run_id = train(args.config, args.examples, out_dir, args.mlflow_dir)
+            print(f"wrote {out_dir}; MLflow run {run_id}")
             return 0
         if args.command == "evaluate":
             out = args.out or args.predictions.with_name("metrics.parquet")

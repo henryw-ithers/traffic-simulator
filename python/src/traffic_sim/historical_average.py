@@ -1,5 +1,5 @@
-"""The historical-average baseline Volume Model: ``traffic-sim train baseline``
-(issue #17).
+"""The historical-average baseline Volume Model (issue #17), trained through its
+Model Config (``configs/baseline.yaml``, issue #18).
 
 Predicts every validation, location test and time test example from history
 before the cut-off: validation examples from ``label_examples``'s ``training``
@@ -7,7 +7,9 @@ set only, test examples from ``training`` and ``validation`` (select on
 validation, then refit before scoring the test sets). Test set rows are never
 history. The point prediction ``q50`` is the median of the matching history and
 ``q10`` and ``q90`` its 10th and 90th percentiles (DuckDB ``quantile_cont``), so
-q10 <= q50 <= q90. The first level with any matching history wins, recorded in
+q10 <= q50 <= q90. With ``exclude_pandemic_period``, counts in the pandemic
+period are not history; a level left with no history falls through as usual.
+The first level with any matching history wins, recorded in
 ``fallback``:
 
 1. ``intersection``: same intersection, approach, movement and hour, weekday or
@@ -19,8 +21,8 @@ q10 <= q50 <= q90. The first level with any matching history wins, recorded in
 3. ``road_class_group``: same ``road_class_group``, movement and hour.
 
 Writes one row per predicted example, the examples' columns plus ``model``
-(``baseline``), ``test_set`` (the ``split_set``), ``q10``, ``q50``, ``q90`` and
-``fallback``: the predictions table ``evaluate`` scores.
+(the Model Config's name), ``test_set`` (the ``split_set``), ``q10``, ``q50``,
+``q90`` and ``fallback``: the predictions table ``evaluate`` scores.
 """
 
 from __future__ import annotations
@@ -58,7 +60,14 @@ LEVELS = {
 }
 
 
-def historical_average(examples: Path, split_file: Path, out: Path) -> dict[str, int]:
+def historical_average(
+    examples: Path,
+    split_file: Path,
+    out: Path,
+    *,
+    name: str = "baseline",
+    exclude_pandemic_period: bool = False,
+) -> dict[str, int]:
     """Write the baseline's predictions table to ``out``.
 
     Returns the number of predictions from each fallback level (``none`` for
@@ -107,9 +116,10 @@ def historical_average(examples: Path, split_file: Path, out: Path) -> dict[str,
             ),
             history_before_cut_off AS (
                 SELECT * FROM history WHERE count_date < DATE '{drawn.cut_off}'
+                    {"AND NOT pandemic_period" if exclude_pandemic_period else ""}
             ),
             {", ".join(f"{name} AS ({sql})" for name, sql in stats.items())}
-            SELECT 'baseline' AS model, e.split_set AS test_set,
+            SELECT {sql_string(name)} AS model, e.split_set AS test_set,
                 e.* EXCLUDE (split_set, is_weekend, pool),
                 {first("q10")}, {first("q50")}, {first("q90")},
                 CASE {" ".join(f"WHEN {n}.q50 IS NOT NULL THEN '{n}'" for n in names)}

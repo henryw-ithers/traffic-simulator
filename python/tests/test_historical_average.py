@@ -37,6 +37,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+import yaml
 
 from traffic_sim.cli import main
 from traffic_sim.historical_average import historical_average
@@ -105,6 +106,8 @@ def paths(tmp_path: Path) -> tuple[Path, Path]:
             isodow(count_date) <= 5 AND hour IN (7, 8, 9, 16, 17, 18) AS is_peak,
             'arterial' AS road_class_group,
             1.0 AS years_since_last_count,
+            count_date BETWEEN DATE '2020-03-17' AND DATE '2021-12-31'
+                AS pandemic_period,
             [{{'dataset': 'tmc', 'download_date': DATE '2026-12-04'}}]
                 AS provenance
         FROM e) TO '{examples}' (FORMAT parquet)""")
@@ -170,10 +173,42 @@ def test_band_holds_the_point_prediction(paths, tmp_path):
     assert all(q10 <= q50 <= q90 for q10, q50, q90 in bands)
 
 
+def write_config(tmp_path: Path, **fields) -> Path:
+    config = tmp_path / "baseline.yaml"
+    config.write_text(
+        yaml.safe_dump({"name": "baseline", "model": "historical_average",
+                        "seed": 0, "split": "split.yaml", **fields})
+    )  # fmt: skip
+    return config
+
+
+def train_through_config(paths, tmp_path, **fields) -> Path:
+    config = write_config(tmp_path, **fields)
+    assert main(["train", str(config), "--examples", str(paths[0]),
+                 "--out-dir", str(tmp_path / "out"),
+                 "--mlflow-dir", str(tmp_path / "mlflow")]) == 0  # fmt: skip
+    return tmp_path / "out" / "predictions.parquet"
+
+
+def test_through_its_model_config_gives_the_same_predictions(paths, tmp_path):
+    direct = tmp_path / "direct.parquet"
+    historical_average(*paths, direct)
+    assert predictions(train_through_config(paths, tmp_path)) == predictions(direct)
+
+
+def test_excluding_the_pandemic_period_drops_it_from_history(paths, tmp_path):
+    # The 2020-05-05 rows are in the pandemic period.
+    got = predictions(train_through_config(paths, tmp_path,
+                                           exclude_pandemic_period=True))  # fmt: skip
+    # intersection 1's history 100 and 600 without the 2020 200: median 350
+    assert got[(1, "2025-05-06", "N")][1:4] == (150, 350, 550)
+    assert got[(1, "2024-05-07", "N")][1:4] == (100, 100, 100)
+    # similar intersections' training history: 40 without intersection 3's 60
+    assert got[(5, "2019-05-07", "N")][1:4] == (40, 40, 40)
+
+
 def test_every_validation_and_test_example_gets_a_prediction(paths, tmp_path):
-    out = tmp_path / "predictions.parquet"
-    assert main(["train", "baseline", "--examples", str(paths[0]),
-                 "--split", str(paths[1]), "--out", str(out)]) == 0  # fmt: skip
+    out = train_through_config(paths, tmp_path)
     got = predictions(out)
     assert sorted((key, row[0]) for key, row in got.items()) == [
         ((1, "2024-05-07", "N"), "validation"),
