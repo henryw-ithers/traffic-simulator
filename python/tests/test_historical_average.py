@@ -1,27 +1,35 @@
 """Historical-average baseline seam tests (issue #17): write a fixture examples
 table and a hand-made split, run ``train baseline``, read the predictions.
 
-Split: intersection 2 is the location test set; cut-off 2025-01-01; 2024 rows
-are validation. Tuesdays are weekdays, 2019-05-11 is a Saturday.
+Split: intersection 2 is the location test set, intersection 5 a validation
+intersection; cut-off 2025-01-01; 2024 rows are validation. Validation rows are
+predicted from training rows; test rows from training and validation rows (the
+refit). Tuesdays are weekdays, 2019-05-11 is a Saturday. Percentiles are
+DuckDB's ``quantile_cont`` (linear between the sorted values).
 
-Intersection 1 (Major Arterial / Minor Arterial), N thru at 08:00, training rows on
-weekdays 100 and 200, so the time test row there predicts the mean 150, q10
-110 and q90 190 (DuckDB's ``quantile_cont``: 100 + 0.1 * 100, 100 + 0.9 * 100).
+Intersection 1 (Major Arterial / Minor Arterial), N thru at 08:00 on weekdays:
+training 100 and 200, validation (2024) 600.
+- The validation row predicts from 100, 200: median 150, q10 110, q90 190.
+- The time test rows predict from 100, 200, 600: median 200 (the mean would be
+  300), q10 100 + 0.2 * 100 = 120, q90 200 + 0.8 * 400 = 520.
 The Saturday 999 and the 09:00 500 don't match.
 
-Intersection 2 (location test, Major Arterial / Local) has no training rows:
+Intersection 2 (location test, Major Arterial / Local) has no history:
 - N thru 08:00 Tue falls back to similar intersections, the same road classes:
-  intersection 3's 40 and 60 -> 50, q10 42, q90 58. Intersection 4 (Major
-  Arterial / Collector, 1000) is not similar.
+  intersection 3's training 40 and 60 and intersection 5's validation 80 ->
+  median 60, q10 44, q90 76. Intersection 4 (Major Arterial / Collector, 1000)
+  is not similar.
 - E left 08:00 Tue matches no similar intersection's E left; it falls back to
   road_class_group arterial, left, 08:00, any approach and day: intersection
   3's W 10 (Tue) and 4's S 30 (Sat) -> 20, q10 12, q90 28.
 
-Leak bait, each of which would change one of those answers if used: validation
-(2024) and time test (2025) rows at intersection 1 (3000, 10000), a location
-test row at intersection 2 (5000) and an unused post-cut-off row at
-intersection 101 outside the Study Area (7000), all N thru 08:00 on a Tuesday
-with intersection 1's and 2's road classes.
+Intersection 5's validation row predicts from training only: intersection 3's
+40 and 60 -> 50, q10 42, q90 58 (its own 80 would make it 60).
+
+Leak bait, each of which would change an answer above if used: a time test row
+at intersection 1 (10000), a location test row at intersection 2 (5000) and an
+unused post-cut-off row at intersection 101 outside the Study Area (7000), all
+N thru 08:00 on a Tuesday.
 """
 
 from datetime import date
@@ -45,10 +53,15 @@ ROWS = [
     ("2020-05-05", 1, True, 8, "N", "thru", ART, MINOR, 200),
     ("2019-05-11", 1, True, 8, "N", "thru", ART, MINOR, 999),  # Saturday
     ("2019-05-07", 1, True, 9, "N", "thru", ART, MINOR, 500),  # 09:00
-    # intersection 1: validation and time test (leak bait, and predicted)
-    ("2024-05-07", 1, True, 8, "N", "thru", ART, MINOR, 3000),
+    # intersection 1: validation (refit history) and time test (leak bait)
+    ("2024-05-07", 1, True, 8, "N", "thru", ART, MINOR, 600),
     ("2025-05-06", 1, True, 8, "N", "thru", ART, MINOR, 160),
     ("2025-06-03", 1, True, 8, "N", "thru", ART, MINOR, 10000),
+    # intersection 1: equal history, where floating-point interpolation puts
+    # quantile_cont's 10th percentile a hair above its median
+    ("2019-05-07", 1, True, 8, "S", "thru", ART, MINOR, 13),
+    ("2020-05-05", 1, True, 8, "S", "thru", ART, MINOR, 13),
+    ("2025-05-06", 1, True, 8, "S", "thru", ART, MINOR, 13),
     # intersection 2: location test
     ("2019-05-07", 2, True, 8, "N", "thru", ART, LOCAL, 5000),
     ("2019-05-07", 2, True, 8, "E", "left", ART, LOCAL, 25),
@@ -59,6 +72,8 @@ ROWS = [
     # intersection 4: arterial, not similar to 2, training
     ("2019-05-07", 4, True, 8, "N", "thru", ART, COLL, 1000),
     ("2019-05-11", 4, True, 8, "S", "left", ART, COLL, 30),
+    # intersection 5: similar to 2, validation by location
+    ("2019-05-07", 5, True, 8, "N", "thru", ART, LOCAL, 80),
     # intersection 101: outside the Study Area, after the cut-off (unused)
     ("2025-05-06", 101, False, 8, "N", "thru", ART, LOCAL, 7000),
 ]
@@ -72,7 +87,7 @@ SPLIT = Split(
     drawn=date(2026, 12, 4),
     provenance=[],
     location_test_ids=[2],
-    validation_ids=[],
+    validation_ids=[5],
 )
 
 
@@ -106,53 +121,53 @@ def predictions(path: Path) -> dict[tuple, tuple]:
     return {row[:3]: row[3:] for row in rows}
 
 
-def test_predicts_from_matching_history_at_the_intersection(paths, tmp_path):
+def run(paths: tuple[Path, Path], tmp_path: Path) -> dict[tuple, tuple]:
     out = tmp_path / "predictions.parquet"
     historical_average(*paths, out)
-    got = predictions(out)
+    return predictions(out)
+
+
+def test_predicts_from_matching_history_at_the_intersection(paths, tmp_path):
+    got = run(paths, tmp_path)
+    # time test: training and validation history, median not mean
     assert got[(1, "2025-05-06", "N")] == (
-        "time_test",
-        110,
-        150,
-        190,
-        "intersection",
-        "baseline",
-        160,
-    )
+        "time_test", 120, 200, 520, "intersection", "baseline", 160
+    )  # fmt: skip
+    # validation: training history only
+    assert got[(1, "2024-05-07", "N")] == (
+        "validation", 110, 150, 190, "intersection", "baseline", 600
+    )  # fmt: skip
 
 
 def test_falls_back_to_similar_intersections_then_road_class_group(paths, tmp_path):
-    out = tmp_path / "predictions.parquet"
-    historical_average(*paths, out)
-    got = predictions(out)
+    got = run(paths, tmp_path)
     assert got[(2, "2019-05-07", "N")] == (
-        "location_test",
-        42,
-        50,
-        58,
-        "similar_intersections",
-        "baseline",
-        5000,
-    )
+        "location_test", 44, 60, 76, "similar_intersections", "baseline", 5000
+    )  # fmt: skip
     assert got[(2, "2019-05-07", "E")] == (
-        "location_test",
-        12,
-        20,
-        28,
-        "road_class_group",
-        "baseline",
-        25,
-    )
+        "location_test", 12, 20, 28, "road_class_group", "baseline", 25
+    )  # fmt: skip
+    assert got[(5, "2019-05-07", "N")] == (
+        "validation", 42, 50, 58, "similar_intersections", "baseline", 80
+    )  # fmt: skip
 
 
-def test_no_validation_test_or_post_cut_off_row_leaks_in(paths, tmp_path):
+def test_no_test_set_or_post_cut_off_row_leaks_in(paths, tmp_path):
+    got = run(paths, tmp_path)
+    # each would differ if any leak bait row were in the history, or if a
+    # validation row were in its own set's history
+    assert got[(1, "2025-06-03", "N")][1:4] == (120, 200, 520)
+    assert got[(2, "2019-05-07", "N")][1:4] == (44, 60, 76)
+    assert got[(1, "2024-05-07", "N")][1:4] == (110, 150, 190)
+    assert got[(5, "2019-05-07", "N")][1:4] == (42, 50, 58)
+
+
+def test_band_holds_the_point_prediction(paths, tmp_path):
     out = tmp_path / "predictions.parquet"
     historical_average(*paths, out)
-    got = predictions(out)
-    # each would differ if any leak bait row were in the history
-    assert got[(1, "2024-05-07", "N")][1:4] == (110, 150, 190)
-    assert got[(1, "2025-06-03", "N")][1:4] == (110, 150, 190)
-    assert got[(2, "2019-05-07", "N")][2] == 50
+    bands = duckdb.connect().execute(f"SELECT q10, q50, q90 FROM '{out}'").fetchall()
+    assert len(bands) == 7
+    assert all(q10 <= q50 <= q90 for q10, q50, q90 in bands)
 
 
 def test_every_validation_and_test_example_gets_a_prediction(paths, tmp_path):
@@ -163,9 +178,11 @@ def test_every_validation_and_test_example_gets_a_prediction(paths, tmp_path):
     assert sorted((key, row[0]) for key, row in got.items()) == [
         ((1, "2024-05-07", "N"), "validation"),
         ((1, "2025-05-06", "N"), "time_test"),
+        ((1, "2025-05-06", "S"), "time_test"),
         ((1, "2025-06-03", "N"), "time_test"),
         ((2, "2019-05-07", "E"), "location_test"),
         ((2, "2019-05-07", "N"), "location_test"),
+        ((5, "2019-05-07", "N"), "validation"),
     ]
     assert all(None not in row[1:4] for row in got.values())
     assert main(["evaluate", str(out)]) == 0

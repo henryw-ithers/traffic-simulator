@@ -1,24 +1,26 @@
 """The historical-average baseline Volume Model: ``traffic-sim train baseline``
 (issue #17).
 
-Predicts every validation, location test and time test example from training
-examples only (``label_examples``'s ``training`` set, all before the cut-off).
-The point prediction ``q50`` is the mean of the matching history and ``q10`` and
-``q90`` its 10th and 90th percentiles (DuckDB ``quantile_cont``). The first level
-with any matching history wins, recorded in ``fallback``:
+Predicts every validation, location test and time test example from history
+before the cut-off: validation examples from ``label_examples``'s ``training``
+set only, test examples from ``training`` and ``validation`` (select on
+validation, then refit before scoring the test sets). Test set rows are never
+history. The point prediction ``q50`` is the median of the matching history and
+``q10`` and ``q90`` its 10th and 90th percentiles (DuckDB ``quantile_cont``), so
+q10 <= q50 <= q90. The first level with any matching history wins, recorded in
+``fallback``:
 
 1. ``intersection``: same intersection, approach, movement and hour, weekday or
    weekend matched.
 2. ``similar_intersections``: any intersection with the same road classes
    crossing (``road_class_group``, highest and lowest road class), same
    approach, movement, hour and weekday or weekend. Always the first level for
-   the location test set, which has no training rows.
+   the location test set, which has no history.
 3. ``road_class_group``: same ``road_class_group``, movement and hour.
 
 Writes one row per predicted example, the examples' columns plus ``model``
 (``baseline``), ``test_set`` (the ``split_set``), ``q10``, ``q50``, ``q90`` and
-``fallback``: the predictions table ``evaluate`` scores. The ``mean`` can fall
-outside the 10th to 90th band on skewed history.
+``fallback``: the predictions table ``evaluate`` scores.
 """
 
 from __future__ import annotations
@@ -31,8 +33,11 @@ from traffic_sim.raw import BuildError
 from traffic_sim.split import label_examples, load_split
 from traffic_sim.staging import sql_string
 
+# ``pool`` keeps validation's history (training) apart from the test sets'
+# (training and validation).
 LEVELS = {
     "intersection": [
+        "pool",
         "centreline_intersection_id",
         "approach",
         "movement",
@@ -40,6 +45,7 @@ LEVELS = {
         "is_weekend",
     ],
     "similar_intersections": [
+        "pool",
         "road_class_group",
         "highest_road_class",
         "lowest_road_class",
@@ -48,7 +54,7 @@ LEVELS = {
         "hour",
         "is_weekend",
     ],
-    "road_class_group": ["road_class_group", "movement", "hour"],
+    "road_class_group": ["pool", "road_class_group", "movement", "hour"],
 }
 
 
@@ -63,9 +69,17 @@ def historical_average(examples: Path, split_file: Path, out: Path) -> dict[str,
     drawn = load_split(split_file)
     con = duckdb.connect()
     label_examples(con, examples, drawn).create_view("labelled")
-    stats = {name: f"""SELECT {", ".join(keys)}, quantile_cont(volume, 0.1) AS q10,
-                avg(volume) AS q50, quantile_cont(volume, 0.9) AS q90
-            FROM history GROUP BY ALL""" for name, keys in LEVELS.items()}
+    stats = {
+        # least/greatest only undo floating-point interpolation noise (equal
+        # values can give a 10th percentile a hair above the median)
+        name: f"""SELECT {", ".join(keys)},
+                least(quantile_cont(volume, 0.1), quantile_cont(volume, 0.5)) AS q10,
+                quantile_cont(volume, 0.5) AS q50,
+                greatest(quantile_cont(volume, 0.9), quantile_cont(volume, 0.5))
+                    AS q90
+            FROM history_before_cut_off GROUP BY ALL"""
+        for name, keys in LEVELS.items()
+    }
     joins = "\n".join(
         f"LEFT JOIN {name} USING ({', '.join(keys)})" for name, keys in LEVELS.items()
     )
@@ -77,15 +91,26 @@ def historical_average(examples: Path, split_file: Path, out: Path) -> dict[str,
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     con.execute(f"""
         COPY (
-            WITH e AS (SELECT *, day_of_week >= 6 AS is_weekend FROM labelled),
-            -- training is before the cut-off by construction; checked again here
+            WITH e AS (
+                SELECT *, day_of_week >= 6 AS is_weekend,
+                    CASE split_set WHEN 'validation' THEN 'validation'
+                        ELSE 'test' END AS pool
+                FROM labelled
+            ),
+            -- both sets are before the cut-off by construction; checked again
             history AS (
-                SELECT * FROM e WHERE split_set = 'training'
-                    AND count_date < DATE '{drawn.cut_off}'
+                SELECT * REPLACE ('validation' AS pool) FROM e
+                WHERE split_set = 'training'
+                UNION ALL
+                SELECT * REPLACE ('test' AS pool) FROM e
+                WHERE split_set IN ('training', 'validation')
+            ),
+            history_before_cut_off AS (
+                SELECT * FROM history WHERE count_date < DATE '{drawn.cut_off}'
             ),
             {", ".join(f"{name} AS ({sql})" for name, sql in stats.items())}
             SELECT 'baseline' AS model, e.split_set AS test_set,
-                e.* EXCLUDE (split_set, is_weekend),
+                e.* EXCLUDE (split_set, is_weekend, pool),
                 {first("q10")}, {first("q50")}, {first("q90")},
                 CASE {" ".join(f"WHEN {n}.q50 IS NOT NULL THEN '{n}'" for n in names)}
                     ELSE 'none' END AS fallback

@@ -12,7 +12,8 @@ Predictions table contract (any number of models and test sets):
   predictions, in vehicles per hour. ``q50`` is the point prediction.
 - ``never_counted`` (boolean): the intersection had no earlier count.
 - ``road_class_group`` (text): e.g. ``arterial`` or ``local``.
-- ``years_since_last_count`` (number): null when never counted.
+- ``years_since_last_count`` (number): null when never counted. Sliced as
+  ``never counted`` whenever ``never_counted`` is true.
 - ``is_peak`` (boolean): the hour is an AM or PM peak hour.
 
 Metrics table: ``model``, ``test_set``, ``slice``, ``slice_value``, ``n``,
@@ -50,7 +51,9 @@ SLICES = {
     "never_counted": "never_counted::VARCHAR",
     "road_class_group": "road_class_group",
     "years_since_last_count": """CASE
-        WHEN years_since_last_count IS NULL THEN 'never counted'
+        -- the model saw no history at a never_counted intersection, whatever
+        -- earlier counts the examples record
+        WHEN never_counted OR years_since_last_count IS NULL THEN 'never counted'
         WHEN years_since_last_count < 3 THEN '0-3'
         WHEN years_since_last_count < 6 THEN '3-6'
         WHEN years_since_last_count < 11 THEN '6-11'

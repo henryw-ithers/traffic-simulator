@@ -103,3 +103,17 @@ def test_negative_prediction_is_a_flow_of_zero_for_geh(tmp_path: Path):
     )
     evaluate(predictions, out)
     assert metrics(out)["lightgbm", "time", "all", "all"] == (1, 10.0, 1.0, 1.0)
+
+
+def test_never_counted_rows_are_never_counted_whatever_their_years(tmp_path: Path):
+    # a location test intersection: the City counted it 4 years earlier, but the
+    # model never saw that count
+    predictions, out = tmp_path / "predictions.parquet", tmp_path / "metrics.parquet"
+    write_predictions(
+        predictions,
+        [("baseline", "location", 100, 80, 90, 120, True, "arterial", 4.0, True)],
+    )
+    evaluate(predictions, out)
+    got = metrics(out)
+    assert got["baseline", "location", "years_since_last_count", "never counted"]
+    assert ("baseline", "location", "years_since_last_count", "3-6") not in got
