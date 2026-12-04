@@ -1,5 +1,5 @@
-"""Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples`` and
-``evaluate``."""
+"""Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples``,
+``split`` and ``evaluate``."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from traffic_sim.coverage import coverage
 from traffic_sim.evaluate import evaluate
 from traffic_sim.examples import examples
 from traffic_sim.fetch import fetch
-from traffic_sim.pipeline import STUDY_AREA_FILE, build
+from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
+from traffic_sim.split import split
 
 # /data at the repo root (gitignored). The package lives at python/src/traffic_sim.
 # shortcut: resolves only from a repo checkout (editable install); pass
@@ -60,6 +61,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "examples")
 
+    split_parser = commands.add_parser(
+        "split", help="draw the frozen location and time test sets (written once)"
+    )
+    split_parser.add_argument(
+        "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
+    )
+    split_parser.add_argument("--out", type=Path, default=REFERENCE_DIR / "split.yaml")
+    split_parser.add_argument("--seed", type=int, required=True)
+    split_parser.add_argument(
+        "--force", action="store_true", help="overwrite an existing split file"
+    )
+
     evaluate_parser = commands.add_parser(
         "evaluate",
         help="score a predictions table: MAE, GEH share, band coverage by slice",
@@ -82,6 +95,12 @@ def main(argv: list[str] | None = None) -> int:
             for name, rows in examples(args.data_dir, args.out_dir).items():
                 print(f"{name}: {rows:,}")
             print(f"wrote {args.out_dir}")
+            return 0
+        if args.command == "split":
+            drawn = split(args.examples, args.out, seed=args.seed, force=args.force)
+            print(f"location test intersections: {len(drawn.location_test_ids):,}")
+            print(f"validation intersections: {len(drawn.validation_ids):,}")
+            print(f"wrote {args.out}")
             return 0
         if args.command == "evaluate":
             out = args.out or args.predictions.with_name("metrics.parquet")
