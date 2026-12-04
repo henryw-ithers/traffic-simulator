@@ -29,15 +29,15 @@ The Volume Model is supervised ML, so its evaluation follows standard ML practic
 4. Validation set, cut from training data before 2025-01-01 so model choices never touch the test sets. It rehearses both test jobs: every example at a seeded random 10% of the remaining intersections citywide (a never-seen intersection), plus every example in 2024, the last year before the cut-off (the next year).
 5. Training: everything else.
 
-Location test rows are the `never_counted` slice in `evaluate`. The milestone 2 split (seed 20261204, drawn 2026-12-04 from the 2,719,128 examples of that day's build):
+Location test rows are the `never_counted` slice in `evaluate`. The milestone 2 split was drawn on 2026-12-04 (seed 20261204) from the 2,719,128 examples of that day's build. It was redrawn the same day, with the same seed, shares and cut-offs, after the Study Area was extended west to the Humber River and north to Highway 401. No model had been tuned; the old test sets had only scored the untuned historical-average baseline. The redrawn sets:
 
 | Set | Intersections | Counts | Examples |
 |---|---:|---:|---:|
-| Location test | 603 | 2,824 | 262,248 |
-| Time test | 536 | 753 | 126,492 |
-| Validation | 1,389 | 3,793 | 416,856 |
-| Training | 4,517 | 20,786 | 1,719,156 |
-| Unused | 948 | 1,157 | 194,376 |
+| Location test | 692 | 3,187 | 298,080 |
+| Time test | 556 | 769 | 129,192 |
+| Validation | 1,352 | 3,568 | 395,604 |
+| Training | 4,449 | 20,689 | 1,711,452 |
+| Unused | 897 | 1,100 | 184,800 |
 
 An intersection can sit in more than one of the last four sets in different years; the location test intersections are in no other set.
 

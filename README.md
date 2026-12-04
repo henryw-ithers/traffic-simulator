@@ -23,7 +23,7 @@ Each finished milestone gets a short write-up in `docs/results/` with its charts
 
 ### Milestone 1 result
 
-**619 of 877 Study Area signals have a TMC under their current layout and run on TransSuite.** 576 of them rely on an assumed layout: no recorded layout history, and a recent count. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-1-data-pipeline.md).
+**685 of 989 Study Area signals have a TMC under their current layout and run on TransSuite.** 642 of them rely on an assumed layout: no recorded layout history, and a recent count. These numbers are for the Study Area as extended on 2026-12-04. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-1-data-pipeline.md), which reports the original Study Area.
 
 ![Study Area coverage map](docs/results/milestone-1-coverage-map.png)
 
@@ -52,7 +52,7 @@ Experiments → Vehicle Delay, worst-approach delay, throughput, over 10 seeds
 
 ## Study Area
 
-The project covers Toronto from Keele St and Parkside Dr east to the Don Valley, and from Lawrence Ave south to Lake Ontario. The edges shrink where the data is too thin to support accurate predictions. Simulation starts with a small cluster of signals inside that area, chosen because every signal has a recent count under its current layout and runs on TransSuite, whose timing can be reproduced. The Allen Rd and Eglinton Ave W junction, one of the city's hardest, comes later.
+The project covers Toronto from the Humber River east to the Don Valley, and from Lawrence Ave south to Lake Ontario. West of Keele St the north edge runs up to Highway 401, taking in Weston and Black Creek. The edges shrink where the data is too thin to support accurate predictions. Simulation starts with a small cluster of signals inside that area, chosen because every signal has a recent count under its current layout and runs on TransSuite, whose timing can be reproduced. The Allen Rd and Eglinton Ave W junction, one of the city's hardest, comes later.
 
 ## Stack
 

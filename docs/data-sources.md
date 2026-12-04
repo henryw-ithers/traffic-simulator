@@ -1,6 +1,6 @@
 # Data sources
 
-**Last updated:** 2026-12-04 (milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md)). OSM findings below date from the 2026-07-06 audit of the old corridor.
+**Last updated:** 2026-12-04 (milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md); the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St the same day). OSM findings below date from the 2026-07-06 audit of the old corridor.
 **OSM coverage evidence:** [osm-lane-audit.md](osm-lane-audit.md)
 
 Raw and derived data are never committed; `/data` is gitignored. Toronto Open Data is the primary source. Other free, openly licensed sources are added when a specific need calls for them and are listed here with their licences.
@@ -111,7 +111,7 @@ The layout history is therefore entered by hand in [`python/src/traffic_sim/refe
 
 It currently holds:
 
-- Eglinton Crosstown construction along Eglinton Ave in the Study Area (Keele St to the Don Valley Parkway), 2011-11-09 to 2026-02-08. This is one envelope for the whole corridor, from groundbreaking to the line's opening, because per-station dates aren't published in one place.
+- Eglinton Crosstown construction along Eglinton Ave from Keele St to the Don Valley Parkway, 2011-11-09 to 2026-02-08. This is one envelope for the whole corridor, from groundbreaking to the line's opening, because per-station dates aren't published in one place. Since the Study Area was extended west to the Humber River on 2026-12-04, the line's western section, from Keele St to Mount Dennis, is inside the Study Area but not yet in this event.
 - Crosstown layout changes: the at-grade section from Brentcliffe Rd east and a surface restoration of Eglinton Ave, both dated at the line's opening, and the Eglinton / Allen Rd ramps (2023-06-01). The surface restoration is a conservative envelope, so counts from before the construction aren't taken to describe today's road.
 - The eglintonTOday cycle tracks from Chaplin Cres to Avenue Rd (fall 2024) and the Yonge St ActiveTO Midtown cycle tracks (July 2021). Their sources give only a month or season, so each has a construction period covering that whole window and a layout change the day after (see the file's header).
 - The King Street Transit Priority Corridor from Bathurst St to Jarvis St (2017-11-12). Counts at intersections with no events get `layout_history_known = false`.

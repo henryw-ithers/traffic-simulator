@@ -25,7 +25,7 @@ _Avoid_: signal ID, intersection ID
 ### Geography
 
 **Study Area**:
-The part of Toronto the project covers: Keele St / Parkside Dr east to the Don Valley, Lawrence Ave south to Lake Ontario. Its edges may shrink where data is too thin to support accurate results.
+The part of Toronto the project covers: the Humber River east to the Don Valley, Lawrence Ave south to Lake Ontario, and west of Keele St north to Highway 401 (Weston and Black Creek). The polygon is `python/src/traffic_sim/reference/study_area.geojson`. Its edges may shrink where data is too thin to support accurate results.
 _Avoid_: downtown core (a smaller area), corridor (the old, narrower scope)
 
 **Simulation Area**:
