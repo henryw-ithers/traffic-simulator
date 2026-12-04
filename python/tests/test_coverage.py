@@ -21,12 +21,19 @@ from pathlib import Path
 import pytest
 import yaml
 
+import traffic_sim.coverage as coverage_module
 from centreline_fixtures import intersection_row, write_centreline
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
-from traffic_sim.coverage import coverage
-from traffic_sim.pipeline import build
+from traffic_sim.coverage import (
+    TABLES,
+    coverage,
+    date_range,
+    draw_map,
+    screening_sql,
+)
+from traffic_sim.pipeline import build, connect
 from traffic_sim.raw import BuildError
 
 INTERSECTIONS = [
@@ -105,6 +112,8 @@ CHECKS = (
     "2026-09-04,aaa,saved\n"
     "2026-09-05,aaa,unchanged\n"
     "2026-09-06,aaa,unchanged\n"
+    "2026-10-01,bbb,saved\n"
+    "2026-10-02,bbb,unchanged\n"
 )
 
 
@@ -142,6 +151,12 @@ def test_summary_headline_and_signal_systems(covered: Path) -> None:
     assert summary[("study_area_signals", "")] == "8"  # PA and outside excluded
     assert summary[("screening_pass", "")] == "3"  # PX 2, 4 and 11
     assert summary[("screening_pass_layout_assumed_only", "")] == "2"
+    # Shares of the 8 Study Area full traffic signals: PX 2 has a TMC under its
+    # current layout; PX 4 and 11 pass via layout_assumed.
+    assert summary[("screening_pass_percent", "")] == "37.5"
+    assert summary[("screening_pass_current_layout", "")] == "1"
+    assert summary[("screening_pass_current_layout_percent", "")] == "12.5"
+    assert summary[("screening_pass_layout_assumed_only_percent", "")] == "25.0"
     assert summary[("study_area_signals_by_signal_system", "TransSuite")] == "5"
     assert summary[("study_area_signals_by_signal_system", "SCATS")] == "1"
     assert summary[("study_area_signals_by_signal_system", "SCOOT")] == "1"
@@ -167,8 +182,9 @@ def test_summary_counts_layout_rejects_and_timing(covered: Path) -> None:
     assert summary[("study_area_count_location_rejects", "midblock")] == "1"
     assert summary[("study_area_count_location_rejects", "beyond_tolerance")] == "1"
     assert summary[("study_area_signal_rejects", "beyond_tolerance")] == "1"
-    assert summary[("timing_feed_checks", "")] == "3"
-    assert summary[("timing_feed_snapshots", "")] == "1"
+    assert summary[("timing_feed_checks", "")] == "5"
+    assert summary[("timing_feed_snapshots", "")] == "2"
+    assert summary[("timing_feed_unchanged_since", "")] == "2026-10-01"
     assert summary[("timing_feed_event_dates", "")] == "2024-06-20"
     assert all("traffic-signals-tabular" in row["provenance"] for row in rows)
 
@@ -205,6 +221,35 @@ def test_data_quality_findings(covered: Path) -> None:
 
 def test_coverage_map_is_written(covered: Path) -> None:
     assert (covered / "coverage_map.png").stat().st_size > 10_000
+
+
+def test_coverage_map_without_study_area_counts(covered: Path) -> None:
+    data_dir = covered.parent / "data"
+    tables = {
+        name: f"read_parquet('{(data_dir / path).as_posix()}')"
+        for name, path in TABLES.items()
+    }
+    tables["turning_volumes_15min"] = (
+        f"(SELECT * FROM {tables['turning_volumes_15min']} WHERE false)"
+    )
+    out = covered.parent / "no_counts_map.png"
+    with connect() as con:
+        draw_map(con, tables, covered.parent / "study_area.geojson", out)
+    assert out.stat().st_size > 10_000
+
+
+def test_date_range_without_phase_events_is_blank() -> None:
+    assert date_range(None, None) is None
+
+
+def test_screening_sql_fails_if_the_query_path_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = tmp_path / "screening.sql"
+    query.write_text("SELECT px FROM 'elsewhere/signals.parquet';")
+    monkeypatch.setattr(coverage_module, "SCREENING_QUERY", query)
+    with pytest.raises(BuildError, match="data/marts/signals.parquet"):
+        screening_sql("signals")
 
 
 def test_coverage_without_a_build_fails_clearly(tmp_path: Path) -> None:

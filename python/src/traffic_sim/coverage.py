@@ -143,7 +143,10 @@ def screening_sql(signals: str) -> str:
     """docs/queries/screening.sql, reading ``signals`` instead of its fixed path,
     so the headline counts exactly what the documented query returns."""
     query = SCREENING_QUERY.read_text().strip().removesuffix(";")
-    return query.replace("'data/marts/signals.parquet'", signals)
+    path = "'data/marts/signals.parquet'"
+    if path not in query:
+        raise BuildError(f"{SCREENING_QUERY} no longer reads {path}; update coverage")
+    return query.replace(path, signals)
 
 
 def summary_rows(
@@ -166,10 +169,22 @@ def summary_rows(
     )
     screening = screening_sql(signals)
     add("screening_pass", f"SELECT count(*) FROM ({screening})")
-    add(
-        "screening_pass_layout_assumed_only",
-        f"SELECT count(*) FILTER (layout_assumed) FROM ({screening})",
-    )
+    passing = {
+        "screening_pass": "true",
+        "screening_pass_current_layout": "NOT layout_assumed",
+        "screening_pass_layout_assumed_only": "layout_assumed",
+    }
+    for measure, condition in passing.items():
+        if measure != "screening_pass":
+            add(measure, f"SELECT count(*) FILTER ({condition}) FROM ({screening})")
+        # Percent of M, the Study Area full traffic signals.
+        add(
+            f"{measure}_percent",
+            f"""SELECT 100.0 * count(*) FILTER ({condition}) / nullif((
+                    SELECT count(*) FROM {signals}
+                    WHERE in_study_area AND {FULL_TRAFFIC_SIGNAL}), 0)
+                FROM ({screening})""",
+        )
     add(
         "study_area_signals_by_signal_system",
         f"""SELECT coalesce(signal_system, 'None'), count(*) FROM {signals}
@@ -222,6 +237,10 @@ def summary_rows(
     if checks:
         rows.append(("timing_feed_first_check", "", checks[0]["checked_on"]))
         rows.append(("timing_feed_last_check", "", checks[-1]["checked_on"]))
+        changes = [r["checked_on"] for r in checks if r["result"] != "unchanged"]
+        if changes:
+            # The archive's own evidence; the feed may have been frozen longer.
+            rows.append(("timing_feed_unchanged_since", "", changes[-1]))
     [(first, last)] = con.execute(
         f"SELECT min(event_date), max(event_date) FROM {tables['phase_events']}"
     ).fetchall()
@@ -231,7 +250,10 @@ def summary_rows(
     return rows
 
 
-def date_range(first: date, last: date) -> str:
+def date_range(first: date | None, last: date | None) -> str | None:
+    """``first to last``, one date if they match, or None if there are none."""
+    if first is None:
+        return None
     return str(first) if first == last else f"{first} to {last}"
 
 
@@ -441,7 +463,8 @@ def draw_map(
     left.set_title(
         "Counted intersections, by year of latest TMC", loc="left", fontsize=11
     )
-    left.legend(**LEGEND_BELOW)
+    if counted:
+        left.legend(**LEGEND_BELOW)
 
     for label, colour, marker in SIGNAL_CLASSES:
         points = [(x, y) for x, y, signal_class in signals if signal_class == label]
@@ -472,7 +495,8 @@ def draw_map(
     for spine in ("top", "right", "left"):
         bars.spines[spine].set_visible(False)
     bars.spines["bottom"].set_color(NEUTRAL)
-    bars.set_xlim(min(years) - 1, max(years) + 1)
+    if years:
+        bars.set_xlim(min(years) - 1, max(years) + 1)
 
     figure.savefig(out, dpi=150, facecolor=SURFACE, bbox_inches="tight")
     plt.close(figure)
