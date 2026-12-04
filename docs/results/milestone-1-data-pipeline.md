@@ -4,9 +4,9 @@
 
 ## Headline
 
-**43 of 877 Study Area signals have a TMC under their current layout and run on TransSuite.**
+**619 of 877 Study Area signals have a TMC under their current layout and run on TransSuite.**
 
-A further 576 pass only because their layout is assumed unchanged (`layout_assumed`: no recorded layout history, and a count within 5 years of the newest count in the data). Together, 619 of the 877 signals meet the data conditions of the Simulation Area rule in [ADR-0014](../adr/0014-signal-timing-source.md).
+576 of the 619 rely on an assumed layout (`layout_assumed`: no recorded layout history, and a count within 5 years of the newest count in the data). The other 43 have a count taken after a recorded layout change. All 619 meet the data conditions of the Simulation Area rule in [ADR-0014](../adr/0014-signal-timing-source.md).
 
 ## The question
 
@@ -50,8 +50,9 @@ The left panel shows the 2,484 counted intersections in the Study Area, coloured
 
 | Screening result | Count |
 |---|---|
-| TMC under the current layout, on TransSuite (N) | 43 |
-| Passes only through `layout_assumed` | 576 |
+| Passes the screening rule (N) | 619 |
+| of which, a count after a recorded layout change | 43 |
+| of which, only through `layout_assumed` | 576 |
 | TransSuite, no qualifying count | 193 |
 | SCATS, SCOOT or no system | 65 |
 
