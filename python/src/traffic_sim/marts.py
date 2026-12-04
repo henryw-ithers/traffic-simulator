@@ -145,12 +145,11 @@ def build_turning_volumes_marts(
                 approach,
                 movement,
                 CAST(sum(volume) AS INTEGER) AS volume,
-                list_distinct(flatten(list(provenance))) AS provenance
+                any_value(provenance) AS provenance  -- one count = one source file
             FROM {staged}
             JOIN counts USING (count_id)
             WHERE mode IN ('cars', 'truck', 'bus')
             GROUP BY ALL
-            ORDER BY count_id, bin_start, approach, movement
         ) TO {sql_string(min15)} (FORMAT parquet)
         """)
     hourly = marts_dir / "turning_volumes_hourly.parquet"
@@ -166,10 +165,9 @@ def build_turning_volumes_marts(
                 CAST(sum(volume) AS INTEGER) AS volume,
                 CAST(count(DISTINCT bin_start) AS INTEGER) AS bins_counted,
                 count(DISTINCT bin_start) = 4 AS is_full_hour,
-                list_distinct(flatten(list(provenance))) AS provenance
+                any_value(provenance) AS provenance  -- one count = one source file
             FROM read_parquet({sql_string(min15)})
             GROUP BY ALL
-            ORDER BY count_id, hour_start, approach, movement
         ) TO {sql_string(hourly)} (FORMAT parquet)
         """)
     return min15, hourly

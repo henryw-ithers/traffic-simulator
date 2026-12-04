@@ -279,7 +279,7 @@ def stage_tmc(con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path) -
                 ON {", ".join(TMC_VOLUME_COLUMNS)}
                 INTO NAME volume_column VALUE volume
             )
-            ORDER BY count_id, bin_start, approach, mode, movement
+            -- No ORDER BY: sorting ~40M unpivoted rows exhausts memory on the full history.
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
     return out
