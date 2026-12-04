@@ -1,0 +1,20 @@
+"""Build tests run against an empty layout history unless they pass their own.
+
+The real ``reference/layout_history.yaml`` names real Centreline IDs that the
+hand-made fixtures don't contain; ``test_layout_history_file`` checks it.
+"""
+
+from collections.abc import Iterator
+
+import pytest
+
+import traffic_sim.pipeline
+
+
+@pytest.fixture(scope="session", autouse=True)
+def empty_layout_history(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    path = tmp_path_factory.getbasetemp() / "empty_layout_history.yaml"
+    path.write_text("[]\n")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(traffic_sim.pipeline, "LAYOUT_HISTORY_FILE", path)
+        yield

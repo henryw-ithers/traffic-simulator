@@ -7,6 +7,7 @@ from pathlib import Path
 
 import duckdb
 
+from traffic_sim.layout_history import LayoutEvent
 from traffic_sim.raw import BuildError
 from traffic_sim.staging import sql_string
 
@@ -258,17 +259,70 @@ TURNING_VOLUME_KEYS = (
 )
 
 
+def load_layout_events(
+    con: duckdb.DuckDBPyConnection, staged_dir: Path, events: list[LayoutEvent]
+) -> None:
+    """The layout history as a temp table, one row per event and intersection.
+
+    Raises BuildError if an event names an intersection not in the Centreline.
+    """
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE layout_events (
+            event_id VARCHAR, kind VARCHAR, centreline_intersection_id BIGINT,
+            start_date DATE, end_date DATE
+        )
+        """)
+    rows = [
+        (e.id, e.kind, i, e.start, e.end)
+        for e in events
+        for i in e.centreline_intersection_ids
+    ]
+    if rows:
+        con.executemany("INSERT INTO layout_events VALUES (?, ?, ?, ?, ?)", rows)
+    intersections = (
+        f"read_parquet({sql_string(staged_dir / 'centreline_intersections.parquet')})"
+    )
+    unknown = con.execute(f"""
+        SELECT event_id, centreline_intersection_id FROM layout_events
+        WHERE centreline_intersection_id NOT IN (
+            SELECT centreline_intersection_id FROM {intersections}
+        )
+        ORDER BY ALL
+        """).fetchall()
+    if unknown:
+        listed = ", ".join(f"{event} ({cid})" for event, cid in unknown)
+        raise BuildError(
+            f"layout history names Centreline intersection(s) not in the "
+            f"Intersection File: {listed}"
+        )
+
+
 def build_turning_volumes_marts(
-    con: duckdb.DuckDBPyConnection, staged_dir: Path, marts_dir: Path, study_area: Path
+    con: duckdb.DuckDBPyConnection,
+    staged_dir: Path,
+    marts_dir: Path,
+    study_area: Path,
+    events: list[LayoutEvent],
 ) -> tuple[Path, Path]:
     """Motor-vehicle (cars + truck + bus) turning volumes from every TMC, at
     15-minute and clock-hour resolution, each count flagged for the Study Area.
+    ``truck_volume`` and ``bus_volume`` are the parts of ``volume`` that were
+    trucks and buses.
+
+    Each count is tagged against the layout history at its matched
+    intersection (ADR-0013): ``layout_period`` is the number of layout changes
+    that started on or before the count date, ``during_construction`` whether a
+    Construction Period covered the count date (both ends inclusive), and
+    ``current_layout`` whether no layout change came after it. At intersections
+    with no events, ``layout_history_known`` is false and the other three are
+    null: the history is unknown, not assumed unchanged.
 
     8-hour counts have gaps, so some clock hours are only partly counted. Hourly
     rows keep those hours: ``volume`` is the sum of the bins actually counted,
     ``bins_counted`` says how many of the four there were, and ``is_full_hour``
     is true only when all four were. Filter on it for true hourly volumes.
     """
+    load_layout_events(con, staged_dir, events)
     staged = f"read_parquet({sql_string(staged_dir / 'tmc.parquet')})"
     min15 = marts_dir / "turning_volumes_15min.parquet"
     con.execute(f"""
@@ -283,12 +337,14 @@ def build_turning_volumes_marts(
             ),
             counts AS (
                 -- One point-in-polygon test and location match per count.
-                SELECT c.count_id, l.centreline_intersection_id, l.px,
+                SELECT c.count_id, c.count_date AS counted_on,
+                    l.centreline_intersection_id, l.px,
                     ST_Contains({study_area_sql(study_area)}, c.location)
                         AS in_study_area,
                     l.provenance AS location_provenance
                 FROM (
-                    SELECT DISTINCT count_id, centreline_type, centreline_id, location
+                    SELECT DISTINCT count_id, count_date, centreline_type,
+                        centreline_id, location
                     FROM {staged}
                 ) AS c
                 JOIN count_locations AS l
@@ -297,6 +353,23 @@ def build_turning_volumes_marts(
                     -- Counts without a Centreline ID are located by their point.
                     AND (c.centreline_id IS NOT NULL
                         OR ST_Equals(c.location, l.location))
+            ),
+            layout_tags AS (
+                SELECT c.count_id,
+                    count(e.kind) > 0 AS layout_history_known,
+                    CASE WHEN count(e.kind) > 0 THEN CAST(count(*) FILTER (
+                        e.kind = 'layout_change' AND e.start_date <= c.counted_on
+                    ) AS INTEGER) END AS layout_period,
+                    CASE WHEN count(e.kind) > 0 THEN coalesce(bool_or(
+                        e.kind = 'construction' AND e.start_date <= c.counted_on
+                        AND (e.end_date IS NULL OR c.counted_on <= e.end_date)
+                    ), false) END AS during_construction,
+                    CASE WHEN count(e.kind) > 0 THEN count(*) FILTER (
+                        e.kind = 'layout_change' AND e.start_date > c.counted_on
+                    ) = 0 END AS current_layout
+                FROM counts AS c
+                LEFT JOIN layout_events AS e USING (centreline_intersection_id)
+                GROUP BY c.count_id
             )
             SELECT
                 count_id, count_date, location_name, centreline_type, centreline_id,
@@ -310,11 +383,18 @@ def build_turning_volumes_marts(
                 approach,
                 movement,
                 CAST(sum(volume) AS INTEGER) AS volume,
+                CAST(sum(volume) FILTER (mode = 'truck') AS INTEGER) AS truck_volume,
+                CAST(sum(volume) FILTER (mode = 'bus') AS INTEGER) AS bus_volume,
+                any_value(layout_period) AS layout_period,
+                any_value(during_construction) AS during_construction,
+                any_value(current_layout) AS current_layout,
+                any_value(layout_history_known) AS layout_history_known,
                 list_distinct(list_concat(
                     any_value(provenance), any_value(location_provenance)
                 )) AS provenance  -- one count = one source file
             FROM {staged}
             JOIN counts USING (count_id)
+            JOIN layout_tags USING (count_id)
             WHERE mode IN ('cars', 'truck', 'bus')
             GROUP BY ALL
         ) TO {sql_string(min15)} (FORMAT parquet)
@@ -330,8 +410,14 @@ def build_turning_volumes_marts(
                 approach,
                 movement,
                 CAST(sum(volume) AS INTEGER) AS volume,
+                CAST(sum(truck_volume) AS INTEGER) AS truck_volume,
+                CAST(sum(bus_volume) AS INTEGER) AS bus_volume,
                 CAST(count(DISTINCT bin_start) AS INTEGER) AS bins_counted,
                 count(DISTINCT bin_start) = 4 AS is_full_hour,
+                any_value(layout_period) AS layout_period,
+                any_value(during_construction) AS during_construction,
+                any_value(current_layout) AS current_layout,
+                any_value(layout_history_known) AS layout_history_known,
                 any_value(provenance) AS provenance  -- one count = one source file
             FROM read_parquet({sql_string(min15)})
             GROUP BY ALL

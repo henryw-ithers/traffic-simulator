@@ -11,6 +11,7 @@ from pathlib import Path
 
 import duckdb
 
+from traffic_sim.layout_history import load_layout_history
 from traffic_sim.marts import (
     build_centreline_intersections_mart,
     build_count_locations_marts,
@@ -25,9 +26,11 @@ from traffic_sim.staging import (
     stage_tmc,
 )
 
-__all__ = ["BuildError", "STUDY_AREA_FILE", "build", "connect"]
+__all__ = ["BuildError", "LAYOUT_HISTORY_FILE", "STUDY_AREA_FILE", "build", "connect"]
 
-STUDY_AREA_FILE = Path(str(files("traffic_sim") / "reference" / "study_area.geojson"))
+REFERENCE_DIR = Path(str(files("traffic_sim") / "reference"))
+STUDY_AREA_FILE = REFERENCE_DIR / "study_area.geojson"
+LAYOUT_HISTORY_FILE = REFERENCE_DIR / "layout_history.yaml"
 
 
 def connect() -> duckdb.DuckDBPyConnection:
@@ -43,12 +46,21 @@ def connect() -> duckdb.DuckDBPyConnection:
     return con
 
 
-def build(raw_dir: Path, out_dir: Path, study_area: Path = STUDY_AREA_FILE) -> None:
+def build(
+    raw_dir: Path,
+    out_dir: Path,
+    study_area: Path = STUDY_AREA_FILE,
+    layout_history: Path | None = None,
+) -> None:
     """Write ``out_dir/staged/*.parquet`` and ``out_dir/marts/*.parquet``.
 
-    Raises BuildError if a raw file is missing or lacks an expected column.
+    ``layout_history`` defaults to ``LAYOUT_HISTORY_FILE``. Raises BuildError if
+    a raw file is missing or lacks an expected column, or if the layout history
+    is invalid.
     """
     raw_dir, out_dir, study_area = Path(raw_dir), Path(out_dir), Path(study_area)
+    # Looked up at call time so tests can point the default at a fixture file.
+    events = load_layout_history(Path(layout_history or LAYOUT_HISTORY_FILE))
     staged_dir = out_dir / "staged"
     marts_dir = out_dir / "marts"
     staged_dir.mkdir(parents=True, exist_ok=True)
@@ -61,4 +73,4 @@ def build(raw_dir: Path, out_dir: Path, study_area: Path = STUDY_AREA_FILE) -> N
         build_signals_mart(con, staged_dir, marts_dir, study_area)
         stage_tmc(con, raw_dir, staged_dir)
         build_count_locations_marts(con, staged_dir, marts_dir, study_area)
-        build_turning_volumes_marts(con, staged_dir, marts_dir, study_area)
+        build_turning_volumes_marts(con, staged_dir, marts_dir, study_area, events)

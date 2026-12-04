@@ -162,3 +162,20 @@ def test_new_tmc_volume_column_fails_clearly(tmp_path: Path, study_area: Path) -
     write_tmc_fixture(raw_dir, TMC_HEADER + ["n_appr_cars_u"])
     with pytest.raises(BuildError, match="n_appr_cars_u"):
         build(raw_dir, tmp_path / "out", study_area=study_area)
+
+
+@pytest.mark.parametrize("table", ["turning_volumes_15min", "turning_volumes_hourly"])
+def test_turning_volumes_split_out_trucks_and_buses(built: Path, table: str) -> None:
+    rows = query(f"""
+        SELECT approach, movement, sum(volume), sum(truck_volume), sum(bus_volume)
+        FROM '{built / "marts" / table}.parquet'
+        WHERE count_id = 3 AND volume > 0
+        GROUP BY ALL ORDER BY ALL
+        """)
+    # volume = cars + truck_volume + bus_volume: N through is cars 423 + bus 3,
+    # S left is the one 2-truck movement.
+    assert rows == [
+        ("N", "through", 426, 0, 3),
+        ("S", "left", 2, 2, 0),
+        ("W", "right", 5, 0, 0),
+    ]

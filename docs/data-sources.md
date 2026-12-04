@@ -53,7 +53,7 @@ The [ORN](https://data.ontario.ca/en/dataset/ontario-road-network-orn-composite)
 
 These are the Volume Model's training data and the simulation's calibration target. The old corridor bbox holds 314 counted locations, and every key junction there has a recent 14-hour count, for example Allen/Eglinton W and E on 2026-03-24. Coverage of the full Study Area is part of milestone 1.
 
-Counts taken before a junction's current layout was built describe a different road. Eglinton Ave was under Crosstown construction for years, so Eglinton counts need checking against the construction dates.
+Counts taken before a junction's current layout was built describe a different road. Eglinton Ave was under Crosstown construction for years, so the turning-volume marts tag every count against the [layout history](#layout-history).
 
 ## Signals
 
@@ -68,6 +68,26 @@ Most key junctions on the old corridor are semi-actuated:
 - Dufferin/Eglinton and Bathurst/Bloor are fixed time (`FT`).
 
 From the data dictionary: SAV is semi-actuated with presence loops, vehicle extensions and no pedestrian buttons; SA2 is semi-actuated with pedestrian push buttons; FXT or FT is fixed time. The Baseline Controller uses SUMO's actuated control for actuated signals (ADR-0009). Signals listed as actuated also show where loop detectors exist, which defines the lowest Sensing Level.
+
+## Layout history
+
+Toronto Open Data has no usable record of past construction or lane changes (checked 2026-12-04), so nothing is fetched or staged as a seed:
+
+| Dataset | What it holds | Why it isn't a seed |
+|---|---|---|
+| [Road Restrictions](https://open.toronto.ca/dataset/road-restrictions/) | A real-time feed of current closures and restrictions. | No history is kept. |
+| [Capital Project Pipeline](https://open.toronto.ca/dataset/capital-project-pipeline/) | Upcoming capital projects for procurement. | Forward-looking only. |
+| [Cycling Network](https://open.toronto.ca/dataset/cycling-network/) | 1,581 bikeway segments with `INSTALLED` and `UPGRADED` years (1976 to 2025). | Years only, no dates, and nothing says whether a traffic lane was removed. |
+
+The layout history is therefore entered by hand in [`python/src/traffic_sim/reference/layout_history.yaml`](../python/src/traffic_sim/reference/layout_history.yaml), in the format set by [ADR-0013](adr/0013-layout-history-format.md). Each event cites its sources with an accessed date. City and Metrolinx documents are preferred over news. Centreline intersection IDs come from the staged Intersection File.
+
+It currently holds:
+
+- Eglinton Crosstown construction along Eglinton Ave in the Study Area (Keele St to the Don Valley Parkway), 2011-11-09 to 2026-02-08. This is one envelope for the whole corridor, from groundbreaking to the line's opening, because per-station dates aren't published in one place.
+- Crosstown layout changes, dated at the line's opening: the at-grade section from Brentcliffe Rd east, and the Eglinton / Allen Rd ramps.
+- The King Street Transit Priority Corridor from Bathurst St to Jarvis St (2017-11-12).
+
+Known gaps: events whose sources give only a month or season aren't entered, for example the Yonge St ActiveTO Midtown cycle tracks (Bloor St to Davisville Ave, "installed in July 2021") and the eglintonTOday cycle tracks from Chaplin Cres to Avenue Rd ("installed in fall 2024"). Eglinton intersections outside those two layout changes are assumed to have been rebuilt to their old layout. Counts at intersections with no events get `layout_history_known = false`.
 
 ## Travel times
 
