@@ -6,7 +6,7 @@ Guidance for AI coding agents and contributors working in this repository.
 
 The project was redirected in November 2026 ([ADR-0008](docs/adr/0008-project-direction.md)). It is now a Toronto data and machine-learning portfolio project that uses SUMO as its simulator ([ADR-0009](docs/adr/0009-simulator-sumo.md)). ADRs 0001 to 0007 are superseded and kept for history only; don't follow them.
 
-The earlier Rust kernel was removed from main; it's kept at the git tag `archive/rust-kernel`. The current milestone is the data pipeline (milestone 1 in ADR-0008).
+The earlier Rust kernel was removed from main; it's kept at the git tag `archive/rust-kernel`. The current milestone is the Volume Model (milestone 2 in ADR-0008, spec #13). Milestone 1, the data pipeline, is done.
 
 ## Scope discipline
 
