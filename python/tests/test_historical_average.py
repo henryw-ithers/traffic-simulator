@@ -1,0 +1,171 @@
+"""Historical-average baseline seam tests (issue #17): write a fixture examples
+table and a hand-made split, run ``train baseline``, read the predictions.
+
+Split: intersection 2 is the location test set; cut-off 2025-01-01; 2024 rows
+are validation. Tuesdays are weekdays, 2019-05-11 is a Saturday.
+
+Intersection 1 (Major Arterial / Minor Arterial), N thru at 08:00, training rows on
+weekdays 100 and 200, so the time test row there predicts the mean 150, q10
+110 and q90 190 (DuckDB's ``quantile_cont``: 100 + 0.1 * 100, 100 + 0.9 * 100).
+The Saturday 999 and the 09:00 500 don't match.
+
+Intersection 2 (location test, Major Arterial / Local) has no training rows:
+- N thru 08:00 Tue falls back to similar intersections, the same road classes:
+  intersection 3's 40 and 60 -> 50, q10 42, q90 58. Intersection 4 (Major
+  Arterial / Collector, 1000) is not similar.
+- E left 08:00 Tue matches no similar intersection's E left; it falls back to
+  road_class_group arterial, left, 08:00, any approach and day: intersection
+  3's W 10 (Tue) and 4's S 30 (Sat) -> 20, q10 12, q90 28.
+
+Leak bait, each of which would change one of those answers if used: validation
+(2024) and time test (2025) rows at intersection 1 (3000, 10000), a location
+test row at intersection 2 (5000) and an unused post-cut-off row at
+intersection 101 outside the Study Area (7000), all N thru 08:00 on a Tuesday
+with intersection 1's and 2's road classes.
+"""
+
+from datetime import date
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from traffic_sim.cli import main
+from traffic_sim.historical_average import historical_average
+from traffic_sim.split import Split
+
+ART, MINOR, LOCAL = "Major Arterial", "Minor Arterial", "Local"
+COLL = "Collector"
+
+# count_date, intersection, in_study_area, hour, approach, movement,
+# highest_road_class, lowest_road_class, volume
+ROWS = [
+    # intersection 1: training history
+    ("2019-05-07", 1, True, 8, "N", "thru", ART, MINOR, 100),
+    ("2020-05-05", 1, True, 8, "N", "thru", ART, MINOR, 200),
+    ("2019-05-11", 1, True, 8, "N", "thru", ART, MINOR, 999),  # Saturday
+    ("2019-05-07", 1, True, 9, "N", "thru", ART, MINOR, 500),  # 09:00
+    # intersection 1: validation and time test (leak bait, and predicted)
+    ("2024-05-07", 1, True, 8, "N", "thru", ART, MINOR, 3000),
+    ("2025-05-06", 1, True, 8, "N", "thru", ART, MINOR, 160),
+    ("2025-06-03", 1, True, 8, "N", "thru", ART, MINOR, 10000),
+    # intersection 2: location test
+    ("2019-05-07", 2, True, 8, "N", "thru", ART, LOCAL, 5000),
+    ("2019-05-07", 2, True, 8, "E", "left", ART, LOCAL, 25),
+    # intersection 3: similar to 2, training
+    ("2019-05-07", 3, True, 8, "N", "thru", ART, LOCAL, 40),
+    ("2020-05-05", 3, True, 8, "N", "thru", ART, LOCAL, 60),
+    ("2019-05-07", 3, True, 8, "W", "left", ART, LOCAL, 10),
+    # intersection 4: arterial, not similar to 2, training
+    ("2019-05-07", 4, True, 8, "N", "thru", ART, COLL, 1000),
+    ("2019-05-11", 4, True, 8, "S", "left", ART, COLL, 30),
+    # intersection 101: outside the Study Area, after the cut-off (unused)
+    ("2025-05-06", 101, False, 8, "N", "thru", ART, LOCAL, 7000),
+]
+
+SPLIT = Split(
+    seed=1,
+    location_share=0.25,
+    cut_off=date(2025, 1, 1),
+    validation_share=0.1,
+    validation_cut_off=date(2024, 1, 1),
+    drawn=date(2026, 12, 4),
+    provenance=[],
+    location_test_ids=[2],
+    validation_ids=[],
+)
+
+
+@pytest.fixture()
+def paths(tmp_path: Path) -> tuple[Path, Path]:
+    examples, split_file = tmp_path / "examples.parquet", tmp_path / "split.yaml"
+    con = duckdb.connect()
+    con.execute("""CREATE TABLE e (count_date DATE, centreline_intersection_id
+        BIGINT, in_study_area BOOLEAN, hour INTEGER, approach VARCHAR,
+        movement VARCHAR, highest_road_class VARCHAR, lowest_road_class VARCHAR,
+        volume BIGINT)""")
+    con.executemany(f"INSERT INTO e VALUES ({', '.join('?' * 9)})", ROWS)
+    con.execute(f"""COPY (SELECT row_number() OVER () AS count_id, *,
+            CAST(isodow(count_date) AS INTEGER) AS day_of_week,
+            isodow(count_date) <= 5 AND hour IN (7, 8, 9, 16, 17, 18) AS is_peak,
+            'arterial' AS road_class_group,
+            1.0 AS years_since_last_count,
+            [{{'dataset': 'tmc', 'download_date': DATE '2026-12-04'}}]
+                AS provenance
+        FROM e) TO '{examples}' (FORMAT parquet)""")
+    split_file.write_text(SPLIT.model_dump_json())  # JSON is YAML
+    return examples, split_file
+
+
+def predictions(path: Path) -> dict[tuple, tuple]:
+    rows = duckdb.connect().execute(f"""
+        SELECT centreline_intersection_id, strftime(count_date, '%Y-%m-%d'),
+            approach, test_set, round(q10, 6), round(q50, 6), round(q90, 6),
+            fallback, model, volume
+        FROM '{path}'""").fetchall()
+    return {row[:3]: row[3:] for row in rows}
+
+
+def test_predicts_from_matching_history_at_the_intersection(paths, tmp_path):
+    out = tmp_path / "predictions.parquet"
+    historical_average(*paths, out)
+    got = predictions(out)
+    assert got[(1, "2025-05-06", "N")] == (
+        "time_test",
+        110,
+        150,
+        190,
+        "intersection",
+        "baseline",
+        160,
+    )
+
+
+def test_falls_back_to_similar_intersections_then_road_class_group(paths, tmp_path):
+    out = tmp_path / "predictions.parquet"
+    historical_average(*paths, out)
+    got = predictions(out)
+    assert got[(2, "2019-05-07", "N")] == (
+        "location_test",
+        42,
+        50,
+        58,
+        "similar_intersections",
+        "baseline",
+        5000,
+    )
+    assert got[(2, "2019-05-07", "E")] == (
+        "location_test",
+        12,
+        20,
+        28,
+        "road_class_group",
+        "baseline",
+        25,
+    )
+
+
+def test_no_validation_test_or_post_cut_off_row_leaks_in(paths, tmp_path):
+    out = tmp_path / "predictions.parquet"
+    historical_average(*paths, out)
+    got = predictions(out)
+    # each would differ if any leak bait row were in the history
+    assert got[(1, "2024-05-07", "N")][1:4] == (110, 150, 190)
+    assert got[(1, "2025-06-03", "N")][1:4] == (110, 150, 190)
+    assert got[(2, "2019-05-07", "N")][2] == 50
+
+
+def test_every_validation_and_test_example_gets_a_prediction(paths, tmp_path):
+    out = tmp_path / "predictions.parquet"
+    assert main(["train", "baseline", "--examples", str(paths[0]),
+                 "--split", str(paths[1]), "--out", str(out)]) == 0  # fmt: skip
+    got = predictions(out)
+    assert sorted((key, row[0]) for key, row in got.items()) == [
+        ((1, "2024-05-07", "N"), "validation"),
+        ((1, "2025-05-06", "N"), "time_test"),
+        ((1, "2025-06-03", "N"), "time_test"),
+        ((2, "2019-05-07", "E"), "location_test"),
+        ((2, "2019-05-07", "N"), "location_test"),
+    ]
+    assert all(None not in row[1:4] for row in got.values())
+    assert main(["evaluate", str(out)]) == 0
