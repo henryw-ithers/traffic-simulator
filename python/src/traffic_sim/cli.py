@@ -1,4 +1,4 @@
-"""Command line: ``traffic-sim fetch`` and ``traffic-sim build``."""
+"""Command line: ``traffic-sim fetch``, ``build`` and ``coverage``."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from traffic_sim.coverage import coverage
 from traffic_sim.fetch import fetch
 from traffic_sim.pipeline import STUDY_AREA_FILE, BuildError, build
 
@@ -34,14 +35,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     build_parser.add_argument("--study-area", type=Path, default=STUDY_AREA_FILE)
 
+    coverage_parser = commands.add_parser(
+        "coverage",
+        help="write the Study Area coverage summary, data-quality findings and map",
+    )
+    coverage_parser.add_argument(
+        "--data-dir", type=Path, default=DATA_DIR, help="holds raw/, staged/, marts/"
+    )
+    coverage_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "coverage")
+    coverage_parser.add_argument("--study-area", type=Path, default=STUDY_AREA_FILE)
+
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args.raw_dir, force=args.force)
         return 0
     try:
+        if args.command == "coverage":
+            coverage(args.data_dir, args.out_dir, study_area=args.study_area)
+            print(f"wrote {args.out_dir}")
+            return 0
         build(args.raw_dir, args.out_dir, study_area=args.study_area)
     except BuildError as error:
-        print(f"build failed: {error}", file=sys.stderr)
+        print(f"{args.command} failed: {error}", file=sys.stderr)
         return 1
     print(f"wrote {args.out_dir / 'staged'} and {args.out_dir / 'marts'}")
     return 0

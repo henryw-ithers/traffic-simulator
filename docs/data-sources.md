@@ -1,23 +1,32 @@
 # Data sources
 
-**Last updated:** 2026-11-19 (revised for [ADR-0008](adr/0008-project-direction.md) and [ADR-0010](adr/0010-data-platform.md)). Coverage findings below date from the 2026-07-06 reconnaissance of the old corridor unless marked otherwise.
+**Last updated:** 2026-12-04 (milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md)). OSM findings below date from the 2026-07-06 audit of the old corridor.
 **OSM coverage evidence:** [osm-lane-audit.md](osm-lane-audit.md)
 
 Raw and derived data are never committed; `/data` is gitignored. Toronto Open Data is the primary source. Other free, openly licensed sources are added when a specific need calls for them and are listed here with their licences.
 
-The current fetch scripts still use the old corridor's bounding box, `(-79.475, 43.650, -79.395, 43.745)`. They move to the Study Area polygon when the data pipeline is built (ADR-0010).
+The pipeline commands cover every Toronto Open Data source below. The OSM scripts, used from milestone 3, still use the old corridor's bounding box, `(-79.475, 43.650, -79.395, 43.745)`.
 
 ```bash
 cd python
 uv sync --all-extras
 uv run traffic-sim fetch                            # → /data/raw/ (pipeline sources)
 uv run traffic-sim build                            # → /data/staged/, /data/marts/
+uv run traffic-sim coverage                         # → /data/coverage/
 uv run python scripts/fetch_corridor_osm.py         # → /data/osm/
-uv run python scripts/fetch_toronto_open_data.py    # → /data/open/ (old TMC summary, Bluetooth routes)
 uv run python scripts/audit_osm_lanes.py            # → docs/osm-lane-audit.md
 ```
 
-The two fetch scripts skip files that already exist unless given `--force`. The audit script has no options.
+`fetch` and the OSM fetch script skip files that already exist unless given `--force`. The audit script has no options; its signals, TMC and Bluetooth sections read files from an older fetch script that the pipeline replaced, so only its OSM section can be regenerated as it stands.
+
+`traffic-sim coverage` reads the marts and writes four files to `/data/coverage/`:
+
+- `coverage_summary.csv`: the Study Area summary as `measure, group, value` rows. It covers full traffic signals by `SIGNALSYSTEM`, the screening result (`screening_pass` is the row count of [`docs/queries/screening.sql`](queries/screening.sql)), TMCs by year, counts during a Construction Period or before the current layout, match rejects by reason, and the timing archive's checks and snapshots.
+- `layout_flags_by_location.csv`: Study Area intersections with counts during a Construction Period or before the current layout.
+- `data_quality_findings.csv`: every cross-dataset mismatch, citywide, for reporting to the City. Findings are signals at an intersection with no `NODE_ID`, signal `NODE_ID`s and TMC location IDs missing from the Intersection File, and signals or TMC locations matched by ID but more than 100 m (`LOCATION_MISMATCH_M`) from that intersection. Those matches are kept.
+- `coverage_map.png`: counted intersections by year of latest count, full traffic signals by screening result, and TMCs by year.
+
+Every file carries a `provenance` column naming the source datasets and download dates.
 
 ## Licences
 
@@ -33,7 +42,7 @@ The two fetch scripts skip files that already exist unless given `--force`. The 
 
 [Toronto Centreline](https://open.toronto.ca/dataset/toronto-centreline-tcl/) is the City's road network, refreshed daily, with about 64,000 segments (checked 2026-11-19). Fields include segment and intersection IDs, street names, address ranges, one-way direction, road class (`FEATURE_CODE`) and geometry. It has no lane counts, lane widths or turn lanes.
 
-City traffic datasets key their locations to Centreline intersections and PX numbers, so the Centreline is the reference that TMCs, signals and model outputs join to. Not fetched yet.
+City traffic datasets key their locations to Centreline intersections and PX numbers, so the Centreline is the reference that TMCs, signals and model outputs join to. `traffic-sim fetch` downloads the segments and the Intersection File.
 
 ### OpenStreetMap
 
@@ -51,7 +60,7 @@ The [ORN](https://data.ontario.ca/en/dataset/ontario-road-network-orn-composite)
 
 [Traffic Volumes – Multimodal Intersection Turning Movement Counts](https://open.toronto.ca/dataset/traffic-volumes-at-intersections-for-all-modes/) (CKAN package `811c4c10-7e5d-4c76-8d42-dab4e31c8265`) has vehicle, bike and pedestrian counts by approach and movement from 1984 to the present, refreshed often. Most counts cover 8 or 14 hours on a single day.
 
-These are the Volume Model's training data and the simulation's calibration target. The old corridor bbox holds 314 counted locations, and every key junction there has a recent 14-hour count, for example Allen/Eglinton W and E on 2026-03-24. Coverage of the full Study Area is part of milestone 1.
+These are the Volume Model's training data and the simulation's calibration target. The old corridor bbox holds 314 counted locations, and every key junction there has a recent 14-hour count, for example Allen/Eglinton W and E on 2026-03-24. Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md).
 
 Counts taken before a junction's current layout was built describe a different road. Eglinton Ave was under Crosstown construction for years, so the turning-volume marts tag every count against the [layout history](#layout-history).
 
@@ -103,10 +112,9 @@ The layout history is therefore entered by hand in [`python/src/traffic_sim/refe
 It currently holds:
 
 - Eglinton Crosstown construction along Eglinton Ave in the Study Area (Keele St to the Don Valley Parkway), 2011-11-09 to 2026-02-08. This is one envelope for the whole corridor, from groundbreaking to the line's opening, because per-station dates aren't published in one place.
-- Crosstown layout changes, dated at the line's opening: the at-grade section from Brentcliffe Rd east, and the Eglinton / Allen Rd ramps.
-- The King Street Transit Priority Corridor from Bathurst St to Jarvis St (2017-11-12).
-
-Known gaps: events whose sources give only a month or season aren't entered, for example the Yonge St ActiveTO Midtown cycle tracks (Bloor St to Davisville Ave, "installed in July 2021") and the eglintonTOday cycle tracks from Chaplin Cres to Avenue Rd ("installed in fall 2024"). Eglinton intersections outside those two layout changes are assumed to have been rebuilt to their old layout. Counts at intersections with no events get `layout_history_known = false`.
+- Crosstown layout changes: the at-grade section from Brentcliffe Rd east and a surface restoration of Eglinton Ave, both dated at the line's opening, and the Eglinton / Allen Rd ramps (2023-06-01). The surface restoration is a conservative envelope, so counts from before the construction aren't taken to describe today's road.
+- The eglintonTOday cycle tracks from Chaplin Cres to Avenue Rd (fall 2024) and the Yonge St ActiveTO Midtown cycle tracks (July 2021). Their sources give only a month or season, so each has a construction period covering that whole window and a layout change the day after (see the file's header).
+- The King Street Transit Priority Corridor from Bathurst St to Jarvis St (2017-11-12). Counts at intersections with no events get `layout_history_known = false`.
 
 ## Travel times
 

@@ -10,6 +10,9 @@ validation plan depend on:
 
 Inputs are produced by ``fetch_corridor_osm.py`` and
 ``fetch_toronto_open_data.py``; rerun those first (both cache into ``/data``).
+The second was removed in issue #9 (the pipeline replaced it); restore it from
+git history (commit a864b2b) to regenerate the signals, TMC and Bluetooth
+sections.
 
 Usage (venv with the ``data`` extra installed):
     python python/scripts/audit_osm_lanes.py
