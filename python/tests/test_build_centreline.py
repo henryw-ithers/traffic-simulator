@@ -12,6 +12,7 @@ import pytest
 
 from centreline_fixtures import INTERSECTIONS_HEADER, SEGMENTS_HEADER, write_centreline
 from test_build_signals import query, signal_row, study_area, write_signals
+from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
 from traffic_sim.pipeline import BuildError, build
 
@@ -21,9 +22,10 @@ __all__ = ["study_area"]  # the fixture, re-used from the signals tests
 FIXTURE_SIGNALS = [
     signal_row("0002", -79.37, 43.65, "TransSuite", "SA1", node_id="100"),
     signal_row("0450", -79.35, 43.69, "SCOOT", "FT", node_id="200"),
-    # A NODE_ID that isn't in the Intersection File.
+    # A NODE_ID that isn't in the Intersection File; it falls back to the
+    # nearest intersection, 300, at the same point.
     signal_row("3000", -79.50, 43.75, "TransSuite", "SA2", node_id="999"),
-    # A midblock pedestrian signal with no NODE_ID.
+    # A pedestrian signal with no NODE_ID, far from any intersection.
     signal_row("1500", -79.36, 43.66, "TransSuite", "PA - MPS", node_id=""),
 ]
 
@@ -34,6 +36,7 @@ def built(tmp_path: Path, study_area: Path) -> Path:
     write_signals(raw_dir, FIXTURE_SIGNALS)
     write_centreline(raw_dir)
     write_tmc_fixture(raw_dir)
+    write_timing_fixture(raw_dir)
     out_dir = tmp_path / "out"
     build(raw_dir, out_dir, study_area=study_area)
     return out_dir
@@ -94,7 +97,7 @@ def test_signals_mart_carries_matched_intersection_id(built: Path) -> None:
         FROM '{built / "marts" / "signals.parquet"}'
         ORDER BY px
         """)
-    assert rows == [(2, 100), (450, 200), (1500, None), (3000, None)]
+    assert rows == [(2, 100), (450, 200), (1500, None), (3000, 300)]
 
 
 def test_unmatched_signals_are_reported(built: Path) -> None:
@@ -103,10 +106,7 @@ def test_unmatched_signals_are_reported(built: Path) -> None:
         FROM '{built / "marts" / "unmatched_signals.parquet"}'
         ORDER BY px
         """)
-    assert rows == [
-        (1500, None, "no_node_id"),
-        (3000, 999, "node_id_not_in_centreline"),
-    ]
+    assert rows == [(1500, None, "beyond_tolerance")]
 
 
 @pytest.mark.parametrize(

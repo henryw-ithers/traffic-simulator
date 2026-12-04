@@ -13,7 +13,7 @@ uv sync --all-extras
 uv run traffic-sim fetch                            # → /data/raw/ (pipeline sources)
 uv run traffic-sim build                            # → /data/staged/, /data/marts/
 uv run python scripts/fetch_corridor_osm.py         # → /data/osm/
-uv run python scripts/fetch_toronto_open_data.py    # → /data/open/
+uv run python scripts/fetch_toronto_open_data.py    # → /data/open/ (old TMC summary, Bluetooth routes)
 uv run python scripts/audit_osm_lanes.py            # → docs/osm-lane-audit.md
 ```
 
@@ -57,9 +57,22 @@ Counts taken before a junction's current layout was built describe a different r
 
 ## Signals
 
-[Traffic Signals Tabular](https://open.toronto.ca/dataset/traffic-signals-tabular/) lists about 2,550 signals with their PX number, signal system (`SIGNALSYSTEM`) and control mode (`CONTROL_MODE`), plus a data dictionary. `traffic-sim fetch` downloads the `- 4326.csv` file resource (`aeda8fd7-e1d6-4d34-b62a-a7d6be10cc96`) and the readme (`8098ddfa-ec61-4c23-afd7-76830be73e4e`) to `/data/raw/traffic-signals-tabular/<download date>/`. The file CSV is used rather than the datastore dump because the dump has embedded newlines that DuckDB's strict CSV parser rejects. The readme (last updated 2022) is out of date: it doesn't document the `SCATS` signal system or the `SA1`, `FA`, `PA - MPS` and `PA - IPS` control modes found in the data. `traffic-sim build` writes `staged/signals.parquet` and `marts/signals.parquet`, which flags each signal as inside or outside the Study Area.
+[Traffic Signals Tabular](https://open.toronto.ca/dataset/traffic-signals-tabular/) lists about 2,550 signals with their PX number, signal system (`SIGNALSYSTEM`) and control mode (`CONTROL_MODE`), plus a data dictionary. `traffic-sim fetch` downloads the `- 4326.csv` file resource (`aeda8fd7-e1d6-4d34-b62a-a7d6be10cc96`) and the readme (`8098ddfa-ec61-4c23-afd7-76830be73e4e`) to `/data/raw/traffic-signals-tabular/<download date>/`. The file CSV is used rather than the datastore dump because the dump has embedded newlines that DuckDB's strict CSV parser rejects. The readme (last updated 2022) is out of date: it doesn't document the `SCATS` signal system or the `SA1`, `FA`, `PA - MPS` and `PA - IPS` control modes found in the data. `traffic-sim build` writes `staged/signals.parquet` and `marts/signals.parquet`, which flags each signal as inside or outside the Study Area and as `adaptive` (true for `SCATS` and `SCOOT`, false for `TransSuite`, null where `SIGNALSYSTEM` is `None`; [ADR-0014](adr/0014-signal-timing-source.md)). A signal matches its Centreline intersection by `NODE_ID`. A signal with no `MIDBLOCK_ROUTE` whose `NODE_ID` is missing or not in the Intersection File falls back to the nearest intersection within 30 m, with the same rules as TMC count locations; midblock signals without a usable `NODE_ID` stay unmatched. `marts/unmatched_signals.parquet` lists the rest with a reason.
 
-[Traffic Signal Timing](https://open.toronto.ca/dataset/traffic-signal-timing/), refreshed daily, gives phasing and intervals for the past 7 days at about 2,300 TransSuite signals. It excludes SCOOT and SCATS adaptive signals. The portal keeps only 7 days, so `fetch_toronto_open_data.py` saves a dated snapshot on every run under `/data/open/signal_timing/`. Run it at least weekly and back up the snapshots.
+[Traffic Signal Timing](https://open.toronto.ca/dataset/traffic-signal-timing/) says it is refreshed daily with the phasing and intervals of the past 7 days at about 2,300 TransSuite signals. In fact the feed is frozen ([ADR-0014](adr/0014-signal-timing-source.md)): its one ZIP has been unchanged since 2026-09-04 and holds 66,912 phase status events from a single day, 2024-06-20, for 851 signals, with no cycle lengths, splits or offsets. It can't tell a modelled signal from an unmodelled one, so screening doesn't use it.
+
+`traffic-sim fetch` still downloads the ZIP (resource `02c90a3a-d754-4023-a283-ed5687e87f1f`) on every run, in case the City fixes it. It saves a new snapshot to `/data/raw/traffic-signal-timing/<date>/traffic-signals-timing.zip` only when the file's SHA-256 differs from the latest snapshot, and never overwrites one. Every check is appended to `/data/raw/traffic-signal-timing/checks.csv` (`checked_on,sha256,result`, where result is `saved`, `unchanged` or `kept_existing`), so missed days show up as gaps. `traffic-sim build` stages every snapshot as `staged/phase_events.parquet`: PX number (the feed's `TCS`), phase, status text, event time (UTC), event date (Toronto) and snapshot date.
+
+To archive daily without remembering to, register a Windows scheduled task once, from PowerShell in the repo's `python/` folder after `uv sync`. It runs the `traffic-sim` command that `uv sync` installs in `.venv`, so it doesn't need `uv` on the task's PATH. `-StartWhenAvailable` runs a missed day's check as soon as the computer is next on:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "$PWD\.venv\Scripts\traffic-sim.exe" -Argument "fetch" -WorkingDirectory $PWD
+$trigger = New-ScheduledTaskTrigger -Daily -At 9am
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
+Register-ScheduledTask -TaskName "traffic-sim fetch" -Action $action -Trigger $trigger -Settings $settings
+```
+
+A plain `fetch` skips the other sources once downloaded, so the daily run only checks the timing feed and looks for new TMC decade files.
 
 Most key junctions on the old corridor are semi-actuated:
 

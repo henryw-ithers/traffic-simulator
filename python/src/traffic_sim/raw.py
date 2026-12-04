@@ -64,6 +64,14 @@ TMC = Source(
 
 SOURCES: tuple[Source, ...] = (TRAFFIC_SIGNALS, CENTRELINE, INTERSECTIONS, TMC)
 
+# Archived by content hash rather than skipped once downloaded, so it isn't in
+# SOURCES (ADR-0014). Each check is logged to SIGNAL_TIMING_CHECKS.
+TIMING_ZIP = Resource(
+    "traffic-signals-timing.zip", "02c90a3a-d754-4023-a283-ed5687e87f1f"
+)
+SIGNAL_TIMING = Source("traffic-signal-timing", (TIMING_ZIP,))
+SIGNAL_TIMING_CHECKS = "checks.csv"
+
 
 @dataclass(frozen=True)
 class RawFile:

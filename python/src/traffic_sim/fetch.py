@@ -4,10 +4,15 @@ Each resource is saved exactly as published at
 ``<raw_dir>/<source>/<today>/<filename>``. A resource already downloaded on
 any date is skipped unless ``force`` is set, so re-running doesn't hit the
 City's servers needlessly.
+
+Traffic Signal Timing is the exception: it is downloaded on every run, and a
+new dated snapshot is saved only when its content hash differs from the latest
+one on disk. Every check is appended to ``<raw_dir>/<source>/checks.csv``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import urllib.parse
@@ -16,7 +21,16 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from traffic_sim.raw import SOURCES, Resource, Source, download_folder, downloads
+from traffic_sim.raw import (
+    SIGNAL_TIMING,
+    SIGNAL_TIMING_CHECKS,
+    SOURCES,
+    TIMING_ZIP,
+    Resource,
+    Source,
+    download_folder,
+    downloads,
+)
 
 CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 
@@ -74,6 +88,38 @@ def fetch_resource(
     return dest
 
 
+def sha256(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def archive_signal_timing(raw_dir: Path, today: date, get: HttpGet) -> str:
+    """Save the timing feed as today's snapshot if its content changed, and log
+    the check. An existing snapshot is never overwritten. Returns the result:
+    ``saved``, ``unchanged`` or ``kept_existing``."""
+    payload = get(resource_url(TIMING_ZIP, get))
+    digest = sha256(payload)
+    snapshots = downloads(raw_dir, SIGNAL_TIMING, TIMING_ZIP)
+    dest = download_folder(raw_dir, SIGNAL_TIMING, today) / TIMING_ZIP.filename
+    if snapshots and sha256(snapshots[-1].path.read_bytes()) == digest:
+        result = "unchanged"
+    elif dest.exists():
+        result = "kept_existing"  # changed again today; never overwrite
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        partial = dest.with_name(dest.name + ".partial")
+        partial.write_bytes(payload)
+        partial.replace(dest)
+        result = "saved"
+    log = raw_dir / SIGNAL_TIMING.name / SIGNAL_TIMING_CHECKS
+    is_new = not log.exists()
+    with log.open("a", encoding="utf-8", newline="\n") as handle:
+        if is_new:
+            handle.write("checked_on,sha256,result\n")
+        handle.write(f"{today.isoformat()},{digest},{result}\n")
+    print(f"signal timing {result} ({digest[:12]}), logged to {log}")
+    return result
+
+
 def fetch(
     raw_dir: Path,
     force: bool = False,
@@ -85,3 +131,4 @@ def fetch(
     for source in SOURCES:
         for resource in source.resources + discovered_resources(source, get):
             fetch_resource(Path(raw_dir), source, resource, today, force, get)
+    archive_signal_timing(Path(raw_dir), today, get)
