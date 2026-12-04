@@ -13,6 +13,7 @@ import duckdb
 
 from traffic_sim.layout_history import load_layout_history
 from traffic_sim.marts import (
+    add_screening_fields,
     build_centreline_intersections_mart,
     build_count_locations_marts,
     build_signals_mart,
@@ -75,4 +76,5 @@ def build(
         stage_tmc(con, raw_dir, staged_dir)
         build_count_locations_marts(con, staged_dir, marts_dir, study_area)
         build_turning_volumes_marts(con, staged_dir, marts_dir, study_area, events)
+        add_screening_fields(con, marts_dir)
         stage_phase_events(con, raw_dir, staged_dir)

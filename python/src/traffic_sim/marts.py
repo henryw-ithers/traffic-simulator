@@ -460,3 +460,55 @@ def build_turning_volumes_marts(
         ) TO {sql_string(hourly)} (FORMAT parquet)
         """)
     return min15, hourly
+
+
+LAYOUT_ASSUMED_MAX_AGE_YEARS = 5
+"""How old, before the newest count in the data, a signal's latest count may be
+for screening to assume its layout is unchanged (issue #8)."""
+
+
+def add_screening_fields(con: duckdb.DuckDBPyConnection, marts_dir: Path) -> Path:
+    """Add the Simulation Area screening fields (ADR-0014) to the signals mart.
+
+    ``latest_current_layout_count_date`` is the date of the most recent TMC at
+    the signal's intersection with ``current_layout`` true, or null.
+    ``layout_assumed`` is true when the intersection has no layout history and
+    its latest TMC is no more than ``LAYOUT_ASSUMED_MAX_AGE_YEARS`` before the
+    newest count date in the data, so the same data always screens the same.
+    """
+    signals = marts_dir / "signals.parquet"
+    volumes = f"read_parquet({sql_string(marts_dir / 'turning_volumes_15min.parquet')})"
+    count_locations = (
+        f"read_parquet({sql_string(marts_dir / 'count_locations.parquet')})"
+    )
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE screened_signals AS
+        WITH counts AS (
+            SELECT DISTINCT count_id, count_date, centreline_intersection_id,
+                current_layout, layout_history_known
+            FROM {volumes}
+            WHERE centreline_intersection_id IS NOT NULL
+        ),
+        by_intersection AS (
+            SELECT centreline_intersection_id,
+                max(count_date) FILTER (current_layout)
+                    AS latest_current_layout_count_date,
+                NOT bool_or(layout_history_known) AND max(count_date)
+                    >= (SELECT max(count_date) FROM {volumes})
+                    - INTERVAL {LAYOUT_ASSUMED_MAX_AGE_YEARS} YEAR
+                    AS layout_assumed
+            FROM counts
+            GROUP BY centreline_intersection_id
+        )
+        SELECT s.* EXCLUDE (provenance),
+            b.latest_current_layout_count_date,
+            coalesce(b.layout_assumed, false) AS layout_assumed,
+            list_distinct(list_concat(s.provenance, (
+                SELECT list_distinct(flatten(list(provenance))) FROM {count_locations}
+            ))) AS provenance
+        FROM read_parquet({sql_string(signals)}) AS s
+        LEFT JOIN by_intersection AS b USING (centreline_intersection_id)
+        ORDER BY px
+        """)
+    con.execute(f"COPY screened_signals TO {sql_string(signals)} (FORMAT parquet)")
+    return signals
