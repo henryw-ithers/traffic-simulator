@@ -11,9 +11,9 @@ from pathlib import Path
 
 import duckdb
 
-from traffic_sim.marts import build_signals_mart
+from traffic_sim.marts import build_signals_mart, build_turning_volumes_marts
 from traffic_sim.raw import BuildError
-from traffic_sim.staging import stage_signals
+from traffic_sim.staging import stage_signals, stage_tmc
 
 __all__ = ["BuildError", "STUDY_AREA_FILE", "build", "connect"]
 
@@ -46,3 +46,5 @@ def build(raw_dir: Path, out_dir: Path, study_area: Path = STUDY_AREA_FILE) -> N
     with connect() as con:
         stage_signals(con, raw_dir, staged_dir)
         build_signals_mart(con, staged_dir, marts_dir, study_area)
+        stage_tmc(con, raw_dir, staged_dir)
+        build_turning_volumes_marts(con, staged_dir, marts_dir, study_area)

@@ -46,3 +46,68 @@ def build_signals_mart(
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
     return out
+
+
+TURNING_VOLUME_KEYS = (
+    "count_id, count_date, location_name, centreline_type, centreline_id, px"
+)
+
+
+def build_turning_volumes_marts(
+    con: duckdb.DuckDBPyConnection, staged_dir: Path, marts_dir: Path, study_area: Path
+) -> tuple[Path, Path]:
+    """Motor-vehicle (cars + truck + bus) turning volumes from every TMC, at
+    15-minute and clock-hour resolution, each count flagged for the Study Area.
+
+    8-hour counts have gaps, so some clock hours are only partly counted. Hourly
+    rows keep those hours: ``volume`` is the sum of the bins actually counted,
+    ``bins_counted`` says how many of the four there were, and ``is_full_hour``
+    is true only when all four were. Filter on it for true hourly volumes.
+    """
+    staged = f"read_parquet({sql_string(staged_dir / 'tmc.parquet')})"
+    min15 = marts_dir / "turning_volumes_15min.parquet"
+    con.execute(f"""
+        COPY (
+            WITH counts AS (
+                -- One point-in-polygon test per count, not per row.
+                SELECT count_id, ST_Contains({study_area_sql(study_area)}, location)
+                    AS in_study_area
+                FROM (SELECT DISTINCT count_id, location FROM {staged})
+            )
+            SELECT
+                {TURNING_VOLUME_KEYS},
+                any_value(location) AS location,
+                any_value(in_study_area) AS in_study_area,
+                bin_start,
+                bin_end,
+                approach,
+                movement,
+                CAST(sum(volume) AS INTEGER) AS volume,
+                list_distinct(flatten(list(provenance))) AS provenance
+            FROM {staged}
+            JOIN counts USING (count_id)
+            WHERE mode IN ('cars', 'truck', 'bus')
+            GROUP BY ALL
+            ORDER BY count_id, bin_start, approach, movement
+        ) TO {sql_string(min15)} (FORMAT parquet)
+        """)
+    hourly = marts_dir / "turning_volumes_hourly.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                {TURNING_VOLUME_KEYS},
+                any_value(location) AS location,
+                any_value(in_study_area) AS in_study_area,
+                date_trunc('hour', bin_start) AS hour_start,
+                approach,
+                movement,
+                CAST(sum(volume) AS INTEGER) AS volume,
+                CAST(count(DISTINCT bin_start) AS INTEGER) AS bins_counted,
+                count(DISTINCT bin_start) = 4 AS is_full_hour,
+                list_distinct(flatten(list(provenance))) AS provenance
+            FROM read_parquet({sql_string(min15)})
+            GROUP BY ALL
+            ORDER BY count_id, hour_start, approach, movement
+        ) TO {sql_string(hourly)} (FORMAT parquet)
+        """)
+    return min15, hourly

@@ -9,6 +9,7 @@ City's servers needlessly.
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -32,6 +33,21 @@ def resource_url(resource: Resource, get: HttpGet) -> str:
     query = urllib.parse.urlencode({"id": resource.resource_id})
     body = get(f"{CKAN_BASE}/api/3/action/resource_show?{query}")
     return json.loads(body)["result"]["url"]
+
+
+def discovered_resources(source: Source, get: HttpGet) -> tuple[Resource, ...]:
+    """CSV resources in the package's current resource list whose name matches
+    ``source.resource_pattern``."""
+    if source.resource_pattern is None:
+        return ()
+    query = urllib.parse.urlencode({"id": source.name})
+    body = get(f"{CKAN_BASE}/api/3/action/package_show?{query}")
+    return tuple(
+        Resource(item["name"], item["id"])
+        for item in json.loads(body)["result"]["resources"]
+        if item["format"].upper() == "CSV"
+        and re.fullmatch(source.resource_pattern, item["name"])
+    )
 
 
 def fetch_resource(
@@ -67,5 +83,5 @@ def fetch(
     """Download every source's resources into the raw stage."""
     today = today or date.today()
     for source in SOURCES:
-        for resource in source.resources:
+        for resource in source.resources + discovered_resources(source, get):
             fetch_resource(Path(raw_dir), source, resource, today, force, get)

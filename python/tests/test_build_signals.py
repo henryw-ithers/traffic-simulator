@@ -12,6 +12,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from tmc_fixtures import write_tmc_fixture
 from traffic_sim.pipeline import BuildError, build
 
 SIGNALS_HEADER = (
@@ -110,6 +111,7 @@ def study_area(tmp_path: Path) -> Path:
 def built(tmp_path: Path, study_area: Path) -> Path:
     raw_dir = tmp_path / "raw"
     write_signals(raw_dir, FIXTURE_SIGNALS)
+    write_tmc_fixture(raw_dir)
     out_dir = tmp_path / "out"
     build(raw_dir, out_dir, study_area=study_area)
     return out_dir
@@ -163,6 +165,7 @@ def test_default_study_area_is_the_committed_file(tmp_path: Path) -> None:
             signal_row("0200", -79.5400, 43.6400, "TransSuite", "FT"),  # Etobicoke
         ],
     )
+    write_tmc_fixture(raw_dir)
     build(raw_dir, tmp_path / "out")
     rows = query(f"""
         SELECT px, in_study_area

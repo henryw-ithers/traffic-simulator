@@ -8,6 +8,7 @@ definitions here, so the layout is described in one place.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -27,10 +28,15 @@ class Resource:
 
 @dataclass(frozen=True)
 class Source:
-    """A Toronto Open Data package; ``name`` is its CKAN package name."""
+    """A Toronto Open Data package; ``name`` is its CKAN package name.
+
+    ``resource_pattern`` matches resource names that ``fetch`` discovers from
+    the package's resource list at runtime, in addition to ``resources``.
+    """
 
     name: str
     resources: tuple[Resource, ...]
+    resource_pattern: str | None = None
 
 
 SIGNALS_CSV = Resource(
@@ -41,7 +47,14 @@ SIGNALS_README = Resource(
 )
 TRAFFIC_SIGNALS = Source("traffic-signals-tabular", (SIGNALS_CSV, SIGNALS_README))
 
-SOURCES: tuple[Source, ...] = (TRAFFIC_SIGNALS,)
+# One raw TMC file per decade; new decades are picked up without code changes.
+TMC = Source(
+    "traffic-volumes-at-intersections-for-all-modes",
+    (),
+    resource_pattern=r"tmc_raw_data_\d{4}_\d{4}\.csv",
+)
+
+SOURCES: tuple[Source, ...] = (TRAFFIC_SIGNALS, TMC)
 
 
 @dataclass(frozen=True)
@@ -83,3 +96,21 @@ def latest(raw_dir: Path, source: Source, resource: Resource) -> RawFile:
             "Run `traffic-sim fetch` first."
         )
     return found[-1]
+
+
+def latest_matching(raw_dir: Path, source: Source) -> list[RawFile]:
+    """The latest download of each file matching ``source.resource_pattern``."""
+    assert source.resource_pattern is not None
+    names = {
+        path.name
+        for path in (raw_dir / source.name).glob("*/*")
+        if re.fullmatch(source.resource_pattern, path.name)
+    }
+    if not names:
+        expected = raw_dir / source.name / "<YYYY-MM-DD>"
+        raise BuildError(
+            f"missing raw files for {source.name}: expected files matching "
+            f"{source.resource_pattern} in {expected}. "
+            "Run `traffic-sim fetch` first."
+        )
+    return [latest(raw_dir, source, Resource(name, "")) for name in sorted(names)]

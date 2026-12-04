@@ -11,7 +11,15 @@ from pathlib import Path
 
 import duckdb
 
-from traffic_sim.raw import SIGNALS_CSV, TRAFFIC_SIGNALS, BuildError, RawFile, latest
+from traffic_sim.raw import (
+    SIGNALS_CSV,
+    TMC,
+    TRAFFIC_SIGNALS,
+    BuildError,
+    RawFile,
+    latest,
+    latest_matching,
+)
 
 
 def sql_string(value: str | Path) -> str:
@@ -92,6 +100,89 @@ def stage_signals(
                 {provenance_sql(raw)} AS provenance
             FROM {relation}
             ORDER BY px
+        ) TO {sql_string(out)} (FORMAT parquet)
+        """)
+    return out
+
+
+TMC_COUNT_COLUMNS = [
+    "count_id",
+    "count_date",
+    "location_name",
+    "longitude",
+    "latitude",
+    "centreline_type",
+    "centreline_id",
+    "px",
+    "start_time",
+    "end_time",
+]
+# {approach}_appr_{mode}_{movement} for vehicles; peds and bikes have no movement.
+TMC_VOLUME_COLUMNS = [
+    f"{approach}_appr_{mode}_{movement}"
+    for mode in ("cars", "truck", "bus")
+    for approach in "nsew"
+    for movement in "rtl"
+] + [f"{approach}_appr_{mode}" for mode in ("peds", "bike") for approach in "nsew"]
+
+
+def stage_tmc(con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path) -> Path:
+    """Every TMC decade file, reshaped long: one row per count, 15-minute bin,
+    approach, movement and mode. All modes are kept, zeros included."""
+    selects = []
+    for raw in latest_matching(raw_dir, TMC):
+        relation = read_csv_sql(raw.path)
+        require_columns(con, raw, relation, TMC_COUNT_COLUMNS + TMC_VOLUME_COLUMNS)
+        described = con.execute(f"DESCRIBE SELECT * FROM {relation}").fetchall()
+        # A new movement or mode column would otherwise be dropped silently.
+        unexpected = [
+            row[0]
+            for row in described
+            if "_appr_" in row[0] and row[0] not in TMC_VOLUME_COLUMNS
+        ]
+        if unexpected:
+            raise BuildError(
+                f"{raw.path} ({raw.source.name}) has unexpected volume column(s) "
+                f"{', '.join(unexpected)}; the published layout may have changed."
+            )
+        columns = ", ".join(TMC_COUNT_COLUMNS + TMC_VOLUME_COLUMNS)
+        selects.append(
+            f"SELECT {columns}, {sql_string(raw.path.name)} AS source_file, "
+            f"{provenance_sql(raw)} AS provenance FROM {relation}"
+        )
+    wide = " UNION ALL ".join(selects)
+    out = staged_dir / "tmc.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                CAST(count_id AS BIGINT) AS count_id,
+                CAST(count_date AS DATE) AS count_date,
+                trim(location_name) AS location_name,
+                CAST(centreline_type AS SMALLINT) AS centreline_type,
+                CAST(centreline_id AS BIGINT) AS centreline_id,
+                CAST(nullif(trim(px), '') AS INTEGER) AS px,
+                ST_SetCRS(
+                    ST_Point(CAST(longitude AS DOUBLE), CAST(latitude AS DOUBLE)),
+                    'OGC:CRS84'
+                ) AS location,
+                CAST(start_time AS TIMESTAMP) AS bin_start,
+                CAST(end_time AS TIMESTAMP) AS bin_end,
+                upper(split_part(volume_column, '_', 1)) AS approach,
+                CASE split_part(volume_column, '_', 4)
+                    WHEN 'r' THEN 'right'
+                    WHEN 't' THEN 'through'
+                    WHEN 'l' THEN 'left'
+                END AS movement,
+                split_part(volume_column, '_', 3) AS mode,
+                CAST(volume AS INTEGER) AS volume,
+                source_file,
+                provenance
+            FROM (
+                UNPIVOT ({wide})
+                ON {", ".join(TMC_VOLUME_COLUMNS)}
+                INTO NAME volume_column VALUE volume
+            )
+            ORDER BY count_id, bin_start, approach, mode, movement
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
     return out
