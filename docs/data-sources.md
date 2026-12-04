@@ -130,6 +130,14 @@ Travel-time validation is optional under ADR-0008 (see [validation.md](validatio
 | Commercial probe data (TomTom, HERE, INRIX) | Expensive | Licences forbid redistribution. |
 | TTC GTFS-Realtime vehicle positions | Free | Weak proxy for car travel times. |
 
+## Volume Model predictions and metrics
+
+`traffic-sim evaluate PREDICTIONS` reads a predictions table (Parquet, one row per test example, any number of models) and writes `metrics.parquet` beside it (or to `--out`). Both are derived from the TMCs and live under `/data`, never in the repo.
+
+Predictions table columns: `model`, `test_set`, `volume` (the label, vehicles in the hour), `q10`, `q50`, `q90` (10th, 50th and 90th percentile predictions; `q50` is the point prediction), and the slice columns `never_counted` (boolean), `road_class_group` (text, such as `arterial` or `local`), `years_since_last_count` (null when never counted) and `is_peak` (boolean). A missing column fails the command.
+
+Metrics table columns: `model`, `test_set`, `slice`, `slice_value`, `n`, `mae` (vehicles per hour), `geh_under_5_share` and `band_coverage` (share of rows with q10 ≤ volume ≤ q90). GEH is computed on `q50` against `volume` as in [validation.md](validation.md), taken as 0 when both are 0, with a negative prediction treated as 0. Slices: `all`, `never_counted`, `road_class_group`, `years_since_last_count` (bucketed never counted, 0–3, 3–6, 6–11, 11+ years, lower bound inclusive) and `peak`.
+
 ## Midblock speeds and volumes
 
 [Traffic Volumes – Midblock Vehicle Speed, Volume and Classification Counts](https://open.toronto.ca/dataset/traffic-volumes-midblock-vehicle-speed-volume-and-classification-counts/) (`7a0ac637-43da-4e42-a79c-6d8279e21d85`) has continuous counts of 24 to 168 hours since 1993. They're point measurements, useful as spot checks on simulated link speeds and as possible Volume Model features. Coverage is unchecked.
