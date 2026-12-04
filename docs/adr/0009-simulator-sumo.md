@@ -29,9 +29,13 @@ Junctions in the Simulation Area are checked by hand against aerial imagery. Cor
 
 ### 3. Baseline Controller from City timing
 
+> Amended by [ADR-0014](0014-signal-timing-source.md): the timing dataset turned out to be frozen and unusable. Timing now comes from City timing sheets and field timing, with Webster plans in the meantime.
+
 The City's Traffic Signal Timing data, archived weekly by the fetch script, is converted to SUMO signal programs. Signals that the Traffic Signals Tabular dataset lists as actuated get SUMO's actuated control, and fixed-time signals get fixed programs.
 
 ### 4. Choosing the Simulation Area
+
+> Amended by [ADR-0014](0014-signal-timing-source.md): the timing-dataset condition is replaced by `SIGNALSYSTEM = TransSuite`, and counts flagged `layout_assumed` also qualify.
 
 Every signal in a Simulation Area must have:
 

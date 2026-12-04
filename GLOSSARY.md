@@ -49,7 +49,7 @@ _Avoid_: demand model (demand is what the simulator consumes, built from volumes
 ### Signal control
 
 **Baseline Controller**:
-The City of Toronto's real signal timing for the Simulation Area, reproduced in the simulator (actuated where the City's signals are actuated).
+The City of Toronto's real signal timing for the Simulation Area, reproduced in the simulator (actuated where the City's signals are actuated). The timing comes from City timing sheets or field timing ([ADR-0014](docs/adr/0014-signal-timing-source.md)); a plan computed with Webster's method is a Webster plan, not the Baseline Controller.
 _Avoid_: normal lights, fixed timing, current lights
 
 **Learned Controller**:
