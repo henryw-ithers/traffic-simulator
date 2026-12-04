@@ -110,8 +110,151 @@ def build_centreline_intersections_mart(
     return out
 
 
+NEAREST_INTERSECTION_TOLERANCE_M = 30.0
+"""How far a count location without a usable Centreline ID may sit from the
+Centreline intersection it is matched to."""
+
+PROJECTED_CRS = "EPSG:2952"  # NAD83(CSRS) / MTM zone 10, metres, covers Toronto
+
+
+def projected(column: str) -> str:
+    return f"ST_Transform({column}, 'OGC:CRS84', {sql_string(PROJECTED_CRS)})"
+
+
+def build_count_locations_marts(
+    con: duckdb.DuckDBPyConnection, staged_dir: Path, marts_dir: Path, study_area: Path
+) -> tuple[Path, Path]:
+    """TMC count locations matched to a Centreline intersection and PX number.
+
+    A count location is a published ``(centreline_type, centreline_id)``; counts
+    without a Centreline ID are each located by their own point. Locations are
+    matched by Centreline ID first. Those whose ID is missing or not in the
+    Intersection File fall back to the nearest intersection, but only when
+    exactly one lies within ``NEAREST_INTERSECTION_TOLERANCE_M``. Every match
+    records its distance. The PX number comes only from a full traffic signal:
+    pedestrian-actuated signals (``PA - IPS``, ``PA - MPS``) are excluded.
+
+    Locations that can't be matched go to ``unmatched_count_locations`` with a
+    reason: ``midblock`` (the count sits on a segment), ``ambiguous`` (two or
+    more intersections within tolerance) or ``beyond_tolerance``.
+    """
+    tmc = f"read_parquet({sql_string(staged_dir / 'tmc.parquet')})"
+    intersections = (
+        f"read_parquet({sql_string(staged_dir / 'centreline_intersections.parquet')})"
+    )
+    signals = f"read_parquet({sql_string(marts_dir / 'signals.parquet')})"
+    tolerance = NEAREST_INTERSECTION_TOLERANCE_M
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE count_location_matches AS
+        WITH counts AS (
+            SELECT count_id, any_value(count_date) AS count_date,
+                any_value(location_name) AS location_name,
+                any_value(centreline_type) AS centreline_type,
+                any_value(centreline_id) AS centreline_id,
+                any_value(location) AS location,
+                list_distinct(flatten(list(provenance))) AS provenance
+            FROM {tmc}
+            GROUP BY count_id
+        ),
+        locations AS (
+            SELECT row_number() OVER () AS location_row, *, {projected("location")}
+                AS xy
+            FROM (
+                SELECT centreline_type, centreline_id,
+                    arg_max(location_name, count_date) AS location_name,
+                    arg_max(location, count_date) AS location,
+                    list_distinct(flatten(list(provenance))) AS provenance
+                FROM counts
+                GROUP BY centreline_type, centreline_id,
+                    CASE WHEN centreline_id IS NULL THEN ST_AsWKB(location) END
+            )
+        ),
+        xs AS (
+            SELECT centreline_intersection_id, {projected("location")} AS xy
+            FROM {intersections}
+        ),
+        by_id AS (
+            SELECT location_row, centreline_intersection_id,
+                ST_Distance(l.xy, x.xy) AS distance_m
+            FROM locations AS l
+            JOIN xs AS x ON x.centreline_intersection_id = l.centreline_id
+            WHERE l.centreline_type IS DISTINCT FROM 1
+        ),
+        -- shortcut: a cross join with every intersection; fine for the few dozen
+        -- unmatched locations Toronto publishes, index it if that grows to thousands.
+        nearest AS (
+            SELECT location_row,
+                min(ST_Distance(l.xy, x.xy)) AS nearest_distance_m,
+                count(*) FILTER (ST_Distance(l.xy, x.xy) <= {tolerance}) AS within,
+                arg_min(x.centreline_intersection_id, ST_Distance(l.xy, x.xy))
+                    AS nearest_id
+            FROM locations AS l, xs AS x
+            WHERE l.centreline_type IS DISTINCT FROM 1
+                AND location_row NOT IN (SELECT location_row FROM by_id)
+            GROUP BY location_row
+        ),
+        full_signals AS (
+            SELECT centreline_intersection_id, min(px) AS px
+            FROM {signals}
+            WHERE coalesce(control_mode, '') NOT LIKE 'PA%'
+            GROUP BY centreline_intersection_id
+        ),
+        matched AS (
+            SELECT l.*,
+                coalesce(b.centreline_intersection_id,
+                    CASE WHEN n.within = 1 THEN n.nearest_id END)
+                    AS centreline_intersection_id,
+                CASE WHEN b.location_row IS NOT NULL THEN 'centreline_id'
+                    WHEN n.within = 1 THEN 'nearest' END AS match_method,
+                coalesce(b.distance_m,
+                    CASE WHEN n.within = 1 THEN n.nearest_distance_m END)
+                    AS match_distance_m,
+                n.nearest_distance_m,
+                CASE WHEN l.centreline_type = 1 THEN 'midblock'
+                    WHEN b.location_row IS NOT NULL OR n.within = 1 THEN NULL
+                    WHEN n.within > 1 THEN 'ambiguous'
+                    ELSE 'beyond_tolerance' END AS reason
+            FROM locations AS l
+            LEFT JOIN by_id AS b USING (location_row)
+            LEFT JOIN nearest AS n USING (location_row)
+        )
+        SELECT m.*, s.px,
+            ST_Contains({study_area_sql(study_area)}, m.location) AS in_study_area,
+            list_distinct(list_concat(
+                m.provenance,
+                (SELECT any_value(provenance) FROM {signals})
+            )) AS joined_provenance
+        FROM matched AS m
+        LEFT JOIN full_signals AS s USING (centreline_intersection_id)
+        """)
+    out = marts_dir / "count_locations.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT centreline_type, centreline_id, location_name, location,
+                in_study_area, centreline_intersection_id, px, match_method,
+                match_distance_m, joined_provenance AS provenance
+            FROM count_location_matches
+            WHERE reason IS NULL
+            ORDER BY centreline_type, centreline_id, location_name
+        ) TO {sql_string(out)} (FORMAT parquet)
+        """)
+    unmatched_out = marts_dir / "unmatched_count_locations.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT centreline_type, centreline_id, location_name, location,
+                in_study_area, reason, nearest_distance_m,
+                joined_provenance AS provenance
+            FROM count_location_matches
+            WHERE reason IS NOT NULL
+            ORDER BY centreline_type, centreline_id, location_name
+        ) TO {sql_string(unmatched_out)} (FORMAT parquet)
+        """)
+    return out, unmatched_out
+
+
 TURNING_VOLUME_KEYS = (
-    "count_id, count_date, location_name, centreline_type, centreline_id, px"
+    "count_id, count_date, location_name, centreline_type, centreline_id, "
+    "centreline_intersection_id, px"
 )
 
 
@@ -130,14 +273,36 @@ def build_turning_volumes_marts(
     min15 = marts_dir / "turning_volumes_15min.parquet"
     con.execute(f"""
         COPY (
-            WITH counts AS (
-                -- One point-in-polygon test per count, not per row.
-                SELECT count_id, ST_Contains({study_area_sql(study_area)}, location)
-                    AS in_study_area
-                FROM (SELECT DISTINCT count_id, location FROM {staged})
+            WITH count_locations AS (
+                SELECT centreline_type, centreline_id, location,
+                    centreline_intersection_id, px, provenance
+                FROM read_parquet([
+                    {sql_string(marts_dir / "count_locations.parquet")},
+                    {sql_string(marts_dir / "unmatched_count_locations.parquet")}
+                ], union_by_name = true)
+            ),
+            counts AS (
+                -- One point-in-polygon test and location match per count.
+                SELECT c.count_id, l.centreline_intersection_id, l.px,
+                    ST_Contains({study_area_sql(study_area)}, c.location)
+                        AS in_study_area,
+                    l.provenance AS location_provenance
+                FROM (
+                    SELECT DISTINCT count_id, centreline_type, centreline_id, location
+                    FROM {staged}
+                ) AS c
+                JOIN count_locations AS l
+                    ON c.centreline_type IS NOT DISTINCT FROM l.centreline_type
+                    AND c.centreline_id IS NOT DISTINCT FROM l.centreline_id
+                    -- Counts without a Centreline ID are located by their point.
+                    AND (c.centreline_id IS NOT NULL
+                        OR ST_Equals(c.location, l.location))
             )
             SELECT
-                {TURNING_VOLUME_KEYS},
+                count_id, count_date, location_name, centreline_type, centreline_id,
+                any_value(counts.centreline_intersection_id)
+                    AS centreline_intersection_id,
+                any_value(counts.px) AS px,
                 any_value(location) AS location,
                 any_value(in_study_area) AS in_study_area,
                 bin_start,
@@ -145,7 +310,9 @@ def build_turning_volumes_marts(
                 approach,
                 movement,
                 CAST(sum(volume) AS INTEGER) AS volume,
-                list_distinct(flatten(list(provenance))) AS provenance
+                list_distinct(list_concat(
+                    flatten(list(provenance)), any_value(location_provenance)
+                )) AS provenance
             FROM {staged}
             JOIN counts USING (count_id)
             WHERE mode IN ('cars', 'truck', 'bus')
