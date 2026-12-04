@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from centreline_fixtures import write_centreline
+from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
 from traffic_sim.pipeline import BuildError, build
 
@@ -120,6 +121,7 @@ def built(tmp_path: Path, study_area: Path) -> Path:
     write_signals(raw_dir, FIXTURE_SIGNALS)
     write_centreline(raw_dir)
     write_tmc_fixture(raw_dir)
+    write_timing_fixture(raw_dir)
     out_dir = tmp_path / "out"
     build(raw_dir, out_dir, study_area=study_area)
     return out_dir
@@ -154,6 +156,16 @@ def test_signals_mart_flags_study_area(built: Path) -> None:
     assert rows == [(2, True), (450, True), (3000, False)]
 
 
+def test_signals_mart_flags_adaptive_signal_systems(built: Path) -> None:
+    # SCOOT is adaptive, TransSuite isn't, and SIGNALSYSTEM 'None' is unknown.
+    rows = query(f"""
+        SELECT px, adaptive
+        FROM '{built / "marts" / "signals.parquet"}'
+        ORDER BY px
+        """)
+    assert rows == [(2, False), (450, True), (3000, None)]
+
+
 @pytest.mark.parametrize(
     ("table", "datasets"),
     [
@@ -183,6 +195,7 @@ def test_default_study_area_is_the_committed_file(tmp_path: Path) -> None:
     )
     write_centreline(raw_dir)
     write_tmc_fixture(raw_dir)
+    write_timing_fixture(raw_dir)
     build(raw_dir, tmp_path / "out")
     rows = query(f"""
         SELECT px, in_study_area

@@ -13,6 +13,7 @@ import pytest
 
 from centreline_fixtures import write_centreline
 from test_build_signals import FIXTURE_SIGNALS, STUDY_AREA, write_signals
+from timing_fixtures import write_timing_fixture
 from tmc_fixtures import TMC_HEADER, TMC_PACKAGE, write_tmc_fixture
 from traffic_sim.pipeline import BuildError, build
 
@@ -41,6 +42,7 @@ def built(tmp_path: Path, study_area: Path) -> Path:
     raw_dir = tmp_path / "raw"
     write_other_sources(raw_dir)
     write_tmc_fixture(raw_dir)
+    write_timing_fixture(raw_dir)
     out_dir = tmp_path / "out"
     build(raw_dir, out_dir, study_area=study_area)
     return out_dir

@@ -7,6 +7,8 @@ published columns it relies on are present, and writes
 
 from __future__ import annotations
 
+import tempfile
+import zipfile
 from pathlib import Path
 
 import duckdb
@@ -16,11 +18,14 @@ from traffic_sim.raw import (
     CENTRELINE_CSV,
     INTERSECTIONS,
     INTERSECTIONS_CSV,
+    SIGNAL_TIMING,
     SIGNALS_CSV,
+    TIMING_ZIP,
     TMC,
     TRAFFIC_SIGNALS,
     BuildError,
     RawFile,
+    downloads,
     latest,
     latest_matching,
 )
@@ -282,4 +287,57 @@ def stage_tmc(con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path) -
             -- No ORDER BY: sorting ~40M unpivoted rows runs out of memory.
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
+    return out
+
+
+PHASE_EVENTS_COLUMNS = ["TCS", "PHASE", "LAST_UPDATED", "PHASE_STATUS_TEXT"]
+
+
+def stage_phase_events(
+    con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path
+) -> Path:
+    """Every archived Traffic Signal Timing snapshot, one row per phase status
+    event, keyed by PX number (the feed's ``TCS``) and snapshot date.
+
+    The event date is the Toronto local date of the event, which can be years
+    before the snapshot date: the feed has been frozen since 2026-09-04 on one
+    day of 2024 events (ADR-0014).
+    """
+    snapshots = downloads(raw_dir, SIGNAL_TIMING, TIMING_ZIP)
+    if not snapshots:
+        latest(raw_dir, SIGNAL_TIMING, TIMING_ZIP)  # raises the missing-file error
+    out = staged_dir / "phase_events.parquet"
+    with tempfile.TemporaryDirectory() as tmp:
+        selects = []
+        for raw in snapshots:
+            with zipfile.ZipFile(raw.path) as archive:
+                members = [n for n in archive.namelist() if n.endswith(".csv")]
+                if len(members) != 1:
+                    raise BuildError(
+                        f"{raw.path} ({raw.source.name}) should hold one CSV, "
+                        f"found {members}; the published layout may have changed."
+                    )
+                csv_path = Path(tmp) / f"{raw.download_date.isoformat()}.csv"
+                csv_path.write_bytes(archive.read(members[0]))
+            relation = read_csv_sql(csv_path)
+            require_columns(con, raw, relation, PHASE_EVENTS_COLUMNS)
+            selects.append(f"""
+                SELECT
+                    CAST(TCS AS INTEGER) AS px,
+                    CAST(PHASE AS INTEGER) AS phase,
+                    {text("PHASE_STATUS_TEXT")} AS phase_status,
+                    timezone('UTC', CAST(LAST_UPDATED AS TIMESTAMPTZ))
+                        AS event_time_utc,
+                    CAST(timezone('America/Toronto', CAST(LAST_UPDATED AS TIMESTAMPTZ))
+                        AS DATE) AS event_date,
+                    DATE {sql_string(raw.download_date.isoformat())} AS snapshot_date,
+                    {provenance_sql(raw)} AS provenance
+                FROM {relation}
+                """)
+        con.execute(f"""
+            COPY (
+                {" UNION ALL ".join(selects)}
+                ORDER BY snapshot_date, px, phase, event_time_utc
+            ) TO {sql_string(out)} (FORMAT parquet)
+            """)
     return out

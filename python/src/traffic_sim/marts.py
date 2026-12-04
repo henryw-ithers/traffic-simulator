@@ -28,13 +28,86 @@ def study_area_sql(study_area: Path) -> str:
     )
 
 
+NEAREST_INTERSECTION_TOLERANCE_M = 30.0
+"""How far a count location or signal without a usable Centreline ID may sit
+from the Centreline intersection it is matched to."""
+
+PROJECTED_CRS = "EPSG:2952"  # NAD83(CSRS) / MTM zone 10, metres, covers Toronto
+
+
+def projected(column: str) -> str:
+    return f"ST_Transform({column}, 'OGC:CRS84', {sql_string(PROJECTED_CRS)})"
+
+
+def intersection_match_sql(locations: str, intersections: str) -> str:
+    """A query matching each location to a Centreline intersection.
+
+    ``locations`` has ``location_row``, ``xy`` (projected point),
+    ``centreline_id`` and ``midblock``. Locations match by Centreline ID first.
+    Those whose ID is missing or not in the Intersection File fall back to the
+    nearest intersection, but only when exactly one lies within
+    ``NEAREST_INTERSECTION_TOLERANCE_M``. Midblock locations aren't matched.
+
+    Returns ``location_row``, ``centreline_intersection_id``, ``match_method``
+    (``centreline_id`` | ``nearest``), ``match_distance_m``,
+    ``nearest_distance_m`` and ``reason`` (NULL when matched, else
+    ``midblock`` | ``ambiguous`` | ``beyond_tolerance``).
+    """
+    tolerance = NEAREST_INTERSECTION_TOLERANCE_M
+    return f"""
+        WITH xs AS (
+            SELECT centreline_intersection_id, {projected("location")} AS xy
+            FROM {intersections}
+        ),
+        by_id AS (
+            SELECT location_row, centreline_intersection_id,
+                ST_Distance(l.xy, x.xy) AS distance_m
+            FROM {locations} AS l
+            JOIN xs AS x ON x.centreline_intersection_id = l.centreline_id
+            WHERE NOT l.midblock
+        ),
+        -- shortcut: a cross join with every intersection; fine for the few hundred
+        -- locations without a usable ID, index it if that grows to thousands.
+        nearest AS (
+            SELECT location_row,
+                min(ST_Distance(l.xy, x.xy)) AS nearest_distance_m,
+                count(*) FILTER (ST_Distance(l.xy, x.xy) <= {tolerance}) AS within,
+                arg_min(x.centreline_intersection_id, ST_Distance(l.xy, x.xy))
+                    AS nearest_id
+            FROM {locations} AS l, xs AS x
+            WHERE NOT l.midblock
+                AND location_row NOT IN (SELECT location_row FROM by_id)
+            GROUP BY location_row
+        )
+        SELECT l.location_row,
+            coalesce(b.centreline_intersection_id,
+                CASE WHEN n.within = 1 THEN n.nearest_id END)
+                AS centreline_intersection_id,
+            CASE WHEN b.location_row IS NOT NULL THEN 'centreline_id'
+                WHEN n.within = 1 THEN 'nearest' END AS match_method,
+            coalesce(b.distance_m,
+                CASE WHEN n.within = 1 THEN n.nearest_distance_m END)
+                AS match_distance_m,
+            n.nearest_distance_m,
+            CASE WHEN l.midblock THEN 'midblock'
+                WHEN b.location_row IS NOT NULL OR n.within = 1 THEN NULL
+                WHEN n.within > 1 THEN 'ambiguous'
+                ELSE 'beyond_tolerance' END AS reason
+        FROM {locations} AS l
+        LEFT JOIN by_id AS b USING (location_row)
+        LEFT JOIN nearest AS n USING (location_row)
+        """
+
+
 def build_signals_mart(
     con: duckdb.DuckDBPyConnection, staged_dir: Path, marts_dir: Path, study_area: Path
 ) -> Path:
-    """Signals with an in-Study-Area flag and their Centreline intersection.
+    """Signals with adaptive and in-Study-Area flags and their Centreline
+    intersection.
 
-    A signal's NODE_ID is its Centreline intersection ID. Signals whose NODE_ID
-    is missing or not in the Intersection File keep a null
+    A signal's NODE_ID is its Centreline intersection ID. Signals are matched
+    with ``intersection_match_sql``; a signal is midblock when it has a
+    ``midblock_route``. Unmatched signals keep a null
     ``centreline_intersection_id`` here and are listed, with the reason, in
     ``unmatched_signals``.
     """
@@ -45,16 +118,25 @@ def build_signals_mart(
         f"read_parquet({sql_string(staged_dir / 'centreline_intersections.parquet')})"
     )
     con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE signal_locations AS
+        SELECT px AS location_row, {projected("location")} AS xy,
+            centreline_intersection_id AS centreline_id,
+            coalesce(midblock_route, '') <> '' AS midblock
+        FROM {signals}
+        """)
+    con.execute(f"""
         CREATE OR REPLACE TEMP TABLE signal_matches AS
         SELECT
-            s.*,
-            i.centreline_intersection_id AS matched_intersection_id,
+            s.* EXCLUDE (centreline_intersection_id),
+            s.centreline_intersection_id AS signal_node_id,
+            m.* EXCLUDE (location_row),
             list_distinct(list_concat(
                 s.provenance,
                 (SELECT any_value(provenance) FROM {intersections})
             )) AS joined_provenance
         FROM {signals} AS s
-        LEFT JOIN {intersections} AS i USING (centreline_intersection_id)
+        JOIN ({intersection_match_sql("signal_locations", intersections)}) AS m
+            ON m.location_row = s.px
         """)
     con.execute(f"""
         COPY (
@@ -62,8 +144,16 @@ def build_signals_mart(
                 px,
                 location,
                 signal_system,
+                -- SCATS and SCOOT recompute timing every cycle (ADR-0014).
+                CASE signal_system
+                    WHEN 'SCATS' THEN true
+                    WHEN 'SCOOT' THEN true
+                    WHEN 'TransSuite' THEN false
+                END AS adaptive,
                 control_mode,
-                matched_intersection_id AS centreline_intersection_id,
+                centreline_intersection_id,
+                match_method,
+                match_distance_m,
                 ST_Contains({study_area_sql(study_area)}, location) AS in_study_area,
                 joined_provenance AS provenance
             FROM signal_matches
@@ -72,16 +162,10 @@ def build_signals_mart(
         """)
     con.execute(f"""
         COPY (
-            SELECT
-                px,
-                centreline_intersection_id AS signal_node_id,
-                CASE
-                    WHEN centreline_intersection_id IS NULL THEN 'no_node_id'
-                    ELSE 'node_id_not_in_centreline'
-                END AS reason,
+            SELECT px, signal_node_id, reason, nearest_distance_m,
                 joined_provenance AS provenance
             FROM signal_matches
-            WHERE matched_intersection_id IS NULL
+            WHERE reason IS NOT NULL
             ORDER BY px
         ) TO {sql_string(unmatched_out)} (FORMAT parquet)
         """)
@@ -111,17 +195,6 @@ def build_centreline_intersections_mart(
     return out
 
 
-NEAREST_INTERSECTION_TOLERANCE_M = 30.0
-"""How far a count location without a usable Centreline ID may sit from the
-Centreline intersection it is matched to."""
-
-PROJECTED_CRS = "EPSG:2952"  # NAD83(CSRS) / MTM zone 10, metres, covers Toronto
-
-
-def projected(column: str) -> str:
-    return f"ST_Transform({column}, 'OGC:CRS84', {sql_string(PROJECTED_CRS)})"
-
-
 def build_count_locations_marts(
     con: duckdb.DuckDBPyConnection, staged_dir: Path, marts_dir: Path, study_area: Path
 ) -> tuple[Path, Path]:
@@ -144,7 +217,6 @@ def build_count_locations_marts(
         f"read_parquet({sql_string(staged_dir / 'centreline_intersections.parquet')})"
     )
     signals = f"read_parquet({sql_string(marts_dir / 'signals.parquet')})"
-    tolerance = NEAREST_INTERSECTION_TOLERANCE_M
     con.execute(f"""
         CREATE OR REPLACE TEMP TABLE count_location_matches AS
         WITH counts AS (
@@ -158,8 +230,9 @@ def build_count_locations_marts(
             GROUP BY count_id
         ),
         locations AS (
-            SELECT row_number() OVER () AS location_row, *, {projected("location")}
-                AS xy
+            SELECT row_number() OVER () AS location_row, *,
+                {projected("location")} AS xy,
+                coalesce(centreline_type = 1, false) AS midblock
             FROM (
                 SELECT centreline_type, centreline_id,
                     arg_max(location_name, count_date) AS location_name,
@@ -170,30 +243,6 @@ def build_count_locations_marts(
                     CASE WHEN centreline_id IS NULL THEN ST_AsWKB(location) END
             )
         ),
-        xs AS (
-            SELECT centreline_intersection_id, {projected("location")} AS xy
-            FROM {intersections}
-        ),
-        by_id AS (
-            SELECT location_row, centreline_intersection_id,
-                ST_Distance(l.xy, x.xy) AS distance_m
-            FROM locations AS l
-            JOIN xs AS x ON x.centreline_intersection_id = l.centreline_id
-            WHERE l.centreline_type IS DISTINCT FROM 1
-        ),
-        -- shortcut: a cross join with every intersection; fine for the few dozen
-        -- unmatched locations Toronto publishes, index it if that grows to thousands.
-        nearest AS (
-            SELECT location_row,
-                min(ST_Distance(l.xy, x.xy)) AS nearest_distance_m,
-                count(*) FILTER (ST_Distance(l.xy, x.xy) <= {tolerance}) AS within,
-                arg_min(x.centreline_intersection_id, ST_Distance(l.xy, x.xy))
-                    AS nearest_id
-            FROM locations AS l, xs AS x
-            WHERE l.centreline_type IS DISTINCT FROM 1
-                AND location_row NOT IN (SELECT location_row FROM by_id)
-            GROUP BY location_row
-        ),
         full_signals AS (
             SELECT centreline_intersection_id, min(px) AS px
             FROM {signals}
@@ -201,23 +250,10 @@ def build_count_locations_marts(
             GROUP BY centreline_intersection_id
         ),
         matched AS (
-            SELECT l.*,
-                coalesce(b.centreline_intersection_id,
-                    CASE WHEN n.within = 1 THEN n.nearest_id END)
-                    AS centreline_intersection_id,
-                CASE WHEN b.location_row IS NOT NULL THEN 'centreline_id'
-                    WHEN n.within = 1 THEN 'nearest' END AS match_method,
-                coalesce(b.distance_m,
-                    CASE WHEN n.within = 1 THEN n.nearest_distance_m END)
-                    AS match_distance_m,
-                n.nearest_distance_m,
-                CASE WHEN l.centreline_type = 1 THEN 'midblock'
-                    WHEN b.location_row IS NOT NULL OR n.within = 1 THEN NULL
-                    WHEN n.within > 1 THEN 'ambiguous'
-                    ELSE 'beyond_tolerance' END AS reason
+            SELECT l.*, m.* EXCLUDE (location_row)
             FROM locations AS l
-            LEFT JOIN by_id AS b USING (location_row)
-            LEFT JOIN nearest AS n USING (location_row)
+            JOIN ({intersection_match_sql("locations", intersections)}) AS m
+                USING (location_row)
         )
         SELECT m.*, s.px,
             ST_Contains({study_area_sql(study_area)}, m.location) AS in_study_area,

@@ -22,6 +22,7 @@ from traffic_sim.raw import BuildError
 from traffic_sim.staging import (
     stage_centreline_intersections,
     stage_centreline_segments,
+    stage_phase_events,
     stage_signals,
     stage_tmc,
 )
@@ -74,3 +75,4 @@ def build(
         stage_tmc(con, raw_dir, staged_dir)
         build_count_locations_marts(con, staged_dir, marts_dir, study_area)
         build_turning_volumes_marts(con, staged_dir, marts_dir, study_area, events)
+        stage_phase_events(con, raw_dir, staged_dir)

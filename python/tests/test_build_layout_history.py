@@ -13,6 +13,7 @@ import yaml
 
 from centreline_fixtures import intersection_row, write_centreline
 from test_build_signals import STUDY_AREA, signal_row, write_signals
+from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
 from traffic_sim.pipeline import BuildError, build
 
@@ -81,6 +82,7 @@ def write_raw(tmp_path: Path) -> tuple[Path, Path]:
     write_centreline(raw_dir, intersections=INTERSECTIONS)
     rows = [tmc_row(c, "08:00", "08:15", n_appr_cars_t=10) for c in COUNTS]
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", rows)
+    write_timing_fixture(raw_dir)
     return raw_dir, study_area
 
 
