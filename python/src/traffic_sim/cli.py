@@ -1,4 +1,5 @@
-"""Command line: ``traffic-sim fetch``, ``build``, ``coverage`` and ``examples``."""
+"""Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples`` and
+``evaluate``."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ import sys
 from pathlib import Path
 
 from traffic_sim.coverage import coverage
+from traffic_sim.evaluate import evaluate
 from traffic_sim.examples import examples
 from traffic_sim.fetch import fetch
 from traffic_sim.pipeline import STUDY_AREA_FILE, build
@@ -58,6 +60,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "examples")
 
+    evaluate_parser = commands.add_parser(
+        "evaluate",
+        help="score a predictions table: MAE, GEH share, band coverage by slice",
+    )
+    evaluate_parser.add_argument("predictions", type=Path)
+    evaluate_parser.add_argument(
+        "--out", type=Path, help="default: metrics.parquet next to the predictions"
+    )
+
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args.raw_dir, force=args.force)
@@ -71,6 +82,11 @@ def main(argv: list[str] | None = None) -> int:
             for name, rows in examples(args.data_dir, args.out_dir).items():
                 print(f"{name}: {rows:,}")
             print(f"wrote {args.out_dir}")
+            return 0
+        if args.command == "evaluate":
+            out = args.out or args.predictions.with_name("metrics.parquet")
+            evaluate(args.predictions, out)
+            print(f"wrote {out}")
             return 0
         build(args.raw_dir, args.out_dir, study_area=args.study_area)
     except BuildError as error:

@@ -1,0 +1,105 @@
+"""Evaluate seam tests (issue #15): write a predictions table, run ``evaluate``,
+read the metrics table.
+
+Fixture, model ``baseline`` on the ``location`` test set (hand-computed):
+
+| row | volume | q10 | q50 | q90 | abs error | GEH        | in band |
+|-----|--------|-----|-----|-----|-----------|------------|---------|
+| 1   | 100    | 80  | 90  | 120 | 10        | 1.03 (<5)  | yes     |
+| 2   | 0      | 0   | 0   | 5   | 0         | 0 (m+c=0)  | yes     |
+| 3   | 400    | 200 | 300 | 350 | 100       | 5.35 (>=5) | no      |
+| 4   | 50     | 40  | 50  | 50  | 0         | 0          | yes (edge) |
+
+Model ``lightgbm`` has one ``time`` row: volume 100, band 90 to 110, q50 100.
+"""
+
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from traffic_sim.cli import main
+from traffic_sim.evaluate import PREDICTION_COLUMNS, evaluate
+from traffic_sim.raw import BuildError
+
+# model, test_set, volume, q10, q50, q90, never_counted, road_class_group,
+# years_since_last_count, is_peak
+ROWS = [
+    ("baseline", "location", 100, 80, 90, 120, True, "arterial", None, True),
+    ("baseline", "location", 0, 0, 0, 5, False, "local", 1.5, False),
+    ("baseline", "location", 400, 200, 300, 350, False, "arterial", 4.0, True),
+    ("baseline", "location", 50, 40, 50, 50, False, "local", 12.0, False),
+    ("lightgbm", "time", 100, 90, 100, 110, False, "arterial", 3.0, True),
+]
+
+
+def write_predictions(path: Path, rows: list[tuple], columns=PREDICTION_COLUMNS):
+    con = duckdb.connect()
+    con.execute(
+        "CREATE TABLE p (model VARCHAR, test_set VARCHAR, volume DOUBLE, q10 DOUBLE,"
+        " q50 DOUBLE, q90 DOUBLE, never_counted BOOLEAN, road_class_group VARCHAR,"
+        " years_since_last_count DOUBLE, is_peak BOOLEAN)"
+    )
+    con.executemany(f"INSERT INTO p VALUES ({', '.join('?' * 10)})", rows)
+    con.execute(f"COPY (SELECT {', '.join(columns)} FROM p) TO '{path}'")
+
+
+def metrics(path: Path) -> dict[tuple, tuple]:
+    rows = duckdb.connect().execute(f"SELECT * FROM '{path}'").fetchall()
+    return {row[:4]: tuple(row[4:]) for row in rows}
+
+
+@pytest.fixture
+def result(tmp_path: Path) -> dict[tuple, tuple]:
+    predictions, out = tmp_path / "predictions.parquet", tmp_path / "metrics.parquet"
+    write_predictions(predictions, ROWS)
+    evaluate(predictions, out)
+    return metrics(out)
+
+
+def test_metrics_per_test_set_match_hand_computed_values(result):
+    # n, mae, geh_under_5_share, band_coverage
+    assert result["baseline", "location", "all", "all"] == (4, 27.5, 0.75, 0.75)
+    assert result["lightgbm", "time", "all", "all"] == (1, 0.0, 1.0, 1.0)
+
+
+def test_metrics_per_slice(result):
+    def baseline(slice_name, value):
+        return result["baseline", "location", slice_name, value]
+
+    assert baseline("peak", "true") == (2, 55.0, 0.5, 0.5)
+    assert baseline("peak", "false") == (2, 0.0, 1.0, 1.0)
+    assert baseline("never_counted", "true") == (1, 10.0, 1.0, 1.0)
+    assert baseline("never_counted", "false") == (3, 100 / 3, 2 / 3, 2 / 3)
+    assert baseline("road_class_group", "arterial") == (2, 55.0, 0.5, 0.5)
+    assert baseline("road_class_group", "local") == (2, 0.0, 1.0, 1.0)
+    assert baseline("years_since_last_count", "never counted") == (1, 10.0, 1.0, 1.0)
+    assert baseline("years_since_last_count", "0-3") == (1, 0.0, 1.0, 1.0)
+    assert baseline("years_since_last_count", "3-6") == (1, 100.0, 0.0, 0.0)
+    assert baseline("years_since_last_count", "11+") == (1, 0.0, 1.0, 1.0)
+    # 1 + 2 + 2 + 2 + 4 values for this model and test set
+    assert sum(1 for key in result if key[:2] == ("baseline", "location")) == 11
+
+
+def test_missing_column_fails_with_a_clear_message(tmp_path: Path):
+    predictions = tmp_path / "predictions.parquet"
+    columns = [c for c in PREDICTION_COLUMNS if c != "q90"]
+    write_predictions(predictions, ROWS, columns)
+    with pytest.raises(BuildError, match="missing column q90"):
+        evaluate(predictions, tmp_path / "metrics.parquet")
+
+
+def test_cli_writes_metrics_next_to_predictions(tmp_path: Path):
+    predictions = tmp_path / "predictions.parquet"
+    write_predictions(predictions, ROWS)
+    assert main(["evaluate", str(predictions)]) == 0
+    assert metrics(tmp_path / "metrics.parquet")["lightgbm", "time", "all", "all"]
+
+
+def test_negative_prediction_is_a_flow_of_zero_for_geh(tmp_path: Path):
+    predictions, out = tmp_path / "predictions.parquet", tmp_path / "metrics.parquet"
+    write_predictions(
+        predictions, [("lightgbm", "time", 0, -20, -10, 5, False, "local", 1.0, False)]
+    )
+    evaluate(predictions, out)
+    assert metrics(out)["lightgbm", "time", "all", "all"] == (1, 10.0, 1.0, 1.0)
