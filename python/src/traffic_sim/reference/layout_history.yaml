@@ -16,7 +16,10 @@
 # meteorological: fall is Sep 1 to Nov 30 (winter Dec 1 to Feb 28/29, spring
 # Mar 1 to May 31, summer Jun 1 to Aug 31). If an existing construction event
 # already covers the window at every listed intersection, only the
-# layout_change is added.
+# layout_change is added. The same goes for a date given only as a year: where
+# a source gives a start date and only the year of completion, construction
+# runs from that start to December 31 of that year, and the layout_change
+# starts on January 1 of the next year.
 
 - id: eglinton-crosstown-construction
   kind: construction
@@ -244,10 +247,14 @@
 - id: bloor-west-bikeway-extension-installation
   kind: construction
   description: >-
-    Bloor West Bikeway Extension cycle tracks on Bloor St W, the part west of
-    Keele St / Parkside Dr to Runnymede Rd (the project ran from Shaw St).
-    Installation started 2020-08-04 and the City says it was installed in
-    2020, with no finer date, so the window runs to the end of 2020.
+    Bloor West Bikeway Extension cycle tracks on Bloor St W, Shaw St to
+    Runnymede Rd except Keele St / Parkside Dr. Installation started
+    2020-08-04 (phase 1 Shaw St to Dundas St W, phase 2 Dundas St W to
+    Runnymede Rd) and the City says the whole extension was installed in
+    2020, with no finer date, so under the year-only rule the window runs to
+    the end of 2020. The project page notes Toronto Hydro work from Dundas St
+    W to Symington Ave into spring 2021, but the City's 2024 before-and-after
+    summary still dates installation to 2020.
   start: 2020-08-04
   end: 2020-12-31
   sources:
@@ -256,6 +263,13 @@
     - url: https://www.toronto.ca/wp-content/uploads/2024/01/8ce7-Bloor-Shaw-to-Runnymede-data-infographic.pdf
       accessed: 2026-12-04
   centreline_intersection_ids: &bloor_west_bikeway [
+    13464817, 13464859, 13464869, 13464908, 13464945, 13464987, 13464992,
+    13465043, 14018280, 13465074, 13465105, 13465130, 13465160, 13465174,
+    14018259, 13465209, 13465219, 13465260, 13465296, 13465325, 13465370,
+    13465391, 13465411, 13465429, 13465446, 13465472, 13465479, 13465512,
+    13465558, 13465612, 14655229, 13465705, 13465717, 13465751, 13465755,
+    30011985, 13465783, 13465876, 13465931, 13465944, 14041670, 13466037,
+    13466046, 13466101, 13466106,
     13466176, 13466225, 30042272, 13466285, 13466332, 30119698, 13466395,
     30042275, 13466466, 13466509, 13466562, 13466589, 13466627, 13466674,
     13466719, 13466732, 13466753
@@ -265,8 +279,8 @@
   kind: layout_change
   description: >-
     Bloor West Bikeway Extension: cycle tracks on both sides of Bloor St W, one
-    traffic lane each way, turn restrictions at signals. West of Keele St /
-    Parkside Dr to Runnymede Rd; Keele / Parkside itself is left out because
+    traffic lane each way, turn restrictions at signals. Shaw St to
+    Runnymede Rd; Keele St / Parkside Dr is left out because
     its signal upgrade was activated in "early 2021" (no month). Starts the
     day after the installation window.
   start: 2021-01-01
