@@ -19,6 +19,28 @@ The Volume Model is supervised ML, so its evaluation follows standard ML practic
 - Metrics: mean absolute error, the share of predictions with GEH under 5, and coverage of the uncertainty band (how often the true count falls inside it).
 - Every model is compared with the historical-average baseline. A model that doesn't beat the baseline is not reported as an improvement.
 
+### The split
+
+`traffic-sim split --seed N` draws the sets once and writes them to [`python/src/traffic_sim/reference/split.yaml`](../python/src/traffic_sim/reference/split.yaml), with the seed, shares, cut-offs, date drawn and the examples' source datasets. It refuses to overwrite that file without `--force`, so git history shows the test sets were fixed before any model was trained. `label_examples` in `traffic_sim/split.py` gives each example one set, in this order:
+
+1. Location test set: every example, in every year, at a seeded random 25% of the Study Area intersections that have at least one example.
+2. Time test set: every example on or after 2025-01-01 at the other Study Area intersections.
+3. Unused: examples on or after 2025-01-01 outside the Study Area. Evaluation uses only the Study Area, and training stays before the cut-off.
+4. Validation set, cut from training data before 2025-01-01 so model choices never touch the test sets. It rehearses both test jobs: every example at a seeded random 10% of the remaining intersections citywide (a never-seen intersection), plus every example in 2024, the last year before the cut-off (the next year).
+5. Training: everything else.
+
+Location test rows are the `never_counted` slice in `evaluate`. The milestone 2 split (seed 20261204, drawn 2026-12-04 from the 2,719,128 examples of that day's build):
+
+| Set | Intersections | Counts | Examples |
+|---|---:|---:|---:|
+| Location test | 603 | 2,824 | 262,248 |
+| Time test | 536 | 753 | 126,492 |
+| Validation | 1,389 | 3,793 | 416,856 |
+| Training | 4,517 | 20,786 | 1,719,156 |
+| Unused | 948 | 1,157 | 194,376 |
+
+An intersection can sit in more than one of the last four sets in different years; the location test intersections are in no other set.
+
 If a model is changed after looking at test results, the test set has been used for tuning. The write-up must say so, or the split must be redrawn.
 
 ## Simulation

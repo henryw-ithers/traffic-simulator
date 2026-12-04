@@ -64,6 +64,7 @@ uv run traffic-sim fetch      # raw Toronto Open Data into /data/raw/
 uv run traffic-sim build      # staged and mart Parquet tables
 uv run traffic-sim coverage   # Study Area coverage summary, data-quality findings, map
 uv run traffic-sim examples    # Volume Model examples: label, features, rows dropped per filter
+uv run traffic-sim split --seed N  # the frozen test sets; refuses to overwrite without --force
 uv run traffic-sim evaluate PREDICTIONS  # MAE, GEH share, band coverage by test set and slice
 ```
 
