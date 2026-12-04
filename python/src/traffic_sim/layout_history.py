@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError
 from traffic_sim.raw import BuildError
 
 
-class Source(BaseModel):
+class Citation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: HttpUrl
@@ -37,7 +37,7 @@ class LayoutEvent(BaseModel):
     start: date
     end: date | None = None
     description: str = Field(min_length=1)
-    sources: list[Source] = Field(min_length=1)
+    sources: list[Citation] = Field(min_length=1)
 
 
 def load_layout_history(path: Path) -> list[LayoutEvent]:

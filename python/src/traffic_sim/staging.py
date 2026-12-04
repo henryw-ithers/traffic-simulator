@@ -64,7 +64,7 @@ def require_columns(
         )
 
 
-def text(column: str) -> str:
+def none_text_as_null(column: str) -> str:
     """Toronto Open Data writes null text as the string 'None'."""
     return f"nullif(trim({column}), 'None')"
 
@@ -95,14 +95,14 @@ def stage_signals(
         COPY (
             SELECT
                 CAST(PX AS INTEGER) AS px,
-                {text("MAIN_STREET")} AS main_street,
-                {text("SIDE1_STREET")} AS side1_street,
-                {text("SIDE2_STREET")} AS side2_street,
-                {text("MIDBLOCK_ROUTE")} AS midblock_route,
+                {none_text_as_null("MAIN_STREET")} AS main_street,
+                {none_text_as_null("SIDE1_STREET")} AS side1_street,
+                {none_text_as_null("SIDE2_STREET")} AS side2_street,
+                {none_text_as_null("MIDBLOCK_ROUTE")} AS midblock_route,
                 CAST(NODE_ID AS BIGINT) AS centreline_intersection_id,
                 CAST(GEO_ID AS BIGINT) AS centreline_segment_id,
-                {text("SIGNALSYSTEM")} AS signal_system,
-                {text("CONTROL_MODE")} AS control_mode,
+                {none_text_as_null("SIGNALSYSTEM")} AS signal_system,
+                {none_text_as_null("CONTROL_MODE")} AS control_mode,
                 ST_SetCRS(
                     ST_PointOnSurface(ST_GeomFromGeoJSON(geometry)), 'OGC:CRS84'
                 ) AS location,
@@ -144,10 +144,10 @@ def stage_centreline_segments(
         COPY (
             SELECT
                 CAST(CENTRELINE_ID AS BIGINT) AS centreline_segment_id,
-                {text("LINEAR_NAME_FULL")} AS street_name,
+                {none_text_as_null("LINEAR_NAME_FULL")} AS street_name,
                 CAST(FROM_INTERSECTION_ID AS BIGINT) AS from_intersection_id,
                 CAST(TO_INTERSECTION_ID AS BIGINT) AS to_intersection_id,
-                {text("FEATURE_CODE_DESC")} AS road_class,
+                {none_text_as_null("FEATURE_CODE_DESC")} AS road_class,
                 CAST(FEATURE_CODE AS INTEGER) AS road_class_code,
                 CAST(ONEWAY_DIR_CODE AS SMALLINT) AS oneway_dir_code,
                 ST_SetCRS(ST_GeomFromGeoJSON(geometry), 'OGC:CRS84') AS geometry,
@@ -187,9 +187,9 @@ def stage_centreline_intersections(
         COPY (
             SELECT
                 CAST(INTERSECTION_ID AS BIGINT) AS centreline_intersection_id,
-                {text("INTERSECTION_DESC")} AS intersection_name,
-                {text("CLASSIFICATION_DESC")} AS classification,
-                {text("CLASSIFICATION")} AS classification_code,
+                {none_text_as_null("INTERSECTION_DESC")} AS intersection_name,
+                {none_text_as_null("CLASSIFICATION_DESC")} AS classification,
+                {none_text_as_null("CLASSIFICATION")} AS classification_code,
                 CAST(NUMBER_OF_ELEVATIONS AS INTEGER) AS number_of_elevations,
                 ST_SetCRS(
                     ST_PointOnSurface(ST_GeomFromGeoJSON(geometry)), 'OGC:CRS84'
@@ -325,7 +325,7 @@ def stage_phase_events(
                 SELECT
                     CAST(TCS AS INTEGER) AS px,
                     CAST(PHASE AS INTEGER) AS phase,
-                    {text("PHASE_STATUS_TEXT")} AS phase_status,
+                    {none_text_as_null("PHASE_STATUS_TEXT")} AS phase_status,
                     timezone('UTC', CAST(LAST_UPDATED AS TIMESTAMPTZ))
                         AS event_time_utc,
                     CAST(timezone('America/Toronto', CAST(LAST_UPDATED AS TIMESTAMPTZ))
