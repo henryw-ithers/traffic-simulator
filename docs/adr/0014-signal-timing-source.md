@@ -1,6 +1,6 @@
 # ADR-0014: Signal timing source
 
-**Status:** Proposed
+**Status:** Accepted (Henry, 2026-12-04)
 **Date:** 2026-12-04
 **Deciders:** Henry
 **Amends:** [ADR-0009](0009-simulator-sumo.md), sections 3 and 4
@@ -75,6 +75,6 @@ The milestone 1 headline becomes "N of M Study Area signals have a TMC under the
 
 ## Action items
 
-1. [ ] Henry: review and accept or amend this ADR.
-2. [ ] Rescope #6 and update #8 and #9 (done in the issue tracker, 2026-12-04).
+1. [x] Henry: review and accept or amend this ADR. Accepted 2026-12-04.
+2. [x] Rescope #6 and update #8 and #9 (done in the issue tracker, 2026-12-04).
 3. [ ] Henry: request timing sheets and film the chosen signals (issue #10, milestone 3).
