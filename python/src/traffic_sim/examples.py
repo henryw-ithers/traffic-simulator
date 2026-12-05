@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from traffic_sim.marts import FULL_TRAFFIC_SIGNAL
 from traffic_sim.pipeline import connect
 from traffic_sim.raw import BuildError
 from traffic_sim.staging import sql_string
@@ -51,6 +52,10 @@ FILTERS = [
     # current_layout is null when the history is unknown; those rows are kept.
     ("before_current_layout", "current_layout IS NOT DISTINCT FROM false"),
 ]
+
+SIGNALIZED = f"s.signal_system IS NOT NULL AND {FULL_TRAFFIC_SIGNAL}"
+"""``is_signalized`` (D6 on #13): the intersection has a full traffic signal on a
+signal system. False, not null, where there's no signal."""
 
 
 def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
@@ -150,6 +155,7 @@ def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
                     r.highest_road_class, r.lowest_road_class, r.leg_count,
                     {ROAD_CLASS_GROUP} AS road_class_group,
                     s.signal_system, s.control_mode,
+                    {SIGNALIZED} AS is_signalized,
                     ST_X(i.location) AS longitude, ST_Y(i.location) AS latitude,
                     date_diff('day', p.previous_count_date, h.count_date) / 365.25
                         AS years_since_last_count,

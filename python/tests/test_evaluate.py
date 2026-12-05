@@ -11,6 +11,9 @@ Fixture, model ``baseline`` on the ``location`` test set (hand-computed):
 | 4   | 50     | 40  | 50  | 50  | 0         | 0          | yes (edge) |
 
 Model ``lightgbm`` has one ``time`` row: volume 100, band 90 to 110, q50 100.
+
+Headline slice (signalized and peak): row 1 only. Row 3 is peak but not
+signalized; rows 2 and 4 are signalized but off-peak.
 """
 
 from pathlib import Path
@@ -23,13 +26,13 @@ from traffic_sim.evaluate import PREDICTION_COLUMNS, evaluate
 from traffic_sim.raw import BuildError
 
 # model, test_set, volume, q10, q50, q90, never_counted, road_class_group,
-# years_since_last_count, is_peak
+# years_since_last_count, is_peak, is_signalized
 ROWS = [
-    ("baseline", "location", 100, 80, 90, 120, True, "arterial", None, True),
-    ("baseline", "location", 0, 0, 0, 5, False, "local", 1.5, False),
-    ("baseline", "location", 400, 200, 300, 350, False, "arterial", 4.0, True),
-    ("baseline", "location", 50, 40, 50, 50, False, "local", 12.0, False),
-    ("lightgbm", "time", 100, 90, 100, 110, False, "arterial", 3.0, True),
+    ("baseline", "location", 100, 80, 90, 120, True, "arterial", None, True, True),
+    ("baseline", "location", 0, 0, 0, 5, False, "local", 1.5, False, True),
+    ("baseline", "location", 400, 200, 300, 350, False, "arterial", 4.0, True, False),
+    ("baseline", "location", 50, 40, 50, 50, False, "local", 12.0, False, True),
+    ("lightgbm", "time", 100, 90, 100, 110, False, "arterial", 3.0, True, True),
 ]
 
 
@@ -38,9 +41,9 @@ def write_predictions(path: Path, rows: list[tuple], columns=PREDICTION_COLUMNS)
     con.execute(
         "CREATE TABLE p (model VARCHAR, test_set VARCHAR, volume DOUBLE, q10 DOUBLE,"
         " q50 DOUBLE, q90 DOUBLE, never_counted BOOLEAN, road_class_group VARCHAR,"
-        " years_since_last_count DOUBLE, is_peak BOOLEAN)"
+        " years_since_last_count DOUBLE, is_peak BOOLEAN, is_signalized BOOLEAN)"
     )
-    con.executemany(f"INSERT INTO p VALUES ({', '.join('?' * 10)})", rows)
+    con.executemany(f"INSERT INTO p VALUES ({', '.join('?' * 11)})", rows)
     con.execute(f"COPY (SELECT {', '.join(columns)} FROM p) TO '{path}'")
 
 
@@ -77,8 +80,10 @@ def test_metrics_per_slice(result):
     assert baseline("years_since_last_count", "0-3") == (1, 0.0, 1.0, 1.0)
     assert baseline("years_since_last_count", "3-6") == (1, 100.0, 0.0, 0.0)
     assert baseline("years_since_last_count", "11+") == (1, 0.0, 1.0, 1.0)
-    # 1 + 2 + 2 + 2 + 4 values for this model and test set
-    assert sum(1 for key in result if key[:2] == ("baseline", "location")) == 11
+    assert baseline("headline", "true") == (1, 10.0, 1.0, 1.0)
+    assert baseline("headline", "false") == (3, 100 / 3, 2 / 3, 2 / 3)
+    # 1 + 2 + 2 + 2 + 4 + 2 values for this model and test set
+    assert sum(1 for key in result if key[:2] == ("baseline", "location")) == 13
 
 
 def test_missing_column_fails_with_a_clear_message(tmp_path: Path):
@@ -99,7 +104,8 @@ def test_cli_writes_metrics_next_to_predictions(tmp_path: Path):
 def test_negative_prediction_is_a_flow_of_zero_for_geh(tmp_path: Path):
     predictions, out = tmp_path / "predictions.parquet", tmp_path / "metrics.parquet"
     write_predictions(
-        predictions, [("lightgbm", "time", 0, -20, -10, 5, False, "local", 1.0, False)]
+        predictions,
+        [("lightgbm", "time", 0, -20, -10, 5, False, "local", 1.0, False, True)],
     )
     evaluate(predictions, out)
     assert metrics(out)["lightgbm", "time", "all", "all"] == (1, 10.0, 1.0, 1.0)
@@ -111,7 +117,7 @@ def test_never_counted_rows_are_never_counted_whatever_their_years(tmp_path: Pat
     predictions, out = tmp_path / "predictions.parquet", tmp_path / "metrics.parquet"
     write_predictions(
         predictions,
-        [("baseline", "location", 100, 80, 90, 120, True, "arterial", 4.0, True)],
+        [("baseline", "location", 100, 80, 90, 120, True, "arterial", 4.0, True, True)],
     )
     evaluate(predictions, out)
     got = metrics(out)
