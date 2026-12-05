@@ -1,6 +1,9 @@
 # Model Config (ADR-0015): the LightGBM quantile Volume Model (issue #18).
 # Features are the examples table's (issue #14); intersection IDs and dates are
 # left out so the model generalizes to never-counted intersections.
+# Pandemic period: chosen from configs/ablation/ on validation q50 MAE only
+# (2026-12-05, before the Bloor layout event was added to the examples):
+# pandemic_period feature 81.69, pandemic_weight 0.5 81.02, both 81.57.
 name: lightgbm
 model: lightgbm
 features:
@@ -9,7 +12,6 @@ features:
   - month
   - year
   - is_peak
-  - pandemic_period
   - approach
   - movement
   - highest_road_class
@@ -32,3 +34,4 @@ hyperparameters:
   early_stopping_rounds: 100
 seed: 20261204
 split: ../src/traffic_sim/reference/split.yaml
+pandemic_weight: 0.5  # pandemic-period training examples count half

@@ -101,6 +101,7 @@ def examples_frame() -> pd.DataFrame:
                             "lowest_road_class": low,
                             "leg_count": 3 + cid % 2,
                             "road_class_group": "arterial",
+                            "is_signalized": cid % 3 != 0,
                             "signal_system": "TransSuite" if cid % 3 else None,
                             "control_mode": "SA1" if cid % 3 else None,
                             "longitude": -79.4 + cid / 100,
