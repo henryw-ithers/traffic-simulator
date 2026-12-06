@@ -1,7 +1,7 @@
 # Model Config (ADR-0015): issue #20, the kept groups plus the last volume
 # (lag), with the history columns blanked at a seeded 0.4 share of training
 # intersections, learning_rate 0.1 and 6000 rounds. Validation q50 MAE only.
-name: lightgbm_kept_lr01_lag_mask4_r6000
+name: lightgbm_kept_lr01_lag_mask40_r6000
 model: lightgbm
 features:
   - hour
