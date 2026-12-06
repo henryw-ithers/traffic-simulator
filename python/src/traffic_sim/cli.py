@@ -94,6 +94,11 @@ def main(argv: list[str] | None = None) -> int:
         "--out-dir", type=Path, help="default: data/<the config's name>"
     )
     train_parser.add_argument("--mlflow-dir", type=Path, default=DATA_DIR / "mlflow")
+    train_parser.add_argument(
+        "--q50-only",
+        action="store_true",
+        help="feature selection: fit q50 alone and score validation only",
+    )
 
     evaluate_parser = commands.add_parser(
         "evaluate",
@@ -129,7 +134,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "train":
             out_dir = args.out_dir or DATA_DIR / load_model_config(args.config).name
-            run_id = train(args.config, args.examples, out_dir, args.mlflow_dir)
+            run_id = train(
+                args.config, args.examples, out_dir, args.mlflow_dir, args.q50_only
+            )
             print(f"wrote {out_dir}; MLflow run {run_id}")
             return 0
         if args.command == "evaluate":

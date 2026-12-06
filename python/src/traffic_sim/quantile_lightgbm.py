@@ -12,6 +12,10 @@ no last count. The three predictions are sorted per row so q10 <= q50 <= q90.
 
 Permutation importance: the validation q50 model's increase in MAE on the
 validation set when one feature is shuffled (seeded).
+
+``q50_only`` is for feature selection: it fits the q50 model alone, writes
+validation rows only (q10 and q90 set to q50), and never refits or predicts
+the test sets.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ IMPORTANCE_REPEATS = 5
 
 
 def quantile_lightgbm(
-    examples: Path, config: ModelConfig, out: Path
+    examples: Path, config: ModelConfig, out: Path, q50_only: bool = False
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Write the predictions table to ``out``.
 
@@ -64,7 +68,7 @@ def quantile_lightgbm(
     if (frame.count_date[fit_sets] >= pd.Timestamp(drawn.cut_off)).any():
         raise BuildError("a training or validation example is on or after the cut-off")
     train, valid = frame.split_set == "training", frame.split_set == "validation"
-    test = ~fit_sets
+    test = ~fit_sets & (not q50_only)
 
     x = frame[config.features].copy()
     if "years_since_last_count" in x:
@@ -99,6 +103,8 @@ def quantile_lightgbm(
     for i, (name, alpha) in enumerate(
         zip(QUANTILE_COLUMNS, config.quantiles, strict=True)
     ):
+        if q50_only and name != "q50":
+            continue
         selected = fit(
             train,
             alpha,
@@ -111,9 +117,12 @@ def quantile_lightgbm(
         # best_iteration_ is 0 if early stopping never triggered a best
         best[name] = selected.best_iteration_ or rounds
         predicted[valid, i] = selected.predict(x[valid])
-        predicted[test, i] = fit(fit_sets, alpha, best[name]).predict(x[test])
+        if test.any():
+            predicted[test, i] = fit(fit_sets, alpha, best[name]).predict(x[test])
         if name == "q50":
             median_model = selected
+    if q50_only:
+        predicted[:, [0, 2]] = predicted[:, [1]]
     predicted.sort(axis=1)
 
     preds = pd.DataFrame(predicted, columns=QUANTILE_COLUMNS)

@@ -21,22 +21,35 @@ from traffic_sim.evaluate import evaluate
 from traffic_sim.historical_average import historical_average
 from traffic_sim.model_config import ModelConfig, load_model_config
 from traffic_sim.quantile_lightgbm import quantile_lightgbm
+from traffic_sim.raw import BuildError
 from traffic_sim.staging import sql_string
 
 __all__ = ["ModelConfig", "load_model_config", "train"]
 
 EXPERIMENT = "volume-model"  # MLflow's word; not a GLOSSARY Experiment
 METRICS = ["n", "mae", "geh_under_5_share", "band_coverage"]
+Q50_ONLY_METRICS = {"validation_n", "validation_mae"}
 
 
-def train(config_path: Path, examples: Path, out_dir: Path, mlflow_dir: Path) -> str:
+def train(
+    config_path: Path,
+    examples: Path,
+    out_dir: Path,
+    mlflow_dir: Path,
+    q50_only: bool = False,
+) -> str:
     """Train, evaluate and log the Model Config at ``config_path``.
 
-    Returns the MLflow run ID. Raises BuildError on a bad config or input.
+    ``q50_only`` (LightGBM, for feature selection) scores the q50 model on the
+    validation set alone and logs only ``validation_n`` and ``validation_mae``,
+    with tag ``q50_only``. Returns the MLflow run ID. Raises BuildError on a bad
+    config or input.
     """
     config_path, out_dir = Path(config_path), Path(out_dir)
     config = load_model_config(config_path)
     digest = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    if q50_only and config.model != "lightgbm":
+        raise BuildError("--q50-only is for lightgbm Model Configs")
     out_dir.mkdir(parents=True, exist_ok=True)
     predictions = out_dir / "predictions.parquet"
     artifacts = [config_path, config.split, predictions]
@@ -53,7 +66,7 @@ def train(config_path: Path, examples: Path, out_dir: Path, mlflow_dir: Path) ->
         )
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
-        importance, best = quantile_lightgbm(examples, config, predictions)
+        importance, best = quantile_lightgbm(examples, config, predictions, q50_only)
         importance_file = out_dir / "importance.parquet"
         duckdb.from_df(importance).write_parquet(str(importance_file))
         artifacts.append(importance_file)
@@ -71,6 +84,8 @@ def train(config_path: Path, examples: Path, out_dir: Path, mlflow_dir: Path) ->
         for name, value in zip(METRICS, values, strict=True)
     }
 
+    if q50_only:
+        metrics = {k: v for k, v in metrics.items() if k in Q50_ONLY_METRICS}
     params |= {
         "model": config.model,
         "seed": config.seed,
@@ -93,7 +108,10 @@ def train(config_path: Path, examples: Path, out_dir: Path, mlflow_dir: Path) ->
         )
     )
     with mlflow.start_run(experiment_id=experiment_id, run_name=config.name) as run:
-        mlflow.set_tags({"config_sha256": digest, "config_name": config.name})
+        mlflow.set_tags(
+            {"config_sha256": digest, "config_name": config.name}
+            | ({"q50_only": "true"} if q50_only else {})
+        )
         mlflow.log_params(params)
         mlflow.log_metrics(metrics | {"training_seconds": seconds})
         for path in artifacts:

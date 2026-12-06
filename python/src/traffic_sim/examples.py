@@ -92,7 +92,7 @@ def examples(
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
     ``split`` is the split file: same-street neighbours never come from its
-    location test intersections. Without one (the split is drawn from the
+    location test or validation intersections. Without one (the split is drawn from the
     examples) the neighbour columns are null. Raises BuildError if a table is
     missing.
     """
@@ -117,7 +117,12 @@ def examples(
                 FROM {t["hourly"]} WHERE centreline_intersection_id IS NOT NULL"""
             ).fetchall()
         }
-        allowed = counted - set(load_split(split).location_test_ids) if split else set()
+        # Validation intersections too, so validation rehearses the location test.
+        drawn = load_split(split) if split else None
+        held_out = (
+            set(drawn.location_test_ids + drawn.validation_ids) if drawn else set()
+        )
+        allowed = counted - held_out if drawn else set()
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
         dropped = []
         failed: list[str] = []

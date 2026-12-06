@@ -257,3 +257,24 @@ def test_run_is_logged_to_mlflow_with_config_metrics_predictions_importance(
         "metrics.parquet",
         "importance.parquet",
     } <= logged
+
+
+def test_q50_only_scores_validation_alone_and_logs_its_mae(run_dir: Path) -> None:
+    config = write_config(run_dir / "q50.yaml")
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / "q50", run_dir / "mlflow",
+        q50_only=True,
+    )  # fmt: skip
+    preds = read(run_dir / "q50" / "predictions.parquet")
+    assert set(preds.test_set) == {"validation"}
+    assert (preds.q10 == preds.q50).all() and (preds.q90 == preds.q50).all()
+    full = run_lightgbm(run_dir, "full")
+    full = full[full.test_set == "validation"].reset_index(drop=True)
+    # The same q50 model as a full run, whose q50 column differs only where its
+    # sort (q10 <= q50 <= q90) swapped in a crossed quantile.
+    assert np.isclose(preds.q50, full.q50).mean() > 0.8
+    run = mlflow.get_run(run_id)
+    assert run.data.tags["q50_only"] == "true"
+    assert set(run.data.metrics) == {
+        "validation_n", "validation_mae", "training_seconds",
+    }  # fmt: skip
