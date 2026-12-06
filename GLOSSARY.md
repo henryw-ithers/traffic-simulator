@@ -25,7 +25,7 @@ _Avoid_: signal ID, intersection ID
 ### Geography
 
 **Study Area**:
-The part of Toronto the project covers: Keele St / Parkside Dr east to the Don Valley, Lawrence Ave south to Lake Ontario. Its edges may shrink where data is too thin to support accurate results.
+The part of Toronto the project covers: the Humber River east to the Don Valley, Lawrence Ave south to Lake Ontario, and west of Keele St north to Highway 401 (Weston and Black Creek). The polygon is `python/src/traffic_sim/reference/study_area.geojson`. Its edges may shrink where data is too thin to support accurate results.
 _Avoid_: downtown core (a smaller area), corridor (the old, narrower scope)
 
 **Simulation Area**:
@@ -65,6 +65,10 @@ A vehicle's actual travel time through the Simulation Area minus its free-flow t
 _Avoid_: congestion, traffic (as a measured quantity), wait time
 
 ### Reproducibility
+
+**Model Config**:
+One config that pins everything a Volume Model training result depends on: model type, features, hyperparameters, quantiles, seed, and the split it was trained and tested on ([ADR-0015](docs/adr/0015-model-configs.md)).
+_Avoid_: experiment (that's a simulation config), training run, recipe
 
 **Experiment**:
 One config that pins everything a result depends on: network version, demand version, controller, Sensing Level and seed set.

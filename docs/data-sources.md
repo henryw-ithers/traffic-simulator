@@ -1,6 +1,6 @@
 # Data sources
 
-**Last updated:** 2026-12-04 (milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md)). OSM findings below date from the 2026-07-06 audit of the old corridor.
+**Last updated:** 2026-12-04 (milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md); the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St the same day). OSM findings below date from the 2026-07-06 audit of the old corridor.
 **OSM coverage evidence:** [osm-lane-audit.md](osm-lane-audit.md)
 
 Raw and derived data are never committed; `/data` is gitignored. Toronto Open Data is the primary source. Other free, openly licensed sources are added when a specific need calls for them and are listed here with their licences.
@@ -111,8 +111,9 @@ The layout history is therefore entered by hand in [`python/src/traffic_sim/refe
 
 It currently holds:
 
-- Eglinton Crosstown construction along Eglinton Ave in the Study Area (Keele St to the Don Valley Parkway), 2011-11-09 to 2026-02-08. This is one envelope for the whole corridor, from groundbreaking to the line's opening, because per-station dates aren't published in one place.
-- Crosstown layout changes: the at-grade section from Brentcliffe Rd east and a surface restoration of Eglinton Ave, both dated at the line's opening, and the Eglinton / Allen Rd ramps (2023-06-01). The surface restoration is a conservative envelope, so counts from before the construction aren't taken to describe today's road.
+- Eglinton Crosstown construction along Eglinton Ave from Mount Dennis (Weston Rd) to the Don Valley Parkway, 2011-11-09 to 2026-02-08. This is one envelope for the whole corridor, from groundbreaking to the line's opening, because per-station dates aren't published in one place. West of Keele St the line runs in tunnel to a portal near Black Creek, then on an elevated structure north of Eglinton over Black Creek Dr into Mount Dennis station; it doesn't run on Eglinton's surface there.
+- Crosstown layout changes: the at-grade section from Brentcliffe Rd east and a surface restoration of Eglinton Ave, both dated at the line's opening, the Eglinton / Allen Rd ramps (2023-06-01), and Eglinton / Keelesdale Rd, turned from right-in/right-out into a full-moves signal for Mount Dennis station (dated at the line's opening, since its activation date isn't published). The surface restoration is a conservative envelope, so counts from before the construction aren't taken to describe today's road; west of Keele St it also covers Eglinton's relocation south of the elevated structure east of Black Creek Dr, which has no published completion date.
+- The Bloor St W cycle tracks west of Shaw St: the Bloor West Bikeway Extension from Shaw St to Runnymede Rd (installed from 2020-08-04, "in 2020", so construction to the end of 2020 under the year-only rule; layout change 2021-01-01) and phase 1 of the Bloor Street West Complete Street Extension from Runnymede Rd to the Humber River (2023-08-21 to December 2023; layout change 2024-01-01). Both took a traffic lane each way. Bloor / Keele / Parkside itself is left out because its signal upgrade was activated in "early 2021", with no month given.
 - The eglintonTOday cycle tracks from Chaplin Cres to Avenue Rd (fall 2024) and the Yonge St ActiveTO Midtown cycle tracks (July 2021). Their sources give only a month or season, so each has a construction period covering that whole window and a layout change the day after (see the file's header).
 - The King Street Transit Priority Corridor from Bathurst St to Jarvis St (2017-11-12). Counts at intersections with no events get `layout_history_known = false`.
 
@@ -129,6 +130,20 @@ Travel-time validation is optional under ADR-0008 (see [validation.md](validatio
 | Ask the City or file an FOI | Free, weeks of waiting | The City may run an unpublished successor to the Bluetooth program, or have Crosstown before/after studies. |
 | Commercial probe data (TomTom, HERE, INRIX) | Expensive | Licences forbid redistribution. |
 | TTC GTFS-Realtime vehicle positions | Free | Weak proxy for car travel times. |
+
+## Volume Model examples
+
+`traffic-sim examples` reads the marts and the staged Centreline segments and writes `/data/examples/examples.parquet`: one row per count, approach, movement and clock hour from `turning_volumes_hourly`, with motor-vehicle `volume` as the label. Rows are dropped, in this order, when the count has no Centreline intersection, the hour is only partly counted, the count fell in a Construction Period, or a layout change came after it (`current_layout` false); counts with unknown layout history are kept. The rows dropped by each filter are printed and saved in `examples_dropped.csv`. On the 2026-12-04 build, 2,719,128 of 3,620,700 hourly rows became examples.
+
+Columns: `count_id`, `count_date`, `centreline_intersection_id`, `in_study_area`; when: `hour`, `day_of_week` (ISO, Monday 1), `month`, `year`, `is_peak` (a weekday hour starting 07:00 to 09:00 or 16:00 to 18:00); what: `approach`, `movement`; where: `highest_road_class` and `lowest_road_class` (the biggest and smallest roads meeting there, ranked by Centreline feature code; only road codes 2011xx to 2018xx count as legs), `leg_count`, `road_class_group` (`arterial` if an expressway or arterial meets there, else `collector` if a collector does, else `local`), `signal_system` and `control_mode` (of the intersection's full traffic signal, null if none), `is_signalized` (a full traffic signal with a non-null `signal_system`; false if none), `longitude`, `latitude`; history: `years_since_last_count` (days since the intersection's previous TMC on an earlier date, any TMC, over 365.25; null if none) and `layout_history_known`; then `volume` and `provenance`. Road classes and signals come from today's Centreline and signals list, so they describe the current intersection, not the one counted.
+
+## Volume Model predictions and metrics
+
+`traffic-sim evaluate PREDICTIONS` reads a predictions table (Parquet, one row per test example, any number of models) and writes `metrics.parquet` beside it (or to `--out`). Both are derived from the TMCs and live under `/data`, never in the repo.
+
+Predictions table columns: `model`, `test_set`, `volume` (the label, vehicles in the hour), `q10`, `q50`, `q90` (10th, 50th and 90th percentile predictions; `q50` is the point prediction), and the slice columns `never_counted` (boolean), `road_class_group` (text, such as `arterial` or `local`), `years_since_last_count` (null when never counted), `is_peak` (boolean) and `is_signalized` (boolean, from the examples). A missing column fails the command.
+
+Metrics table columns: `model`, `test_set`, `slice`, `slice_value`, `n`, `mae` (vehicles per hour), `geh_under_5_share` and `band_coverage` (share of rows with q10 ≤ volume ≤ q90). GEH is computed on `q50` against `volume` as in [validation.md](validation.md), taken as 0 when both are 0, with a negative prediction treated as 0. Slices: `all`, `never_counted`, `road_class_group`, `years_since_last_count` (bucketed never counted, 0–3, 3–6, 6–11, 11+ years, lower bound inclusive), `peak` and `headline` (D6 on #13: `true` is signalized intersections at weekday peak hours, the headline number; the test sets are Study Area only).
 
 ## Midblock speeds and volumes
 

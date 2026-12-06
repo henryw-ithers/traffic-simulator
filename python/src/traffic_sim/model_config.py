@@ -1,0 +1,86 @@
+"""The Model Config (ADR-0015): one YAML file pinning a Volume Model training
+result's model type, features, hyperparameters, quantiles, seed and split file.
+The split file in turn records the examples' source provenance."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from traffic_sim.raw import BuildError
+
+BAND = [0.1, 0.5, 0.9]  # D7 on #13; evaluate's contract names them q10, q50, q90
+
+NOT_FEATURES = {
+    "volume",  # the label
+    "count_id",
+    "count_date",
+    "provenance",
+    "split_set",
+    "never_counted",
+}
+"""Example columns that are labels, identifiers or split bookkeeping."""
+
+SET_BY_CONFIG = {"objective", "alpha", "seed", "deterministic", "verbosity"}
+"""LightGBM parameters train sets itself from the config's other fields."""
+
+
+class ModelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    model: Literal["historical_average", "lightgbm"]
+    features: list[str] = []
+    # LightGBM parameters, plus num_boost_round and early_stopping_rounds
+    hyperparameters: dict[str, int | float | str | bool] = {}
+    quantiles: list[float] = BAND
+    seed: int
+    split: Path
+    # historical_average only: pandemic-period counts are not history
+    exclude_pandemic_period: bool = False
+    # lightgbm only: sample weight of pandemic-period training examples
+    pandemic_weight: float = Field(default=1.0, gt=0, le=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> ModelConfig:
+        if self.quantiles != BAND:
+            raise ValueError(f"quantiles must be {BAND} (the band, D7 on #13)")
+        if leaky := sorted(NOT_FEATURES & set(self.features)):
+            raise ValueError(f"features can't include {', '.join(leaky)}")
+        if self.model == "historical_average":
+            if self.features or self.hyperparameters or self.pandemic_weight != 1:
+                raise ValueError(
+                    "historical_average takes no features, hyperparameters or "
+                    "pandemic_weight (its grouping keys are fixed)"
+                )
+        else:
+            if not self.features:
+                raise ValueError("lightgbm needs features")
+            if reserved := sorted(SET_BY_CONFIG & set(self.hyperparameters)):
+                raise ValueError(
+                    f"hyperparameters can't set {', '.join(reserved)}; "
+                    "train sets them from the config"
+                )
+            if self.exclude_pandemic_period:
+                raise ValueError(
+                    "exclude_pandemic_period is historical_average only; "
+                    "lightgbm uses pandemic_weight or the pandemic_period feature"
+                )
+        return self
+
+
+def load_model_config(path: Path) -> ModelConfig:
+    """Read and validate a Model Config; its ``split`` resolves against the
+    config file's folder. Raises BuildError naming the file and the problem."""
+    path = Path(path)
+    if not path.is_file():
+        raise BuildError(f"no Model Config at {path}")
+    try:
+        config = ModelConfig.model_validate(yaml.safe_load(path.read_text("utf-8")))
+    except ValidationError as error:
+        raise BuildError(f"{path}: invalid Model Config: {error}") from error
+    config.split = (path.parent / config.split).resolve()
+    return config

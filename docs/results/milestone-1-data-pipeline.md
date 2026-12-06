@@ -8,6 +8,17 @@
 
 576 of the 619 rely on an assumed layout (`layout_assumed`: no recorded layout history, and a count within 5 years of the newest count in the data). The other 43 have a count taken after a recorded layout change. All 619 meet the data conditions of the Simulation Area rule in [ADR-0014](../adr/0014-signal-timing-source.md).
 
+### Update, 2026-12-04: Study Area extended
+
+After this write-up, on 2026-12-04, the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St, taking in Weston and Black Creek. The numbers in the rest of this page describe the original Study Area and are kept as a record. Rebuilt from the same downloads with the new polygon:
+
+- **680 of 989 Study Area signals have a TMC under their current layout and run on TransSuite.** 631 of the 680 pass only through `layout_assumed`; the other 49 have a count after a recorded layout change. The layout history was extended to the new area the same day: the Crosstown west of Keele St to Mount Dennis, Eglinton / Keelesdale Rd, and the Bloor St W cycle tracks from Keele St to the Humber River (see [data-sources.md](../data-sources.md#layout-history)).
+- The 989 full traffic signals are 921 TransSuite, 60 SCATS, 2 SCOOT and 6 with no signal system.
+- The Study Area holds 14,183 TMCs at 2,841 counted intersections. 77 midblock count locations, 77 midblock signals and 11 ambiguous signals are unmatched.
+- 1,464 of the TMCs have a recorded layout history: 268 were taken during a Construction Period and 1,125 before the current layout.
+
+The coverage map further down was redrawn for the extended Study Area. In it, 1,118 of the 2,841 counted intersections were last counted in 2024 or later and 463 not since 2010 or earlier; the TMCs run from 1984 to November 2026, with the most in 2022, at 1,125. The paragraph under the map describes the original Study Area.
+
 ## The question
 
 The later milestones need two things from Toronto Open Data:

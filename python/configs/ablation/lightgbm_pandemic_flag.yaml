@@ -1,0 +1,34 @@
+# Model Config (ADR-0015): pandemic-period ablation (flag), compared on validation only.
+# Features are the examples table's (issue #14); intersection IDs and dates are
+# left out so the model generalizes to never-counted intersections.
+name: lightgbm_pandemic_flag
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - pandemic_period
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+hyperparameters:
+  learning_rate: 0.05
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+  num_boost_round: 3000
+  early_stopping_rounds: 100
+seed: 20261204
+split: ../../src/traffic_sim/reference/split.yaml

@@ -19,6 +19,30 @@ The Volume Model is supervised ML, so its evaluation follows standard ML practic
 - Metrics: mean absolute error, the share of predictions with GEH under 5, and coverage of the uncertainty band (how often the true count falls inside it).
 - Every model is compared with the historical-average baseline. A model that doesn't beat the baseline is not reported as an improvement.
 
+### The split
+
+`traffic-sim split --seed N` draws the sets once and writes them to [`python/src/traffic_sim/reference/split.yaml`](../python/src/traffic_sim/reference/split.yaml), with the seed, shares, cut-offs, date drawn and the examples' source datasets. It refuses to overwrite that file without `--force`, so git history shows the test sets were fixed before any model was trained. `label_examples` in `traffic_sim/split.py` gives each example one set, in this order:
+
+1. Location test set: every example, in every year, at a seeded random 25% of the Study Area intersections that have at least one example.
+2. Time test set: every example on or after 2025-01-01 at the other Study Area intersections.
+3. Unused: examples on or after 2025-01-01 outside the Study Area. Evaluation uses only the Study Area, and training stays before the cut-off.
+4. Validation set, cut from training data before 2025-01-01 so model choices never touch the test sets. It rehearses both test jobs: every example at a seeded random 10% of the remaining intersections citywide (a never-seen intersection), plus every example in 2024, the last year before the cut-off (the next year).
+5. Training: everything else.
+
+Location test rows are the `never_counted` slice in `evaluate`. The milestone 2 split was drawn on 2026-12-04 (seed 20261204) from the 2,719,128 examples of that day's build. It was redrawn the same day, with the same seed, shares and cut-offs, after the Study Area was extended west to the Humber River and north to Highway 401. No model had been tuned; the old test sets had only scored the untuned historical-average baseline. The redrawn sets:
+
+| Set | Intersections | Counts | Examples |
+|---|---:|---:|---:|
+| Location test | 692 | 3,187 | 298,080 |
+| Time test | 556 | 769 | 129,192 |
+| Validation | 1,352 | 3,568 | 395,604 |
+| Training | 4,449 | 20,689 | 1,711,452 |
+| Unused | 897 | 1,100 | 184,800 |
+
+Later the same day the layout history was extended to the new area (the Crosstown west of Keele St and the Bloor St W cycle tracks west of Keele St). The rebuild drops counts taken during construction or before the current layout there, leaving 2,704,272 examples. The split file is unchanged: sets are assigned by intersection and date, so the dropped examples simply leave their sets.
+
+An intersection can sit in more than one of the last four sets in different years; the location test intersections are in no other set.
+
 If a model is changed after looking at test results, the test set has been used for tuning. The write-up must say so, or the split must be redrawn.
 
 ## Simulation

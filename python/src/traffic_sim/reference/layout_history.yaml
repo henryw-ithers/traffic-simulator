@@ -16,15 +16,22 @@
 # meteorological: fall is Sep 1 to Nov 30 (winter Dec 1 to Feb 28/29, spring
 # Mar 1 to May 31, summer Jun 1 to Aug 31). If an existing construction event
 # already covers the window at every listed intersection, only the
-# layout_change is added.
+# layout_change is added. The same goes for a date given only as a year: where
+# a source gives a start date and only the year of completion, construction
+# runs from that start to December 31 of that year, and the layout_change
+# starts on January 1 of the next year.
 
 - id: eglinton-crosstown-construction
   kind: construction
   description: >-
-    Eglinton Crosstown LRT (Line 5) construction along Eglinton Ave, Keele St
-    to the Don Valley Parkway. An envelope for the whole corridor: from the
-    project's groundbreaking to the line's opening. Restrictions at any one
-    intersection were shorter; per-station dates aren't published in one place.
+    Eglinton Crosstown LRT (Line 5) construction along Eglinton Ave, Mount
+    Dennis (Weston Rd) to the Don Valley Parkway. An envelope for the whole
+    corridor: from the project's groundbreaking to the line's opening.
+    Restrictions at any one intersection were shorter; per-station dates aren't
+    published in one place. West of Keele St the line runs in bored tunnel to
+    a portal near Black Creek, then on an elevated structure north of Eglinton
+    over Black Creek and Black Creek Dr into Mount Dennis station, with
+    Eglinton relocated south east of Black Creek Dr (Metrolinx, 2012).
   start: 2011-11-09
   end: 2026-02-08
   sources:
@@ -34,8 +41,11 @@
       accessed: 2026-12-04
     - url: https://www.ttc.ca/news/2026/February/TTC-to-begin-phased-start-to-service-on-Line-5-Eglinton
       accessed: 2026-12-04
+    - url: https://www.slideshare.net/slideshow/keele-street-to-jane-section-and-black-creek-maintenance-storage-facility-environmental-project-report-addendum-online-consultation/15609899
+      accessed: 2026-12-04
   centreline_intersection_ids: [
-    13460119, 13460062, 13460008, 13459957, 13459915, 13459890, 13459878,
+    13460757, 30117519, 13460651, 13460508, 13460466, 13460376, 13460210,
+    13460166, 13460119, 13460062, 13460008, 13459957, 13459915, 13459890, 13459878,
     13459821, 13459781, 13459751, 30069501, 13459710, 13459649, 13459608,
     13459569, 13459519, 13459506, 13459452, 13459413, 13459369, 13459361,
     13459320, 13459303, 13459265, 13459208, 13459187, 13459148, 13459134,
@@ -97,6 +107,25 @@
     13458434, 13458384
   ]
 
+- id: eglinton-keelesdale-signal
+  kind: layout_change
+  description: >-
+    Eglinton Ave W at Keelesdale Rd (Keelesdale Dr on the Centreline), by
+    Mount Dennis station: Metrolinx converted the right-in/right-out
+    stop-controlled intersection to a full-moves signal for bus access to the
+    station. Installed by June 2024 but its activation date isn't published;
+    eglinton-crosstown-construction covers the intersection until the line's
+    opening, so it's dated then, like the at-grade section.
+  start: 2026-02-08
+  sources:
+    - url: https://www.toronto.ca/legdocs/mmis/2024/ey/bgrd/backgroundfile-247233.pdf
+      accessed: 2026-12-04
+    - url: https://www.ttc.ca/news/2026/February/TTC-to-begin-phased-start-to-service-on-Line-5-Eglinton
+      accessed: 2026-12-04
+  centreline_intersection_ids: [
+    13460508
+  ]
+
 - id: eglinton-crosstown-surface-restoration
   kind: layout_change
   description: >-
@@ -104,12 +133,17 @@
     Eglinton Ave's surface was rebuilt after Crosstown construction, so counts
     from before the construction are not assumed to describe today's road.
     Covers every intersection in eglinton-crosstown-construction that isn't in
-    another Crosstown layout change, dated at the line's opening.
+    another Crosstown layout change, dated at the line's opening. West of Keele
+    St this includes Eglinton's relocation south of the elevated structure
+    east of Black Creek Dr, for which no completion date is published.
   start: 2026-02-08
   sources:
     - url: https://www.ttc.ca/news/2026/February/TTC-to-begin-phased-start-to-service-on-Line-5-Eglinton
       accessed: 2026-12-04
+    - url: https://www.slideshare.net/slideshow/keele-street-to-jane-section-and-black-creek-maintenance-storage-facility-environmental-project-report-addendum-online-consultation/15609899
+      accessed: 2026-12-04
   centreline_intersection_ids: [
+    13460757, 30117519, 13460651, 13460466, 13460376, 13460210, 13460166,
     13460119, 13460062, 13460008, 13459957, 13459915, 13459890, 13459878,
     13459821, 13459781, 13459751, 30069501, 13459710, 13459649, 13459608,
     13459569, 13459519, 13459506, 13459452, 13459413, 13459369, 13459361,
@@ -209,3 +243,88 @@
     13466960, 13466888, 13466851, 13466814, 13466780, 13466774, 13466729,
     13466630
   ]
+
+- id: bloor-west-bikeway-extension-installation
+  kind: construction
+  description: >-
+    Bloor West Bikeway Extension cycle tracks on Bloor St W, Shaw St to
+    Runnymede Rd except Keele St / Parkside Dr. Installation started
+    2020-08-04 (phase 1 Shaw St to Dundas St W, phase 2 Dundas St W to
+    Runnymede Rd) and the City says the whole extension was installed in
+    2020, with no finer date, so under the year-only rule the window runs to
+    the end of 2020. The project page notes Toronto Hydro work from Dundas St
+    W to Symington Ave into spring 2021, but the City's 2024 before-and-after
+    summary still dates installation to 2020.
+  start: 2020-08-04
+  end: 2020-12-31
+  sources:
+    - url: https://www.toronto.ca/wp-content/uploads/2020/07/900a-BloorWestBikewayExtenstion-Construction-Notice-FINAL-20200716.pdf
+      accessed: 2026-12-04
+    - url: https://www.toronto.ca/wp-content/uploads/2024/01/8ce7-Bloor-Shaw-to-Runnymede-data-infographic.pdf
+      accessed: 2026-12-04
+  centreline_intersection_ids: &bloor_west_bikeway [
+    13464817, 13464859, 13464869, 13464908, 13464945, 13464987, 13464992,
+    13465043, 14018280, 13465074, 13465105, 13465130, 13465160, 13465174,
+    14018259, 13465209, 13465219, 13465260, 13465296, 13465325, 13465370,
+    13465391, 13465411, 13465429, 13465446, 13465472, 13465479, 13465512,
+    13465558, 13465612, 14655229, 13465705, 13465717, 13465751, 13465755,
+    30011985, 13465783, 13465876, 13465931, 13465944, 14041670, 13466037,
+    13466046, 13466101, 13466106,
+    13466176, 13466225, 30042272, 13466285, 13466332, 30119698, 13466395,
+    30042275, 13466466, 13466509, 13466562, 13466589, 13466627, 13466674,
+    13466719, 13466732, 13466753
+  ]
+
+- id: bloor-west-bikeway-extension
+  kind: layout_change
+  description: >-
+    Bloor West Bikeway Extension: cycle tracks on both sides of Bloor St W, one
+    traffic lane each way, turn restrictions at signals. Shaw St to
+    Runnymede Rd; Keele St / Parkside Dr is left out because
+    its signal upgrade was activated in "early 2021" (no month). Starts the
+    day after the installation window.
+  start: 2021-01-01
+  sources:
+    - url: https://www.toronto.ca/wp-content/uploads/2020/07/900a-BloorWestBikewayExtenstion-Construction-Notice-FINAL-20200716.pdf
+      accessed: 2026-12-04
+    - url: https://www.toronto.ca/wp-content/uploads/2024/01/8ce7-Bloor-Shaw-to-Runnymede-data-infographic.pdf
+      accessed: 2026-12-04
+    - url: https://www.toronto.ca/services-payments/streets-parking-transportation/cycling-in-toronto/cycle-track-projects/bloor-street-west-bikeway-extension/
+      accessed: 2026-12-04
+  centreline_intersection_ids: *bloor_west_bikeway
+
+- id: bloor-west-complete-street-installation
+  kind: construction
+  description: >-
+    Bloor Street West Complete Street Extension, phase 1, Runnymede Rd to the
+    Humber River (the phase ran on to Aberfoyle Cres). The installation notice
+    gives a start of 2023-08-21; the City says it was "substantially completed
+    in December 2023", so the window runs to the end of that month.
+  start: 2023-08-21
+  end: 2023-12-31
+  sources:
+    - url: https://www.toronto.ca/wp-content/uploads/2023/08/9589-AODA-Bloor-St-W-Complete-St-Ext-Install-Notice-20230801.pdf
+      accessed: 2026-12-04
+    - url: https://www.toronto.ca/services-payments/streets-parking-transportation/cycling-in-toronto/cycling-infrastructure-definitions/bloor-street-west-complete-street-extension/
+      accessed: 2026-12-04
+  centreline_intersection_ids: &bloor_west_complete_street [
+    13466753, 13466792, 13466803, 13466822, 13466857, 13466917, 13466981,
+    13466988, 13467028, 13467077, 13467210, 13467247, 30155265, 13467318,
+    13467355, 13467350, 13467351, 13467295, 13467237
+  ]
+
+- id: bloor-west-complete-street
+  kind: layout_change
+  description: >-
+    Bloor Street West Complete Street Extension, phase 1: cycle tracks, one
+    motor vehicle lane each way, centre left-turn lanes, a westbound bus and
+    right-turn lane from Armadale Ave to Jane St, and the east entrance of
+    Mossom Rd closed at South Kingsway. Runnymede Rd to the Humber River.
+    Starts the day after December 2023 under the imprecise-dates rule.
+  start: 2024-01-01
+  sources:
+    - url: https://www.toronto.ca/wp-content/uploads/2023/08/9589-AODA-Bloor-St-W-Complete-St-Ext-Install-Notice-20230801.pdf
+      accessed: 2026-12-04
+    - url: https://www.toronto.ca/services-payments/streets-parking-transportation/cycling-in-toronto/cycling-infrastructure-definitions/bloor-street-west-complete-street-extension/
+      accessed: 2026-12-04
+  centreline_intersection_ids: *bloor_west_complete_street

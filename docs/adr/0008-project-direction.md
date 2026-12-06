@@ -30,6 +30,8 @@ Vehicle Delay is the headline measure, reported as an average across the Simulat
 
 The Study Area runs from Keele St and Parkside Dr east to the Don Valley, and from Lawrence Ave south to Lake Ontario. The data pipeline and the Volume Model cover all of it. Its edges shrink where the data is too thin for accurate results.
 
+> Updated 2026-12-04 (Henry): the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St, taking in Weston and Black Creek, so a future Simulation Area can sit there. The authoritative boundary is the data file `python/src/traffic_sim/reference/study_area.geojson`; this paragraph describes it only roughly.
+
 The Simulation Area is a cluster of roughly 4 to 8 signals inside the Study Area. It is chosen by the data-coverage rule in [ADR-0009](0009-simulator-sumo.md) and grows outward over time. The first Simulation Area is an ordinary, data-rich cluster. Allen Rd and Eglinton Ave W comes later, as the hard case.
 
 ### 4. Toronto only
