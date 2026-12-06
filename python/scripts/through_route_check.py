@@ -21,10 +21,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from traffic_sim.examples import TABLES
+from traffic_sim.examples import CONTINUATIONS_FILE, TABLES
 from traffic_sim.marts import projected
 from traffic_sim.network_features import (
     NETWORK_CODES,
+    load_continuations,
     segment_ends,
     strokes,
     through_routes,
@@ -64,8 +65,9 @@ def main() -> None:
     con = connect()
     segments = f"read_parquet('{DATA_DIR / TABLES['segments']}')"
     ends = segment_ends(con, segments)
-    stroke, length, merges = strokes(ends)
-    nodes = through_routes(ends).set_index("centreline_intersection_id")
+    known = load_continuations(CONTINUATIONS_FILE)
+    stroke, length, merges = strokes(ends, known)
+    nodes = through_routes(ends, known).set_index("centreline_intersection_id")
     where = con.sql(f"""
         SELECT s.centreline_segment_id AS segment, s.road_class,
             i.in_study_area, ST_X({projected("i.location")}) AS x,

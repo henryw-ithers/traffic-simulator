@@ -16,6 +16,7 @@ from pathlib import Path
 
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
 from traffic_sim.network_features import (
+    load_continuations,
     segment_ends,
     street_neighbours,
     through_routes,
@@ -28,6 +29,8 @@ from traffic_sim.staging import sql_string
 STATIONS_FILE = REFERENCE_DIR / "rapid_transit_stations.csv"
 """Subway and LRT stations with opening and closing dates (blank: open before
 the first TMC in 1984, or still open); see docs/data-sources.md."""
+CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
+"""Known through movements the stroke geometry gets wrong."""
 
 TABLES = {
     "hourly": "marts/turning_volumes_hourly.parquet",
@@ -84,6 +87,7 @@ def examples(
     out_dir: Path,
     split: Path | None = None,
     stations: Path = STATIONS_FILE,
+    continuations: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
 
@@ -110,7 +114,9 @@ def examples(
     out = out_dir / "examples.parquet"
     with connect() as con:
         ends = segment_ends(con, t["segments"])
-        network = through_routes(ends)  # noqa: F841 (read by DuckDB)
+        # Looked up at call time so tests can point the default at a fixture.
+        known = load_continuations(continuations or CONTINUATIONS_FILE)
+        network = through_routes(ends, known)  # noqa: F841 (read by DuckDB)
         counted = {
             row[0]
             for row in con.execute(

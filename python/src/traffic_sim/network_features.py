@@ -18,6 +18,8 @@ From the staged Centreline's surface roads (``NETWORK_CODES``):
   one already paired (westbound Dupont St becomes Dundas St W, which runs
   straight through). A stroke's length is its own plus that of every stroke it
   merges into; the strokes merged into keep their own length.
+  Last, the continuations file (``reference/continuations.yaml``) forces known
+  through movements the geometry gets wrong, after the geometric pairing.
   ``through_route_km`` is the longest stroke at an intersection and
   ``crossing_route_km`` the second longest. ``betweenness`` is the
   length-weighted betweenness centrality of the intersection, estimated from
@@ -33,12 +35,17 @@ history, but a large rebuild can change connectivity.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from heapq import heappop, heappush
+from pathlib import Path
 
 import duckdb
 import pandas as pd
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from traffic_sim.marts import projected
+from traffic_sim.raw import BuildError
 
 NETWORK_CODES = (
     "road_class_code BETWEEN 201200 AND 201899 AND road_class_code % 100 = 0"
@@ -55,6 +62,28 @@ BETWEENNESS_SOURCES = 1000  # of about 32,600; about 0.15 s each
 BETWEENNESS_SEED = 20261205
 NEIGHBOUR_MAX_KM = 2.0
 SIDES = "NESW"
+
+
+class Continuation(BaseModel):
+    """A known through movement: ``from_street`` carries on as ``to_street`` at
+    the intersection, whatever the geometry says."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_street: str = Field(min_length=1)
+    to_street: str = Field(min_length=1)
+    centreline_intersection_id: int
+    source: str = Field(min_length=1)
+
+
+def load_continuations(path: Path) -> list[Continuation]:
+    """Read the continuations file; raise BuildError naming the problem."""
+    try:
+        return TypeAdapter(list[Continuation]).validate_python(
+            yaml.safe_load(Path(path).read_text("utf-8")) or []
+        )
+    except (OSError, ValidationError) as error:
+        raise BuildError(f"{path}: invalid continuations file: {error}") from error
 
 
 def segment_ends(con: duckdb.DuckDBPyConnection, segments: str) -> pd.DataFrame:
@@ -98,24 +127,34 @@ def _deflection(b1: float, b2: float) -> float:
 
 
 def strokes(
-    ends: pd.DataFrame,
+    ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
 ) -> tuple[dict[int, int], pd.Series, dict[int, set[int]]]:
     """Join segments into strokes: each segment's stroke ID, each stroke's
-    length in km (merges included), and the strokes each stroke merges into."""
+    length in km (merges included), and the strokes each stroke merges into.
+
+    Each of ``continuations`` forces its pair after the geometric pairing,
+    releasing whatever its two ends were paired with. Raises BuildError if a
+    continuation's streets don't both meet at its intersection.
+    """
     rows = list(ends.itertuples(index=False))
     leaving = defaultdict(list)  # intersection -> [(segment, bearing)]
+    name = dict(zip(ends.segment, ends.street_name, strict=True))
     for r in rows:
         if r.a != r.b:  # a loop continues nothing
             leaving[r.a].append((r.segment, r.a_bearing))
             leaving[r.b].append((r.segment, r.b_bearing))
-    joined = _UnionFind()
-    used: set[tuple[int, int]] = set()  # (segment, intersection) ends joined
+    partner: dict[tuple[int, int], tuple[int, int]] = {}  # (segment, node) ends
+
+    def pair(e1: tuple[int, int], e2: tuple[int, int]) -> None:
+        for e in (e1, e2):
+            if e in partner:  # release the old pair
+                del partner[partner.pop(e)]
+        partner[e1], partner[e2] = e2, e1
 
     def join_best(candidates: list[tuple[float, int, int, int, int]]) -> None:
         for _, s1, n1, s2, n2 in sorted(candidates):
-            if (s1, n1) not in used and (s2, n2) not in used:
-                used.update({(s1, n1), (s2, n2)})
-                joined.union(s1, s2)
+            if (s1, n1) not in partner and (s2, n2) not in partner:
+                pair((s1, n1), (s2, n2))
 
     for node, ends_here in leaving.items():
         limit = 180.0 if len(ends_here) == 2 else MAX_DEFLECTION_DEG
@@ -125,20 +164,40 @@ def strokes(
             for s2, b2 in ends_here[i + 1 :]
             if s1 != s2 and (d := _deflection(b1, b2)) <= limit
         ])  # fmt: skip
+    for c in continuations:
+        node = c.centreline_intersection_id
+        options = [
+            (_deflection(b1, b2), s1, s2)
+            for s1, b1 in leaving.get(node, [])
+            if name[s1] == c.from_street
+            for s2, b2 in leaving[node]
+            if name[s2] == c.to_street and s2 != s1
+        ]
+        if not options:
+            raise BuildError(
+                f"continuation {c.from_street} -> {c.to_street}: the streets "
+                f"don't both meet at intersection {node}"
+            )
+        _, s1, s2 = min(options)  # the straightest, where a street has two ends
+        pair((s1, node), (s2, node))
     # A jog: two ends left over either side of a short connecting segment
     # continue each other as if they met at one point.
     join_best([
         (d, s1, r.a, s2, r.b)
         for r in rows if r.length_m < JOG_M and r.a != r.b
-        for s1, b1 in leaving[r.a] if s1 != r.segment and (s1, r.a) not in used
+        for s1, b1 in leaving[r.a] if s1 != r.segment and (s1, r.a) not in partner
         for s2, b2 in leaving[r.b] if s2 not in (r.segment, s1)
-        and (s2, r.b) not in used and (d := _deflection(b1, b2)) <= MAX_DEFLECTION_DEG
+        and (s2, r.b) not in partner
+        and (d := _deflection(b1, b2)) <= MAX_DEFLECTION_DEG
     ])  # fmt: skip
+    joined = _UnionFind()
+    for (s1, _), (s2, _) in partner.items():
+        joined.union(s1, s2)
     stroke = {r.segment: joined.find(r.segment) for r in rows}
     merges: dict[int, set[int]] = defaultdict(set)
     for node, ends_here in leaving.items():
         for s1, b1 in ends_here:
-            if len(ends_here) < 3 or (s1, node) in used:
+            if len(ends_here) < 3 or (s1, node) in partner:
                 continue
             d, s2 = min((_deflection(b1, b2), s2) for s2, b2 in ends_here if s2 != s1)
             if d <= MERGE_DEG and stroke[s2] != stroke[s1]:
@@ -150,12 +209,14 @@ def strokes(
     return stroke, length, dict(merges)
 
 
-def through_routes(ends: pd.DataFrame) -> pd.DataFrame:
+def through_routes(
+    ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
+) -> pd.DataFrame:
     """``centreline_intersection_id``, ``through_route_km``,
     ``crossing_route_km`` and ``betweenness`` for every network intersection."""
     import networkx as nx  # the data extra; only examples needs it
 
-    stroke, length, _ = strokes(ends)
+    stroke, length, _ = strokes(ends, continuations)
     at = defaultdict(set)
     for r in ends.itertuples(index=False):
         at[r.a].add(stroke[r.segment])

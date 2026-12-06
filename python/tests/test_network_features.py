@@ -31,8 +31,10 @@ from centreline_fixtures import intersection_row, segment_row, write_centreline
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
-from traffic_sim.examples import examples
+from traffic_sim.examples import CONTINUATIONS_FILE, examples
+from traffic_sim.network_features import load_continuations
 from traffic_sim.pipeline import build
+from traffic_sim.raw import BuildError
 
 X0, Y0 = -79.37, 43.65
 NODES = {
@@ -143,6 +145,14 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for name, test_ids, validation_ids in runs:
         split = split_file(tmp_path / f"{name}.yaml", test_ids, validation_ids)
         examples(data_dir, tmp_path / name, split, stations)
+    # Fork Rd forced to carry on as Main St (north) at M1.
+    forced = tmp_path / "continuations.yaml"
+    forced.write_text(yaml.safe_dump([{
+        "from_street": "Fork Rd", "to_street": "Main St",
+        "centreline_intersection_id": 2002, "source": "fixture",
+    }]))  # fmt: skip
+    split = split_file(tmp_path / "forced.yaml", [N3], [])
+    examples(data_dir, tmp_path / "forced", split, stations, forced)
     return tmp_path
 
 
@@ -226,3 +236,26 @@ def test_last_volume_is_null_at_location_test_and_validation_intersections(
     assert feature(made, "n3_free", 7, "N", "last_volume") == 20  # from 2018
     assert feature(made, "n3_test", 7, "N", "last_volume") is None
     assert feature(made, "n3_validation", 7, "N", "last_volume") is None
+
+
+def test_a_listed_continuation_forces_the_pair(made: Path) -> None:
+    # Fork Rd (150 m) now carries on as Main St north (222 m) alone; Main St
+    # south, released, merges into that stroke instead of the other way round.
+    assert 0.35 < feature(made, "forced", 8, "N", "through_route_km") < 0.39
+
+
+def test_a_continuation_whose_streets_dont_meet_is_refused(made: Path) -> None:
+    bad = made / "bad.yaml"
+    bad.write_text(yaml.safe_dump([{
+        "from_street": "Fork Rd", "to_street": "Long St",
+        "centreline_intersection_id": 2002, "source": "fixture",
+    }]))  # fmt: skip
+    with pytest.raises(BuildError, match="don't both meet"):
+        examples(made / "data", made / "bad", None, made / "stations.csv", bad)
+
+
+def test_the_continuations_file_is_valid() -> None:
+    known = load_continuations(CONTINUATIONS_FILE)
+    assert {(c.from_street, c.to_street) for c in known} >= {
+        ("Dupont St", "Dundas St W"),
+    }
