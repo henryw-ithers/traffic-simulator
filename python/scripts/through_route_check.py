@@ -54,6 +54,8 @@ HIGH = [
 LOW = [
     ["Annette St", "Dundas St W"],  # the local leg at Dupont
     ["Parkside Dr", "Keele St"],  # disperses to Howard Park, Bloor and Garden
+    # The Kingsway's south end: disperses between the Gardiner and the Queensway
+    ["South Kingsway", "The Queensway"],
 ]
 CORRIDORS = [(names, "high") for names in HIGH] + [(names, "low") for names in LOW]
 
