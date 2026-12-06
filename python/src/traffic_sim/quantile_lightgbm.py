@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 from sklearn.inspection import permutation_importance
 
-from traffic_sim.model_config import PANDEMIC_START, ModelConfig
+from traffic_sim.model_config import HISTORY_COLUMNS, PANDEMIC_START, ModelConfig
 from traffic_sim.raw import BuildError
 from traffic_sim.split import label_examples, load_split
 from traffic_sim.staging import sql_string
@@ -59,7 +59,7 @@ def quantile_lightgbm(
         raise BuildError(f"{examples} has no column {', '.join(missing)}")
     columns = ", ".join(dict.fromkeys(needed))
     frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
-            {columns}
+            centreline_intersection_id AS intersection, {columns}
         FROM labelled WHERE split_set <> 'unused' ORDER BY row_id""").df()
 
     fit_sets = frame.split_set.isin(["training", "validation"])
@@ -71,6 +71,13 @@ def quantile_lightgbm(
     x = frame[config.features].copy()
     if "years_since_last_count" in x:
         x.loc[frame.never_counted, "years_since_last_count"] = np.nan
+    if config.history_mask_share:
+        pool = np.sort(frame.intersection[train].unique())
+        drawn_ids = np.random.default_rng(config.seed).choice(
+            pool, round(config.history_mask_share * len(pool)), replace=False
+        )
+        masked = train & frame.intersection.isin(drawn_ids)
+        x.loc[masked, [c for c in HISTORY_COLUMNS if c in x]] = np.nan
     for column in config.features:
         if pd.api.types.is_numeric_dtype(x[column]):
             x[column] = x[column].to_numpy(dtype=float, na_value=np.nan)

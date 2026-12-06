@@ -28,6 +28,8 @@ NOT_FEATURES = {
 PANDEMIC_START = date(2020, 3, 17)  # Ontario's COVID-19 emergency (see examples.py)
 PANDEMIC_END = date(2021, 12, 31)  # the examples' pandemic_period end
 
+HISTORY_COLUMNS = ["last_volume", "years_since_last_volume"]
+
 SET_BY_CONFIG = {"objective", "alpha", "seed", "deterministic", "verbosity"}
 """LightGBM parameters train sets itself from the config's other fields."""
 
@@ -50,6 +52,10 @@ class ModelConfig(BaseModel):
     # last day of the pandemic period that the two above apply to, from
     # PANDEMIC_START (Henry, 2026-12-06: traffic recovered only in 2022 or 2023)
     pandemic_end: date = PANDEMIC_END
+    # lightgbm only: the share of training intersections, drawn with the seed,
+    # whose HISTORY_COLUMNS are blanked so the model learns the never-counted
+    # case it meets at validation and location test intersections
+    history_mask_share: float = Field(default=0.0, ge=0, lt=1)
 
     @model_validator(mode="after")
     def _check(self) -> ModelConfig:
@@ -60,10 +66,16 @@ class ModelConfig(BaseModel):
         if leaky := sorted(NOT_FEATURES & set(self.features)):
             raise ValueError(f"features can't include {', '.join(leaky)}")
         if self.model == "historical_average":
-            if self.features or self.hyperparameters or self.pandemic_weight != 1:
+            if (
+                self.features
+                or self.hyperparameters
+                or self.pandemic_weight != 1
+                or self.history_mask_share
+            ):
                 raise ValueError(
                     "historical_average takes no features, hyperparameters or "
-                    "pandemic_weight (its grouping keys are fixed)"
+                    "pandemic_weight or history_mask_share (its grouping keys are "
+                    "fixed)"
                 )
         else:
             if not self.features:

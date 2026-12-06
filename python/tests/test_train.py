@@ -109,6 +109,7 @@ def examples_frame() -> pd.DataFrame:
                             "years_since_last_count": None if year == 2018 else 1.0,
                             "layout_history_known": cid % 4 != 0,
                             "pandemic_period": year in (2020, 2021),
+                            "last_volume": None if year == 2018 else round(volume),
                             "volume": max(0, round(volume)),
                         })  # fmt: skip
     return pd.DataFrame(rows)
@@ -161,6 +162,7 @@ def read(path: Path) -> pd.DataFrame:
         ({"pandemic_weight": 0}, "pandemic_weight"),
         ({"exclude_pandemic_period": True}, "exclude_pandemic_period"),
         ({"pandemic_end": "2019-12-31"}, "pandemic_end"),
+        ({"history_mask_share": 1}, "history_mask_share"),
         ({"model": "historical_average"}, "features"),
     ],
 )
@@ -245,6 +247,17 @@ def test_pandemic_end_moves_the_weighted_window(run_dir: Path) -> None:
         pandemic_end="2023-12-31",
     )  # fmt: skip
     assert not default["q50"].equals(longer["q50"])
+
+
+def test_history_mask_blanks_whole_training_intersections(run_dir: Path) -> None:
+    features = [*FEATURES[:-1], "last_volume"]
+    plain = run_lightgbm(run_dir, "plain", features=features)
+    masked = run_lightgbm(run_dir, "masked", features=features,
+                          history_mask_share=0.5)  # fmt: skip
+    again = run_lightgbm(run_dir, "again", features=features,
+                         history_mask_share=0.5)  # fmt: skip
+    assert not plain["q50"].equals(masked["q50"])
+    pd.testing.assert_frame_equal(masked, again)  # the draw is seeded
 
 
 def test_run_is_logged_to_mlflow_with_config_metrics_predictions_importance(

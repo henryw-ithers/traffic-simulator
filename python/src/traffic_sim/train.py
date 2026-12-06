@@ -96,6 +96,7 @@ def train(
         "exclude_pandemic_period": config.exclude_pandemic_period,
         "pandemic_weight": config.pandemic_weight,
         "pandemic_end": config.pandemic_end.isoformat(),
+        "history_mask_share": config.history_mask_share,
         **{f"hp_{k}": v for k, v in config.hyperparameters.items()},
     }
     mlflow_dir = Path(mlflow_dir).resolve()
