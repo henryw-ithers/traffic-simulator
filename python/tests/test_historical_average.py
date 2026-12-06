@@ -209,6 +209,15 @@ def test_excluding_the_pandemic_period_drops_it_from_history(paths, tmp_path):
     assert got[(5, "2019-05-07", "N")][1:4] == (40, 40, 40)
 
 
+def test_pandemic_end_sets_the_excluded_window(paths, tmp_path):
+    plain = predictions(train_through_config(paths, tmp_path))
+    # Ending the period before the 2020-05-05 rows excludes nothing.
+    early = predictions(train_through_config(paths, tmp_path,
+                                             exclude_pandemic_period=True,
+                                             pandemic_end="2020-04-30"))  # fmt: skip
+    assert early == plain
+
+
 def test_every_validation_and_test_example_gets_a_prediction(paths, tmp_path):
     out = train_through_config(paths, tmp_path)
     got = predictions(out)

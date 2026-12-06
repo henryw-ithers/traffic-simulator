@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 from sklearn.inspection import permutation_importance
 
-from traffic_sim.model_config import ModelConfig
+from traffic_sim.model_config import PANDEMIC_START, ModelConfig
 from traffic_sim.raw import BuildError
 from traffic_sim.split import label_examples, load_split
 from traffic_sim.staging import sql_string
@@ -54,9 +54,7 @@ def quantile_lightgbm(
     con.execute("""CREATE TABLE labelled AS
         SELECT row_number() OVER () AS row_id, * FROM examples""")
     present = set(con.table("labelled").columns)
-    needed = config.features + (
-        ["pandemic_period"] if config.pandemic_weight != 1 else []
-    )
+    needed = config.features
     if missing := [f for f in needed if f not in present]:
         raise BuildError(f"{examples} has no column {', '.join(missing)}")
     columns = ", ".join(dict.fromkeys(needed))
@@ -81,10 +79,10 @@ def quantile_lightgbm(
             x[column] = pd.Categorical(x[column], categories=known)
     y = frame.volume.to_numpy(dtype=float)
     weight = np.ones(len(frame))
-    if config.pandemic_weight != 1:
-        weight[frame.pandemic_period.fillna(False).to_numpy(bool)] = (
-            config.pandemic_weight
-        )
+    pandemic = frame.count_date.between(
+        pd.Timestamp(PANDEMIC_START), pd.Timestamp(config.pandemic_end)
+    )
+    weight[pandemic.to_numpy(bool)] = config.pandemic_weight
 
     params = dict(config.hyperparameters)
     rounds = int(params.pop("num_boost_round", 1000))

@@ -160,6 +160,7 @@ def read(path: Path) -> pd.DataFrame:
         ({"hyperparameters": {"objective": "l2"}}, "objective"),
         ({"pandemic_weight": 0}, "pandemic_weight"),
         ({"exclude_pandemic_period": True}, "exclude_pandemic_period"),
+        ({"pandemic_end": "2019-12-31"}, "pandemic_end"),
         ({"model": "historical_average"}, "features"),
     ],
 )
@@ -233,6 +234,17 @@ def test_pandemic_weight_changes_the_model(run_dir: Path) -> None:
         run_dir, "weighted", features=FEATURES[:-1], pandemic_weight=0.1
     )
     assert not plain["q50"].equals(weighted["q50"])
+
+
+def test_pandemic_end_moves_the_weighted_window(run_dir: Path) -> None:
+    default = run_lightgbm(
+        run_dir, "default", features=FEATURES[:-1], pandemic_weight=0.1
+    )
+    longer = run_lightgbm(
+        run_dir, "longer", features=FEATURES[:-1], pandemic_weight=0.1,
+        pandemic_end="2023-12-31",
+    )  # fmt: skip
+    assert not default["q50"].equals(longer["q50"])
 
 
 def test_run_is_logged_to_mlflow_with_config_metrics_predictions_importance(

@@ -4,8 +4,11 @@ through-route features against other Study Area streets of the same road class.
 For each corridor, its junction is the closest pair of intersections on its
 first two streets, and its segments are those of its streets within
 ``RADIUS_M`` of the junction. ``joined`` says whether one stroke carries all
-its streets. ``stroke_pct`` is the percentile of the median stroke length of
-the corridor's first street (the one whose continuation is in question), and
+its streets, counting a stroke merged into another (see ``network_features``).
+``expect`` is Henry's call: ``high`` for a through route, ``low`` for a street
+whose traffic disperses rather than carrying on. ``stroke_pct`` is the
+percentile of the median stroke length of the corridor's first street (the
+one whose continuation is in question), and
 ``betweenness_pct`` of its segments' median betweenness (the mean of each
 segment's two ends), among Study Area segments of the corridor's most
 common road class.
@@ -30,13 +33,11 @@ from traffic_sim.pipeline import connect
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 RADIUS_M = 1500.0
-CORRIDORS = [
+HIGH = [
     ["Dovercourt Rd", "Oakwood Ave"],
-    ["Parkside Dr", "Keele St"],
     ["Jameson Ave", "Lansdowne Ave"],
     ["Howard Park Ave", "Dundas St W"],
     ["Dupont St", "Dundas St W"],
-    ["Annette St", "Dundas St W"],  # the local leg at Dupont, for contrast
     ["Avenue Rd", "Queen's Park", "University Ave"],
     ["Spadina Ave", "Spadina Rd"],
     ["Carlton St", "College St"],
@@ -46,18 +47,22 @@ CORRIDORS = [
     ["Bloor St E", "Prince Edward Viaduct", "Danforth Ave"],
     ["Laird Dr", "Leaside Bdge", "Millwood Rd"],
     ["Front St E", "Wellington St E"],
-    ["Eastern Ave Diversion", "Richmond St E"],
     ["Chaplin Cres", "Davisville Ave"],
     ["Brentcliffe Rd", "Broadway Ave"],
-    ["Dupont St", "Davenport Rd"],
+    ["Jarvis St", "Mount Pleasant Rd"],
 ]
+LOW = [
+    ["Annette St", "Dundas St W"],  # the local leg at Dupont
+    ["Parkside Dr", "Keele St"],  # disperses to Howard Park, Bloor and Garden
+]
+CORRIDORS = [(names, "high") for names in HIGH] + [(names, "low") for names in LOW]
 
 
 def main() -> None:
     con = connect()
     segments = f"read_parquet('{DATA_DIR / TABLES['segments']}')"
     ends = segment_ends(con, segments)
-    stroke, length = strokes(ends)
+    stroke, length, merges = strokes(ends)
     nodes = through_routes(ends).set_index("centreline_intersection_id")
     where = con.sql(f"""
         SELECT s.centreline_segment_id AS segment, s.road_class,
@@ -77,14 +82,17 @@ def main() -> None:
     study = seg[seg.in_study_area]
 
     rows = []
-    for names in CORRIDORS:
+    for names, expect in CORRIDORS:
         on = [seg[seg.street_name == n] for n in names]
         pairs = on[0][["x", "y"]].merge(on[1][["x", "y"]], how="cross")
         nearest = ((pairs.x_x - pairs.x_y) ** 2 + (pairs.y_x - pairs.y_y) ** 2).idxmin()
         jx, jy = pairs.loc[nearest, ["x_x", "y_x"]]
         near = pd.concat(on[:1] + on[1:])
         near = near[(near.x - jx) ** 2 + (near.y - jy) ** 2 <= RADIUS_M**2]
-        joined = bool(set.intersection(*(set(o.stroke) for o in on)))
+        reach = [
+            set(o.stroke).union(*(merges.get(s, set()) for s in o.stroke)) for o in on
+        ]
+        joined = bool(set.intersection(*reach))
         road_class = near.road_class.mode()[0]
         same = study[study.road_class == road_class]
         first = near[near.street_name == names[0]]
@@ -92,6 +100,7 @@ def main() -> None:
         rows.append(
             {
                 "corridor": " / ".join(names),
+                "expect": expect,
                 "road_class": road_class,
                 "joined": "yes" if joined else "no",
                 "stroke_km": round(km, 1),

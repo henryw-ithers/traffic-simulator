@@ -8,7 +8,8 @@ validation, then refit before scoring the test sets). Test set rows are never
 history. The point prediction ``q50`` is the median of the matching history and
 ``q10`` and ``q90`` its 10th and 90th percentiles (DuckDB ``quantile_cont``), so
 q10 <= q50 <= q90. With ``exclude_pandemic_period``, counts in the pandemic
-period are not history; a level left with no history falls through as usual.
+period (from ``PANDEMIC_START`` to ``pandemic_end``) are not history; a level
+left with no history falls through as usual.
 The first level with any matching history wins, recorded in
 ``fallback``:
 
@@ -27,10 +28,12 @@ Writes one row per predicted example, the examples' columns plus ``model``
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import duckdb
 
+from traffic_sim.model_config import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.raw import BuildError
 from traffic_sim.split import label_examples, load_split
 from traffic_sim.staging import sql_string
@@ -67,6 +70,7 @@ def historical_average(
     *,
     name: str = "baseline",
     exclude_pandemic_period: bool = False,
+    pandemic_end: date = PANDEMIC_END,
 ) -> dict[str, int]:
     """Write the baseline's predictions table to ``out``.
 
@@ -93,6 +97,9 @@ def historical_average(
         f"LEFT JOIN {name} USING ({', '.join(keys)})" for name, keys in LEVELS.items()
     )
     names = list(LEVELS)
+    pandemic = (
+        f"AND count_date NOT BETWEEN DATE '{PANDEMIC_START}' AND DATE '{pandemic_end}'"
+    )
 
     def first(column: str) -> str:
         return f"coalesce({', '.join(f'{n}.{column}' for n in names)}) AS {column}"
@@ -116,7 +123,7 @@ def historical_average(
             ),
             history_before_cut_off AS (
                 SELECT * FROM history WHERE count_date < DATE '{drawn.cut_off}'
-                    {"AND NOT pandemic_period" if exclude_pandemic_period else ""}
+                    {pandemic if exclude_pandemic_period else ""}
             ),
             {", ".join(f"{name} AS ({sql})" for name, sql in stats.items())}
             SELECT {sql_string(name)} AS model, e.split_set AS test_set,

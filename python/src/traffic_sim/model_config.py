@@ -4,6 +4,7 @@ The split file in turn records the examples' source provenance."""
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -24,6 +25,9 @@ NOT_FEATURES = {
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 
+PANDEMIC_START = date(2020, 3, 17)  # Ontario's COVID-19 emergency (see examples.py)
+PANDEMIC_END = date(2021, 12, 31)  # the examples' pandemic_period end
+
 SET_BY_CONFIG = {"objective", "alpha", "seed", "deterministic", "verbosity"}
 """LightGBM parameters train sets itself from the config's other fields."""
 
@@ -43,9 +47,14 @@ class ModelConfig(BaseModel):
     exclude_pandemic_period: bool = False
     # lightgbm only: sample weight of pandemic-period training examples
     pandemic_weight: float = Field(default=1.0, gt=0, le=1)
+    # last day of the pandemic period that the two above apply to, from
+    # PANDEMIC_START (Henry, 2026-12-06: traffic recovered only in 2022 or 2023)
+    pandemic_end: date = PANDEMIC_END
 
     @model_validator(mode="after")
     def _check(self) -> ModelConfig:
+        if self.pandemic_end < PANDEMIC_START:
+            raise ValueError(f"pandemic_end must be on or after {PANDEMIC_START}")
         if self.quantiles != BAND:
             raise ValueError(f"quantiles must be {BAND} (the band, D7 on #13)")
         if leaky := sorted(NOT_FEATURES & set(self.features)):

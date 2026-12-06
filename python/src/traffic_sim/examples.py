@@ -4,9 +4,9 @@
 wrote and writes ``examples.parquet`` and ``examples_dropped.csv``.
 
 Issue #20's features are point-in-time: on a count dated D, the same-street
-neighbour volume comes from counts before D, and the rapid-transit distance
-from stations open on D. The through-route features come from today's
-Centreline (see ``network_features``).
+neighbour volume and the last volume come from counts before D, and the
+rapid-transit distance from stations open on D. The through-route features
+come from today's Centreline (see ``network_features``).
 """
 
 from __future__ import annotations
@@ -92,9 +92,10 @@ def examples(
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
     ``split`` is the split file: same-street neighbours never come from its
-    location test or validation intersections. Without one (the split is drawn from the
-    examples) the neighbour columns are null. Raises BuildError if a table is
-    missing.
+    location test or validation intersections, and there the last volume is
+    null, as if never counted. Without one (the split is drawn from the
+    examples) the neighbour and last-volume columns are null. Raises BuildError
+    if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -123,6 +124,11 @@ def examples(
             set(drawn.location_test_ids + drawn.validation_ids) if drawn else set()
         )
         allowed = counted - held_out if drawn else set()
+        has_history = (
+            f"k.centreline_intersection_id NOT IN ({', '.join(map(str, held_out))})"
+            if held_out
+            else str(drawn is not None)
+        )
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
         dropped = []
         failed: list[str] = []
@@ -215,6 +221,26 @@ def examples(
                             k.hour, k.approach
                         ORDER BY c.distance_km, f.count_date DESC) = 1
                 ),
+                -- The same movement and hour at this intersection on its latest
+                -- earlier count; none where the split holds it out.
+                last AS (
+                    SELECT k.*, f.volume AS last_volume,
+                        date_diff('day', f.count_date, k.count_date) / 365.25
+                            AS years_since_last_volume
+                    FROM (SELECT DISTINCT centreline_intersection_id, count_date,
+                            hour_start::TIME AS clock, approach, movement
+                        FROM usable) AS k
+                    JOIN {t["hourly"]} AS f
+                        ON f.centreline_intersection_id = k.centreline_intersection_id
+                        AND f.hour_start::TIME = k.clock
+                        AND f.approach = k.approach AND f.movement = k.movement
+                        AND f.is_full_hour AND f.count_date < k.count_date
+                    WHERE {has_history}
+                    QUALIFY row_number() OVER (
+                        PARTITION BY k.centreline_intersection_id, k.count_date,
+                            k.clock, k.approach, k.movement
+                        ORDER BY f.count_date DESC, f.count_id DESC) = 1
+                ),
                 transit AS (
                     SELECT k.centreline_intersection_id, k.count_date,
                         min(ST_Distance({projected("i.location")},
@@ -249,6 +275,7 @@ def examples(
                     n.volume AS street_neighbour_volume,
                     n.distance_km AS street_neighbour_km,
                     tr.rapid_transit_km,
+                    l.last_volume, l.years_since_last_volume,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
                     h.layout_history_known,
                     h.volume,
@@ -269,6 +296,11 @@ def examples(
                     ON n.centreline_intersection_id = h.centreline_intersection_id
                     AND n.count_date = h.count_date
                     AND n.hour = hour(h.hour_start) AND n.approach = h.approach
+                LEFT JOIN last AS l
+                    ON l.centreline_intersection_id = h.centreline_intersection_id
+                    AND l.count_date = h.count_date
+                    AND l.clock = h.hour_start::TIME
+                    AND l.approach = h.approach AND l.movement = h.movement
                 LEFT JOIN transit AS tr
                     ON tr.centreline_intersection_id = h.centreline_intersection_id
                     AND tr.count_date = h.count_date

@@ -13,8 +13,11 @@ column to the next street over)::
                     N1
 
 Long St jogs east along Cross Rd into Other Ave. Counts at N2 (2019 and 2022)
-are the examples under test; N1 (2019, 2021, 2023) and N3 (2018) are its
+are the examples under test; N1 (2019, 2021, 2023) and N3 (2018, 2020) are its
 neighbours up and down Long St.
+
+Apart from it, Main St runs straight north through M1, where Fork Rd leaves
+50 degrees off straight to F (150 m): Fork Rd merges into Main St's stroke.
 """
 
 import json
@@ -41,8 +44,12 @@ NODES = {
     "1006": (X0 - 0.002, Y0 + 0.004),  # W
     "1007": (X0 + 0.0026, Y0 + 0.004),  # E
     "1008": (X0 + 0.0012, Y0 + 0.002),  # S2
+    "2001": (X0 + 0.02, Y0),  # Main St south end
+    "2002": (X0 + 0.02, Y0 + 0.002),  # M1
+    "2003": (X0 + 0.02, Y0 + 0.004),  # Main St north end
+    "2004": (X0 + 0.02143, Y0 + 0.00113),  # F, bearing 130 from M1
 }
-N1, N2, N3 = 1001, 1002, 1003
+N1, N2, N3, F = 1001, 1002, 1003, 2004
 
 
 def road(segment_id: str, name: str, a: str, b: str, code: str, desc: str) -> dict:
@@ -58,6 +65,9 @@ SEGMENTS = [
     road("15", "Cross Rd", "1004", "1007", "201400", "Collector"),
     road("16", "Other Ave", "1004", "1005", "201300", "Minor Arterial"),
     road("17", "Side St", "1002", "1008", "201500", "Local"),
+    road("21", "Main St", "2001", "2002", "201300", "Minor Arterial"),
+    road("22", "Main St", "2002", "2003", "201300", "Minor Arterial"),
+    road("23", "Fork Rd", "2002", "2004", "201400", "Collector"),
 ]
 INTERSECTIONS = [
     intersection_row(cid, f"{cid}1", f"Node {cid}", "MJRSL", "", "1", "", lon, lat)
@@ -88,6 +98,8 @@ ROWS = [
     *hour(count("5", "2023-05-02", N1), s_appr_cars_t=20),  # 80, after both
     # N3's southbound departures towards N2: its north approach straight on.
     *hour(count("6", "2018-05-01", N3), n_appr_cars_t=5),  # 20
+    *hour(count("7", "2020-05-05", N3), n_appr_cars_t=5),
+    *hour(count("8", "2019-05-07", F), n_appr_cars_t=1),
 ]
 
 # Station C (about 56 m north of N2) closed before 2020; B (about 111 m) opened
@@ -138,6 +150,7 @@ def feature(made: Path, run: str, count_id: int, approach: str, column: str):
     [(value,)] = duckdb.connect().execute(f"""
         SELECT DISTINCT {column} FROM '{made / run / "examples.parquet"}'
         WHERE count_id = {count_id} AND approach = '{approach}'
+            AND movement = 'through'
         """).fetchall()
     return value
 
@@ -190,3 +203,26 @@ def test_betweenness_is_higher_through_the_network_than_at_a_dead_end(
 ) -> None:
     assert feature(made, "n3_test", 3, "S", "betweenness") == 0
     assert feature(made, "n3_test", 6, "S", "betweenness") > 0
+
+
+def test_a_road_ending_at_a_through_road_merges_into_its_stroke(made: Path) -> None:
+    # Fork Rd (150 m) + Main St (2 x 222 m); a side street at 90 degrees, like
+    # Side St, doesn't merge (crossing_route_km above stays its own length).
+    assert 0.57 < feature(made, "n3_test", 8, "N", "through_route_km") < 0.62
+
+
+def test_last_volume_is_the_latest_strictly_earlier_count(made: Path) -> None:
+    # N1's south approach going straight on: 28 (2019), 40 (2021), 80 (2023).
+    assert feature(made, "n3_test", 3, "S", "last_volume") is None  # its first
+    assert feature(made, "n3_test", 4, "S", "last_volume") == 28
+    assert feature(made, "n3_test", 5, "S", "last_volume") == 40  # not 2019's
+    years = feature(made, "n3_test", 5, "S", "years_since_last_volume")
+    assert round(years, 4) == round(728 / 365.25, 4)  # 2021-05-04 to 2023-05-02
+
+
+def test_last_volume_is_null_at_location_test_and_validation_intersections(
+    made: Path,
+) -> None:
+    assert feature(made, "n3_free", 7, "N", "last_volume") == 20  # from 2018
+    assert feature(made, "n3_test", 7, "N", "last_volume") is None
+    assert feature(made, "n3_validation", 7, "N", "last_volume") is None

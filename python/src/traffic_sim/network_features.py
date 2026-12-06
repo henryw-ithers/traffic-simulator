@@ -12,7 +12,12 @@ From the staged Centreline's surface roads (``NETWORK_CODES``):
   additions for Toronto: at an intersection with only two road ends the road
   always continues (a bend with no side street), and ends left unpaired
   either side of a segment shorter than ``JOG_M`` are paired as if they met at
-  one point (Dovercourt Rd jogs into Oakwood Ave across Davenport Rd).
+  one point (Dovercourt Rd jogs into Oakwood Ave across Davenport Rd). Then a
+  merge: an end still unpaired at a junction of three or more ends merges into
+  the stroke of the straightest other end there, if within ``MERGE_DEG``, even
+  one already paired (westbound Dupont St becomes Dundas St W, which runs
+  straight through). A stroke's length is its own plus that of every stroke it
+  merges into; the strokes merged into keep their own length.
   ``through_route_km`` is the longest stroke at an intersection and
   ``crossing_route_km`` the second longest. ``betweenness`` is the
   length-weighted betweenness centrality of the intersection, estimated from
@@ -45,6 +50,7 @@ ramps (a ramp would join a street's stroke to an expressway's)."""
 LOOK_AHEAD_M = 20.0  # a segment's direction at an end: towards the point this far in
 JOG_M = 80.0
 MAX_DEFLECTION_DEG = 45.0
+MERGE_DEG = 60.0
 BETWEENNESS_SOURCES = 1000  # of about 32,600; about 0.15 s each
 BETWEENNESS_SEED = 20261205
 NEIGHBOUR_MAX_KM = 2.0
@@ -91,9 +97,11 @@ def _deflection(b1: float, b2: float) -> float:
     return 180 - min(turn, 360 - turn)
 
 
-def strokes(ends: pd.DataFrame) -> tuple[dict[int, int], pd.Series]:
-    """Join segments into strokes: each segment's stroke ID, and each stroke's
-    length in km."""
+def strokes(
+    ends: pd.DataFrame,
+) -> tuple[dict[int, int], pd.Series, dict[int, set[int]]]:
+    """Join segments into strokes: each segment's stroke ID, each stroke's
+    length in km (merges included), and the strokes each stroke merges into."""
     rows = list(ends.itertuples(index=False))
     leaving = defaultdict(list)  # intersection -> [(segment, bearing)]
     for r in rows:
@@ -127,7 +135,19 @@ def strokes(ends: pd.DataFrame) -> tuple[dict[int, int], pd.Series]:
         and (s2, r.b) not in used and (d := _deflection(b1, b2)) <= MAX_DEFLECTION_DEG
     ])  # fmt: skip
     stroke = {r.segment: joined.find(r.segment) for r in rows}
-    return stroke, ends.groupby(ends.segment.map(stroke)).length_m.sum() / 1000
+    merges: dict[int, set[int]] = defaultdict(set)
+    for node, ends_here in leaving.items():
+        for s1, b1 in ends_here:
+            if len(ends_here) < 3 or (s1, node) in used:
+                continue
+            d, s2 = min((_deflection(b1, b2), s2) for s2, b2 in ends_here if s2 != s1)
+            if d <= MERGE_DEG and stroke[s2] != stroke[s1]:
+                merges[stroke[s1]].add(stroke[s2])
+    own = ends.groupby(ends.segment.map(stroke)).length_m.sum() / 1000
+    length = own + pd.Series(
+        {s: sum(own[t] for t in into) for s, into in merges.items()}, dtype=float
+    ).reindex(own.index, fill_value=0.0)
+    return stroke, length, dict(merges)
 
 
 def through_routes(ends: pd.DataFrame) -> pd.DataFrame:
@@ -135,7 +155,7 @@ def through_routes(ends: pd.DataFrame) -> pd.DataFrame:
     ``crossing_route_km`` and ``betweenness`` for every network intersection."""
     import networkx as nx  # the data extra; only examples needs it
 
-    stroke, length = strokes(ends)
+    stroke, length, _ = strokes(ends)
     at = defaultdict(set)
     for r in ends.itertuples(index=False):
         at[r.a].add(stroke[r.segment])

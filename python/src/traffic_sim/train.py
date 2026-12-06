@@ -63,6 +63,7 @@ def train(
             predictions,
             name=config.name,
             exclude_pandemic_period=config.exclude_pandemic_period,
+            pandemic_end=config.pandemic_end,
         )
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
@@ -94,6 +95,7 @@ def train(
         "split": config.split.name,
         "exclude_pandemic_period": config.exclude_pandemic_period,
         "pandemic_weight": config.pandemic_weight,
+        "pandemic_end": config.pandemic_end.isoformat(),
         **{f"hp_{k}": v for k, v in config.hyperparameters.items()},
     }
     mlflow_dir = Path(mlflow_dir).resolve()
