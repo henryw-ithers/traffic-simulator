@@ -2,6 +2,11 @@
 
 ``examples`` reads the marts (and the staged Centreline segments) that ``build``
 wrote and writes ``examples.parquet`` and ``examples_dropped.csv``.
+
+Issue #20's features are point-in-time: on a count dated D, the same-street
+neighbour volume comes from counts before D, and the rapid-transit distance
+from stations open on D. The through-route features come from today's
+Centreline (see ``network_features``).
 """
 
 from __future__ import annotations
@@ -9,10 +14,20 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from traffic_sim.marts import FULL_TRAFFIC_SIGNAL
-from traffic_sim.pipeline import connect
+from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
+from traffic_sim.network_features import (
+    segment_ends,
+    street_neighbours,
+    through_routes,
+)
+from traffic_sim.pipeline import REFERENCE_DIR, connect
 from traffic_sim.raw import BuildError
+from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
+
+STATIONS_FILE = REFERENCE_DIR / "rapid_transit_stations.csv"
+"""Subway and LRT stations with opening and closing dates (blank: open before
+the first TMC in 1984, or still open); see docs/data-sources.md."""
 
 TABLES = {
     "hourly": "marts/turning_volumes_hourly.parquet",
@@ -53,19 +68,33 @@ FILTERS = [
     ("before_current_layout", "current_layout IS NOT DISTINCT FROM false"),
 ]
 
+# A movement's exit side from its approach side, as steps clockwise round NESW:
+# through goes straight across, left turns one step clockwise (a southbound car
+# from the N approach turning left heads east), right one step anticlockwise.
+EXIT_SIDE = """'NESW'[(instr('NESW', approach) - 1
+    + CASE movement WHEN 'through' THEN 2 WHEN 'left' THEN 1 ELSE 3 END) % 4 + 1]"""
+
 SIGNALIZED = f"s.signal_system IS NOT NULL AND {FULL_TRAFFIC_SIGNAL}"
 """``is_signalized`` (D6 on #13): the intersection has a full traffic signal on a
 signal system. False, not null, where there's no signal."""
 
 
-def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
+def examples(
+    data_dir: Path,
+    out_dir: Path,
+    split: Path | None = None,
+    stations: Path = STATIONS_FILE,
+) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
 
     Returns the rows dropped by each filter, in ``FILTERS`` order, then the
     number of examples written under ``examples``.
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
-    Raises BuildError if a table is missing.
+    ``split`` is the split file: same-street neighbours never come from its
+    location test intersections. Without one (the split is drawn from the
+    examples) the neighbour columns are null. Raises BuildError if a table is
+    missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -79,6 +108,17 @@ def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
     }
     out = out_dir / "examples.parquet"
     with connect() as con:
+        ends = segment_ends(con, t["segments"])
+        network = through_routes(ends)  # noqa: F841 (read by DuckDB)
+        counted = {
+            row[0]
+            for row in con.execute(
+                f"""SELECT DISTINCT centreline_intersection_id
+                FROM {t["hourly"]} WHERE centreline_intersection_id IS NOT NULL"""
+            ).fetchall()
+        }
+        allowed = counted - set(load_split(split).location_test_ids) if split else set()
+        candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -142,6 +182,48 @@ def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
                         AND b.count_date < a.count_date
                     GROUP BY ALL
                 ),
+                -- Departures from each count's hours by exit side: what a
+                -- neighbour sends back along the street towards an example.
+                flow AS (
+                    SELECT centreline_intersection_id AS neighbour_id, count_date,
+                        hour(hour_start) AS hour, {EXIT_SIDE} AS exit_side,
+                        sum(volume) AS volume
+                    FROM {t["hourly"]}
+                    WHERE is_full_hour AND centreline_intersection_id IS NOT NULL
+                    GROUP BY ALL
+                ),
+                -- The nearest neighbour up the approach's street with a count of
+                -- the same hour dated before the example; its latest such count.
+                neighbour AS (
+                    SELECT k.*, f.volume, c.distance_km
+                    FROM (SELECT DISTINCT centreline_intersection_id, count_date,
+                            hour(hour_start) AS hour, approach FROM usable) AS k
+                    JOIN candidates AS c
+                        ON c.centreline_intersection_id = k.centreline_intersection_id
+                        AND c.side = k.approach
+                    JOIN flow AS f
+                        ON f.neighbour_id = c.neighbour_id
+                        AND f.exit_side = c.neighbour_side
+                        AND f.hour = k.hour AND f.count_date < k.count_date
+                    QUALIFY row_number() OVER (
+                        PARTITION BY k.centreline_intersection_id, k.count_date,
+                            k.hour, k.approach
+                        ORDER BY c.distance_km, f.count_date DESC) = 1
+                ),
+                transit AS (
+                    SELECT k.centreline_intersection_id, k.count_date,
+                        min(ST_Distance({projected("i.location")},
+                            {projected("ST_Point(s.longitude, s.latitude)")})) / 1000
+                            AS rapid_transit_km
+                    FROM (SELECT DISTINCT centreline_intersection_id, count_date
+                        FROM usable) AS k
+                    JOIN {t["intersections"]} AS i
+                        ON i.centreline_intersection_id = k.centreline_intersection_id
+                    JOIN read_csv({sql_string(stations)}, header = true) AS s
+                        ON coalesce(s.opened <= k.count_date, true)
+                        AND coalesce(s.closed > k.count_date, true)
+                    GROUP BY ALL
+                ),
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -159,6 +241,10 @@ def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
                     ST_X(i.location) AS longitude, ST_Y(i.location) AS latitude,
                     date_diff('day', p.previous_count_date, h.count_date) / 365.25
                         AS years_since_last_count,
+                    n.volume AS street_neighbour_volume,
+                    n.distance_km AS street_neighbour_km,
+                    tr.rapid_transit_km,
+                    net.through_route_km, net.crossing_route_km, net.betweenness,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -174,6 +260,15 @@ def examples(data_dir: Path, out_dir: Path) -> dict[str, int]:
                 LEFT JOIN previous AS p
                     ON p.centreline_intersection_id = h.centreline_intersection_id
                     AND p.count_date = h.count_date
+                LEFT JOIN neighbour AS n
+                    ON n.centreline_intersection_id = h.centreline_intersection_id
+                    AND n.count_date = h.count_date
+                    AND n.hour = hour(h.hour_start) AND n.approach = h.approach
+                LEFT JOIN transit AS tr
+                    ON tr.centreline_intersection_id = h.centreline_intersection_id
+                    AND tr.count_date = h.count_date
+                LEFT JOIN network AS net
+                    ON net.centreline_intersection_id = h.centreline_intersection_id
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)

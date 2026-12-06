@@ -62,6 +62,13 @@ def main(argv: list[str] | None = None) -> int:
         "--data-dir", type=Path, default=DATA_DIR, help="holds staged/ and marts/"
     )
     examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "examples")
+    examples_parser.add_argument(
+        "--split",
+        type=Path,
+        default=REFERENCE_DIR / "split.yaml",
+        help="its location test intersections are never neighbours; "
+        "if the file is missing, the neighbour columns are null",
+    )
 
     split_parser = commands.add_parser(
         "split", help="draw the frozen location and time test sets (written once)"
@@ -107,7 +114,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out_dir}")
             return 0
         if args.command == "examples":
-            for name, rows in examples(args.data_dir, args.out_dir).items():
+            split_file = args.split if args.split.is_file() else None
+            if split_file is None:
+                print(f"no split file at {args.split}: neighbour columns are null")
+            for name, rows in examples(args.data_dir, args.out_dir, split_file).items():
                 print(f"{name}: {rows:,}")
             print(f"wrote {args.out_dir}")
             return 0
