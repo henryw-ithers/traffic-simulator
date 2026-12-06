@@ -228,19 +228,23 @@ def examples(
                         ORDER BY c.distance_km, f.count_date DESC) = 1
                 ),
                 -- The same movement and hour at this intersection on its latest
-                -- earlier count; none where the split holds it out.
+                -- earlier count in the same Layout Period, not during
+                -- construction; none where the split holds it out.
                 last AS (
                     SELECT k.*, f.volume AS last_volume,
                         date_diff('day', f.count_date, k.count_date) / 365.25
                             AS years_since_last_volume
                     FROM (SELECT DISTINCT centreline_intersection_id, count_date,
-                            hour_start::TIME AS clock, approach, movement
+                            hour_start::TIME AS clock, approach, movement,
+                            layout_period
                         FROM usable) AS k
                     JOIN {t["hourly"]} AS f
                         ON f.centreline_intersection_id = k.centreline_intersection_id
                         AND f.hour_start::TIME = k.clock
                         AND f.approach = k.approach AND f.movement = k.movement
                         AND f.is_full_hour AND f.count_date < k.count_date
+                        AND f.layout_period IS NOT DISTINCT FROM k.layout_period
+                        AND NOT coalesce(f.during_construction, false)
                     WHERE {has_history}
                     QUALIFY row_number() OVER (
                         PARTITION BY k.centreline_intersection_id, k.count_date,

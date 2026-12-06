@@ -102,7 +102,17 @@ ROWS = [
     *hour(count("6", "2018-05-01", N3), n_appr_cars_t=5),  # 20
     *hour(count("7", "2020-05-05", N3), n_appr_cars_t=5),
     *hour(count("8", "2019-05-07", F), n_appr_cars_t=1),
+    # E has a layout change between its counts; W, the control, doesn't.
+    *hour(count("10", "2019-05-07", 1007), n_appr_cars_t=3),
+    *hour(count("11", "2023-05-02", 1007), n_appr_cars_t=3),
+    *hour(count("12", "2019-05-07", 1006), n_appr_cars_t=3),
+    *hour(count("13", "2023-05-02", 1006), n_appr_cars_t=3),
 ]
+LAYOUT_CHANGE = [{
+    "id": "e-rebuild", "kind": "layout_change", "centreline_intersection_ids": [1007],
+    "start": "2021-06-01", "description": "Rebuilt.",
+    "sources": [{"url": "https://www.toronto.ca/example", "accessed": "2026-12-06"}],
+}]  # fmt: skip
 
 # Station C (about 56 m north of N2) closed before 2020; B (about 111 m) opened
 # in 2021; A (about 5 km) has always been open.
@@ -138,7 +148,9 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", ROWS)
     write_timing_fixture(raw_dir)
-    build(raw_dir, data_dir, study_area=study_area)
+    history = tmp_path / "layout_history.yaml"
+    history.write_text(yaml.safe_dump(LAYOUT_CHANGE))
+    build(raw_dir, data_dir, study_area=study_area, layout_history=history)
     stations = tmp_path / "stations.csv"
     stations.write_text(STATIONS)
     runs = [("n3_test", [N3], []), ("n3_validation", [], [N3]), ("n3_free", [], [])]
@@ -259,3 +271,8 @@ def test_the_continuations_file_is_valid() -> None:
     assert {(c.from_street, c.to_street) for c in known} >= {
         ("Dupont St", "Dundas St W"),
     }
+
+
+def test_last_volume_comes_only_from_the_same_layout_period(made: Path) -> None:
+    assert feature(made, "n3_free", 13, "N", "last_volume") == 12  # W, 2019
+    assert feature(made, "n3_free", 11, "N", "last_volume") is None  # E rebuilt
