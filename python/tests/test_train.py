@@ -249,6 +249,28 @@ def test_pandemic_end_moves_the_weighted_window(run_dir: Path) -> None:
     assert not default["q50"].equals(longer["q50"])
 
 
+def test_history_is_blank_at_validation_intersections(run_dir: Path) -> None:
+    before = run_lightgbm(run_dir, "before")
+    # Intersection 3 is a validation intersection: its history can't matter.
+    duckdb.connect().execute(f"""COPY (
+        SELECT * REPLACE (CASE WHEN centreline_intersection_id = 3 THEN 99.0
+            ELSE years_since_last_count END AS years_since_last_count)
+        FROM '{run_dir / "examples.parquet"}') TO '{run_dir / "changed.parquet"}'
+        (FORMAT parquet)""")
+    (run_dir / "changed.parquet").replace(run_dir / "examples.parquet")
+    pd.testing.assert_frame_equal(
+        before.drop(columns="years_since_last_count"),
+        run_lightgbm(run_dir, "after").drop(columns="years_since_last_count"),
+    )
+
+
+def test_history_mask_covers_years_since_last_count(run_dir: Path) -> None:
+    plain = run_lightgbm(run_dir, "plain", features=FEATURES[:-1])
+    masked = run_lightgbm(run_dir, "masked", features=FEATURES[:-1],
+                          history_mask_share=0.5)  # fmt: skip
+    assert not plain["q50"].equals(masked["q50"])
+
+
 def test_history_mask_blanks_whole_training_intersections(run_dir: Path) -> None:
     features = [*FEATURES[:-1], "last_volume"]
     plain = run_lightgbm(run_dir, "plain", features=features)

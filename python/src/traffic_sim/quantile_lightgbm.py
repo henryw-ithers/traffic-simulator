@@ -6,9 +6,10 @@ Select, then refit, like the baseline: each quantile's model trains on
 predicts validation; a refit on training and validation, for the best iteration
 count, predicts the location and time test sets. Test set and ``unused`` rows
 never reach a fit. Text features are LightGBM categoricals over the values in
-training and validation. At location test rows (``never_counted``),
-``years_since_last_count`` is blanked: at a never-counted intersection there is
-no last count. The three predictions are sorted per row so q10 <= q50 <= q90.
+training and validation. At location test and validation intersections, the
+``HISTORY_COLUMNS`` (``years_since_last_count`` and the lag) are blanked: they
+must look never counted, so validation rehearses the location test. The three
+predictions are sorted per row so q10 <= q50 <= q90.
 
 Permutation importance: the validation q50 model's increase in MAE on the
 validation set when one feature is shuffled (seeded).
@@ -69,15 +70,16 @@ def quantile_lightgbm(
     test = ~fit_sets & (not q50_only)
 
     x = frame[config.features].copy()
-    if "years_since_last_count" in x:
-        x.loc[frame.never_counted, "years_since_last_count"] = np.nan
+    history = [c for c in HISTORY_COLUMNS if c in x]
+    unseen = frame.never_counted | frame.intersection.isin(drawn.validation_ids)
+    x.loc[unseen, history] = np.nan
     if config.history_mask_share:
         pool = np.sort(frame.intersection[train].unique())
         drawn_ids = np.random.default_rng(config.seed).choice(
             pool, round(config.history_mask_share * len(pool)), replace=False
         )
         masked = train & frame.intersection.isin(drawn_ids)
-        x.loc[masked, [c for c in HISTORY_COLUMNS if c in x]] = np.nan
+        x.loc[masked, history] = np.nan
     for column in config.features:
         if pd.api.types.is_numeric_dtype(x[column]):
             x[column] = x[column].to_numpy(dtype=float, na_value=np.nan)

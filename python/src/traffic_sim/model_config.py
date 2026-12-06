@@ -28,7 +28,7 @@ NOT_FEATURES = {
 PANDEMIC_START = date(2020, 3, 17)  # Ontario's COVID-19 emergency (see examples.py)
 PANDEMIC_END = date(2021, 12, 31)  # the examples' pandemic_period end
 
-HISTORY_COLUMNS = ["last_volume", "years_since_last_volume"]
+HISTORY_COLUMNS = ["years_since_last_count", "last_volume", "years_since_last_volume"]
 
 SET_BY_CONFIG = {"objective", "alpha", "seed", "deterministic", "verbosity"}
 """LightGBM parameters train sets itself from the config's other fields."""
