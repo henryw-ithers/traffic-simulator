@@ -184,6 +184,11 @@ def test_neighbour_volume_is_the_latest_earlier_count_up_the_street(
     assert feature(made, "n3_test", 1, "S", "street_neighbour_volume") == 28
     # 2022: the 2021 count, not 2019's, and never 2023's.
     assert feature(made, "n3_test", 2, "S", "street_neighbour_volume") == 40
+    # Its source, recorded for the leak audit.
+    assert feature(made, "n3_test", 2, "S", "street_neighbour_id") == N1
+    assert str(feature(made, "n3_test", 2, "S", "street_neighbour_count_date")) == (
+        "2021-05-04"
+    )
     km = feature(made, "n3_test", 2, "S", "street_neighbour_km")
     assert 0.21 < km < 0.23
     # N1 itself: no earlier count at N2 sends anything back down Long St
@@ -238,6 +243,9 @@ def test_last_volume_is_the_latest_strictly_earlier_count(made: Path) -> None:
     assert feature(made, "n3_test", 3, "S", "last_volume") is None  # its first
     assert feature(made, "n3_test", 4, "S", "last_volume") == 28
     assert feature(made, "n3_test", 5, "S", "last_volume") == 40  # not 2019's
+    assert str(feature(made, "n3_test", 5, "S", "last_volume_count_date")) == (
+        "2021-05-04"
+    )
     years = feature(made, "n3_test", 5, "S", "years_since_last_volume")
     assert round(years, 4) == round(728 / 365.25, 4)  # 2021-05-04 to 2023-05-02
 

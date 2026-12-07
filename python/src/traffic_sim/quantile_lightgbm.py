@@ -39,6 +39,28 @@ IMPORTANCE_ROWS = 100_000  # validation rows sampled per permutation
 IMPORTANCE_REPEATS = 5
 
 
+def blank_history(
+    x: pd.DataFrame, frame: pd.DataFrame, config: ModelConfig, validation_ids: set
+) -> pd.DataFrame:
+    """Blank ``x``'s history columns where the model must not see history.
+
+    ``frame`` has ``split_set``, ``never_counted`` and ``intersection``. Blanked
+    at never-counted (location test) and validation intersections, and at the
+    Model Config's ``history_mask_share`` of training intersections (seeded).
+    """
+    history = [c for c in HISTORY_COLUMNS if c in x]
+    unseen = frame.never_counted | frame.intersection.isin(validation_ids)
+    x.loc[unseen, history] = np.nan
+    if config.history_mask_share:
+        train = frame.split_set == "training"
+        pool = np.sort(frame.intersection[train].unique())
+        drawn_ids = np.random.default_rng(config.seed).choice(
+            pool, round(config.history_mask_share * len(pool)), replace=False
+        )
+        x.loc[train & frame.intersection.isin(drawn_ids), history] = np.nan
+    return x
+
+
 def quantile_lightgbm(
     examples: Path, config: ModelConfig, out: Path, q50_only: bool = False
 ) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -50,6 +72,7 @@ def quantile_lightgbm(
     if not Path(examples).is_file():
         raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
     drawn = load_split(config.split)
+    validation_ids = set(drawn.validation_ids)
     con = duckdb.connect()
     label_examples(con, examples, drawn).create_view("examples")
     con.execute("""CREATE TABLE labelled AS
@@ -69,17 +92,7 @@ def quantile_lightgbm(
     train, valid = frame.split_set == "training", frame.split_set == "validation"
     test = ~fit_sets & (not q50_only)
 
-    x = frame[config.features].copy()
-    history = [c for c in HISTORY_COLUMNS if c in x]
-    unseen = frame.never_counted | frame.intersection.isin(drawn.validation_ids)
-    x.loc[unseen, history] = np.nan
-    if config.history_mask_share:
-        pool = np.sort(frame.intersection[train].unique())
-        drawn_ids = np.random.default_rng(config.seed).choice(
-            pool, round(config.history_mask_share * len(pool)), replace=False
-        )
-        masked = train & frame.intersection.isin(drawn_ids)
-        x.loc[masked, history] = np.nan
+    x = blank_history(frame[config.features].copy(), frame, config, validation_ids)
     for column in config.features:
         if pd.api.types.is_numeric_dtype(x[column]):
             x[column] = x[column].to_numpy(dtype=float, na_value=np.nan)

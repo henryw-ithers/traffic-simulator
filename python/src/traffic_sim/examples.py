@@ -212,7 +212,8 @@ def examples(
                 -- The nearest neighbour up the approach's street with a count of
                 -- the same hour dated before the example; its latest such count.
                 neighbour AS (
-                    SELECT k.*, f.volume, c.distance_km
+                    SELECT k.*, f.volume, c.distance_km, f.neighbour_id,
+                        f.count_date AS neighbour_count_date
                     FROM (SELECT DISTINCT centreline_intersection_id, count_date,
                             hour(hour_start) AS hour, approach FROM usable) AS k
                     JOIN candidates AS c
@@ -232,6 +233,7 @@ def examples(
                 -- construction; none where the split holds it out.
                 last AS (
                     SELECT k.*, f.volume AS last_volume,
+                        f.count_date AS last_volume_count_date,
                         date_diff('day', f.count_date, k.count_date) / 365.25
                             AS years_since_last_volume
                     FROM (SELECT DISTINCT centreline_intersection_id, count_date,
@@ -286,6 +288,10 @@ def examples(
                     n.distance_km AS street_neighbour_km,
                     tr.rapid_transit_km,
                     l.last_volume, l.years_since_last_volume,
+                    -- Sources of the point-in-time features, for the leak audit.
+                    n.neighbour_id AS street_neighbour_id,
+                    n.neighbour_count_date AS street_neighbour_count_date,
+                    l.last_volume_count_date,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
                     h.layout_history_known,
                     h.volume,
