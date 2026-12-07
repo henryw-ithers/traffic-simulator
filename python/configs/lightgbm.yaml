@@ -35,3 +35,5 @@ hyperparameters:
 seed: 20261204
 split: ../src/traffic_sim/reference/split.yaml
 pandemic_weight: 0.5  # pandemic-period training examples count half
+# The pandemic period runs 2020-03-17 to pandemic_end, by default 2022-12-31
+# (Henry, 2026-12-07: traffic hadn't recovered before 2023).

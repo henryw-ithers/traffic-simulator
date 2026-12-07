@@ -26,7 +26,10 @@ NOT_FEATURES = {
 """Example columns that are labels, identifiers or split bookkeeping."""
 
 PANDEMIC_START = date(2020, 3, 17)  # Ontario's COVID-19 emergency (see examples.py)
-PANDEMIC_END = date(2021, 12, 31)  # the examples' pandemic_period end
+# Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
+# were 0.83 to 0.89 of 2017-19 levels through 2023). The examples'
+# pandemic_period column still ends 2021-12-31.
+PANDEMIC_END = date(2022, 12, 31)
 
 HISTORY_COLUMNS = ["years_since_last_count", "last_volume", "years_since_last_volume"]
 
@@ -50,7 +53,7 @@ class ModelConfig(BaseModel):
     # lightgbm only: sample weight of pandemic-period training examples
     pandemic_weight: float = Field(default=1.0, gt=0, le=1)
     # last day of the pandemic period that the two above apply to, from
-    # PANDEMIC_START (Henry, 2026-12-06: traffic recovered only in 2022 or 2023)
+    # PANDEMIC_START
     pandemic_end: date = PANDEMIC_END
     # lightgbm only: the share of training intersections, drawn with the seed,
     # whose HISTORY_COLUMNS are blanked so the model learns the never-counted

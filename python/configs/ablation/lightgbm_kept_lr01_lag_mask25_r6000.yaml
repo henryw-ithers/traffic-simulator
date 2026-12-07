@@ -40,3 +40,4 @@ seed: 20261204
 split: ../../src/traffic_sim/reference/split.yaml
 pandemic_weight: 0.5  # pandemic-period training examples count half
 history_mask_share: 0.25
+pandemic_end: 2021-12-31  # as run, before the 2022-12-31 default (Henry, 2026-12-07)
