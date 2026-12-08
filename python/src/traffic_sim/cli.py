@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     examples_parser.add_argument(
         "--data-dir", type=Path, default=DATA_DIR, help="holds staged/ and marts/"
     )
-    examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "examples")
+    examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "marts")
     examples_parser.add_argument(
         "--split",
         type=Path,
@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         "split", help="draw the frozen location and time test sets (written once)"
     )
     split_parser.add_argument(
-        "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
+        "--examples", type=Path, default=DATA_DIR / "marts" / "examples.parquet"
     )
     split_parser.add_argument("--out", type=Path, default=REFERENCE_DIR / "split.yaml")
     split_parser.add_argument("--seed", type=int, required=True)
@@ -88,10 +88,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     train_parser.add_argument("config", type=Path, help="a Model Config (YAML)")
     train_parser.add_argument(
-        "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
+        "--examples", type=Path, default=DATA_DIR / "marts" / "examples.parquet"
     )
     train_parser.add_argument(
-        "--out-dir", type=Path, help="default: data/<the config's name>"
+        "--out-dir", type=Path, help="default: data/models/<the config's name>"
     )
     train_parser.add_argument("--mlflow-dir", type=Path, default=DATA_DIR / "mlflow")
     train_parser.add_argument(
@@ -133,7 +133,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out}")
             return 0
         if args.command == "train":
-            out_dir = args.out_dir or DATA_DIR / load_model_config(args.config).name
+            out_dir = args.out_dir or (
+                DATA_DIR / "models" / load_model_config(args.config).name
+            )
             run_id = train(
                 args.config, args.examples, out_dir, args.mlflow_dir, args.q50_only
             )
