@@ -104,10 +104,6 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
             AND centreline_intersection_id NOT IN ({id_list(location_test)})"""),
         VALIDATION_SHARE,
     )
-    [(sources,)] = con.execute(
-        f"SELECT list_sort(list_distinct(flatten(list(DISTINCT provenance)))) "
-        f"FROM {source}"
-    ).fetchall()
     split = Split(
         seed=seed,
         location_share=LOCATION_SHARE,
@@ -115,7 +111,7 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
         validation_share=VALIDATION_SHARE,
         validation_cut_off=VALIDATION_CUT_OFF,
         drawn=date.today(),
-        provenance=sources or [],
+        provenance=examples_provenance(examples),
         location_test_ids=location_test,
         validation_ids=validation,
     )
@@ -133,6 +129,27 @@ def require_examples(examples: Path) -> None:
     """Raise BuildError if there's no examples table at ``examples``."""
     if not Path(examples).is_file():
         raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
+
+
+def examples_provenance_sql(examples: Path) -> str:
+    """A SQL scalar subquery: every source dataset and download date in the
+    examples table's ``provenance`` column, sorted."""
+    return f"""(SELECT list_sort(list_distinct(flatten(list(DISTINCT provenance))))
+        FROM read_parquet({sql_string(examples)}))"""
+
+
+def examples_provenance(examples: Path) -> list[DatasetDownload]:
+    """The examples table's source datasets and download dates, sorted."""
+    [(sources,)] = duckdb.sql(f"SELECT {examples_provenance_sql(examples)}").fetchall()
+    return [DatasetDownload.model_validate(s) for s in sources or []]
+
+
+def provenance_text(sources: list[DatasetDownload]) -> str:
+    """``dataset download_date; ...``, sorted, as examples_dropped.csv writes it."""
+    return "; ".join(
+        f"{s.dataset} {s.download_date}"
+        for s in sorted(sources, key=lambda s: (s.dataset, s.download_date))
+    )
 
 
 def id_list(ids: list[int]) -> str:

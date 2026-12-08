@@ -45,6 +45,7 @@ SPLIT = Split(
     location_test_ids=[1, 2],
     validation_ids=[3],
 )
+PROVENANCE = [{"dataset": "tmc", "download_date": "2026-12-04"}]  # the examples'
 # labels a leak could see: location test, time test and unused rows
 HELD_OUT = "centreline_intersection_id IN (1, 2) OR count_date >= DATE '2025-01-01'"
 
@@ -339,13 +340,18 @@ def test_history_mask_blanks_whole_training_intersections(run_dir: Path) -> None
 def test_run_is_logged_to_mlflow_with_config_metrics_predictions_importance(
     run_dir: Path,
 ) -> None:
-    config = write_config(run_dir / "logged.yaml")
+    config = write_config(run_dir / "logged.yaml", provenance=PROVENANCE)
     run_id = train(
         config, run_dir / "examples.parquet", run_dir / "out", run_dir / "mlflow"
     )
     importance = pd.read_parquet(run_dir / "out" / "importance.parquet")
     assert sorted(importance["feature"]) == sorted(FEATURES)
+    for table in ("importance", "metrics"):
+        sources = duckdb.sql(f"""SELECT DISTINCT provenance
+            FROM '{run_dir / "out" / table}.parquet'""").fetchall()
+        assert sources == [([{"dataset": "tmc", "download_date": date(2026, 12, 4)}],)]
     run = mlflow.get_run(run_id)
+    assert run.data.params["provenance"] == "tmc 2026-12-04"
     assert run.data.tags["config_sha256"] == (
         hashlib.sha256(config.read_bytes()).hexdigest()
     )
@@ -358,6 +364,18 @@ def test_run_is_logged_to_mlflow_with_config_metrics_predictions_importance(
         "metrics.parquet",
         "importance.parquet",
     } <= logged
+
+
+def test_examples_from_other_sources_than_the_pinned_ones_are_refused(
+    run_dir: Path,
+) -> None:
+    config = write_config(
+        run_dir / "pinned.yaml",
+        provenance=[{"dataset": "tmc", "download_date": "2026-11-01"}],
+    )
+    with pytest.raises(BuildError, match="pinned.yaml pins provenance"):
+        train(config, run_dir / "examples.parquet", run_dir / "out", run_dir / "ml")
+    assert not (run_dir / "out").exists()
 
 
 def test_q50_only_scores_validation_alone_and_logs_its_mae(run_dir: Path) -> None:

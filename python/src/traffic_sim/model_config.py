@@ -1,6 +1,6 @@
 """The Model Config (ADR-0015): one YAML file pinning a Volume Model training
-result's model type, features, hyperparameters, quantiles, seed and split file.
-The split file in turn records the examples' source provenance."""
+result's model type, features, hyperparameters, quantiles, seed, split file and,
+optionally, the examples' source provenance."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from traffic_sim.examples import PANDEMIC_START
 from traffic_sim.raw import BuildError
+from traffic_sim.split import DatasetDownload
 
 BAND = [0.1, 0.5, 0.9]  # D7 on #13; evaluate's contract names them q10, q50, q90
 
@@ -64,6 +65,9 @@ class ModelConfig(BaseModel):
     quantiles: list[float] = BAND
     seed: int
     split: Path
+    # the examples' source datasets and download dates; if set, train refuses
+    # examples with any other
+    provenance: list[DatasetDownload] | None = None
     # historical_average only: pandemic-period counts are not history
     exclude_pandemic_period: bool = False
     # lightgbm only: sample weight of pandemic-period training examples
