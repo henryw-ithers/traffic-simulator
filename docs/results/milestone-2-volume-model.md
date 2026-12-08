@@ -4,7 +4,7 @@
 
 ## Headline
 
-**On the headline slice (signalized Study Area intersections, weekday peak hours), the LightGBM Volume Model's median prediction is off by 89.37 vehicles per hour on average at intersections it never saw, against 152.95 for the historical-average baseline.**
+**On the headline slice (signalized Study Area intersections, weekday peak hours), the LightGBM Volume Model's median prediction is off by 89.37 vehicles per hour on average at intersections it never saw, against 152.95 for the historical-average baseline, which predicts the median of matching past counts.**
 
 On the time test set (counts from 2025 onward at intersections it trained on), the headline slice MAE is 42.44 against the baseline's 70.92. The 10th to 90th percentile band holds 75% of location test counts and 81% of time test counts; a well-calibrated band would hold 80%.
 
@@ -78,7 +78,9 @@ Every model and feature choice in this milestone was made on the validation set.
 
 ## The baseline
 
-The baseline is what a traffic engineer would do without machine learning. For each example it takes the counts before the cut-off at the same intersection, approach, movement and hour, on a weekday or weekend to match, and predicts their median, with their 10th and 90th percentiles as the band. Where the intersection has no history, as at every location test intersection, it falls back to intersections with the same road classes crossing, then to the same road-class group, movement and hour.
+The historical median baseline is what a traffic engineer would do without machine learning. For each example it takes the counts before the cut-off at the same intersection, approach, movement and hour, on a weekday or weekend to match, and predicts their median, with their 10th and 90th percentiles as the band. Where the intersection has no history, as at every location test intersection, it falls back to intersections with the same road classes crossing, then to the same road-class group, movement and hour.
+
+It predicts the median, not the mean, of the matching counts: **Henry decided on 2026-12-08 that the baseline keeps the median.**
 
 It follows the same rules as the model: validation is predicted from training counts only, and the test sets from training and validation counts. On validation its median prediction is off by 102.79 vehicles per hour: 119.53 at unseen intersections and 83.40 on 2024 rows. On the headline slice it's 134.58. Its band holds 76% of validation counts.
 
@@ -301,7 +303,7 @@ ADR-0011 asks whether bins finer than an hour are worth it. This milestone didn'
 - **Uncounted hours aren't filled.** Filling the hours a count missed on its own day was left out of milestone 2 (D5 on #13).
 - **Counts measure throughput.** At saturated intersections a count is capped by capacity, not by demand, and the model learns that cap.
 - **Some time test rows have a very recent count.** A time test row's previous count, or its same-street neighbour's count, can be an earlier 2025 count. That's valid point-in-time, since the count came before the row's date, but it's an easier case than the typical one, where the latest count is years old. 12,432 time test rows have a previous count under 18 days old (see the results above).
-- **Two choices await Henry's decisions:** the corridor rule from #20, and the baseline's use of the median as its point prediction.
+- **The corridor rule from #20 awaits Henry's decision.**
 
 ## What's next
 

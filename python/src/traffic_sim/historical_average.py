@@ -7,7 +7,8 @@ set only, test examples from ``training`` and ``validation`` (select on
 validation, then refit before scoring the test sets). Test set rows are never
 history. The point prediction ``q50`` is the median of the matching history and
 ``q10`` and ``q90`` its 10th and 90th percentiles (DuckDB ``quantile_cont``), so
-q10 <= q50 <= q90. With ``exclude_pandemic_period``, counts in the pandemic
+q10 <= q50 <= q90 (the median, not the mean: Henry, 2026-12-08). With
+``exclude_pandemic_period``, counts in the pandemic
 period (from ``PANDEMIC_START`` to ``pandemic_end``) are not history; a level
 left with no history falls through as usual.
 The first level with any matching history wins, recorded in
