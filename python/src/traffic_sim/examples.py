@@ -15,6 +15,7 @@ import csv
 from pathlib import Path
 
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
+from traffic_sim.model_config import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.network_features import (
     load_continuations,
     segment_ends,
@@ -47,10 +48,9 @@ PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to
 18:00 (PM peak)."""
 
-# Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
-# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020). The
-# end, 2021-12-31, is Henry's call (2026-12-04), not a legal date.
-PANDEMIC = "h.count_date BETWEEN DATE '2020-03-17' AND DATE '2021-12-31'"
+# The same period as the Model Config's pandemic weighting (see model_config.py
+# for both ends' sources).
+PANDEMIC = f"h.count_date BETWEEN DATE '{PANDEMIC_START}' AND DATE '{PANDEMIC_END}'"
 """``pandemic_period``: counted while COVID-19 made traffic abnormal."""
 
 ROAD_CLASS_GROUP = """CASE

@@ -29,10 +29,12 @@ NOT_FEATURES = {
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 
-PANDEMIC_START = date(2020, 3, 17)  # Ontario's COVID-19 emergency (see examples.py)
+# Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
+# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020).
+PANDEMIC_START = date(2020, 3, 17)
 # Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
 # were 0.83 to 0.89 of 2017-19 levels through 2023). The examples'
-# pandemic_period column still ends 2021-12-31.
+# pandemic_period column ends here too (#28; it ended 2021-12-31 in part 1).
 PANDEMIC_END = date(2022, 12, 31)
 
 HISTORY_COLUMNS = ["years_since_last_count", "last_volume", "years_since_last_volume"]
