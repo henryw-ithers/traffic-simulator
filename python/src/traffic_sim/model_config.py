@@ -11,6 +11,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from traffic_sim.examples import PANDEMIC_START
 from traffic_sim.raw import BuildError
 
 BAND = [0.1, 0.5, 0.9]  # D7 on #13; evaluate's contract names them q10, q50, q90
@@ -29,7 +30,6 @@ NOT_FEATURES = {
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 
-PANDEMIC_START = date(2020, 3, 17)  # Ontario's COVID-19 emergency (see examples.py)
 # Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
 # were 0.83 to 0.89 of 2017-19 levels through 2023). The examples'
 # pandemic_period column still ends 2021-12-31.

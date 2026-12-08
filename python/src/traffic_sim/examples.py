@@ -12,6 +12,7 @@ come from today's Centreline (see ``network_features``).
 from __future__ import annotations
 
 import csv
+from datetime import date
 from pathlib import Path
 
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
@@ -48,9 +49,11 @@ PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18
 18:00 (PM peak)."""
 
 # Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
-# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020). The
-# end, 2021-12-31, is Henry's call (2026-12-04), not a legal date.
-PANDEMIC = "h.count_date BETWEEN DATE '2020-03-17' AND DATE '2021-12-31'"
+# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020).
+PANDEMIC_START = date(2020, 3, 17)
+# The column's end, 2021-12-31, is Henry's call (2026-12-04), not a legal date;
+# the Model Config's pandemic_end (model_config.PANDEMIC_END) is later.
+PANDEMIC = f"h.count_date BETWEEN DATE '{PANDEMIC_START}' AND DATE '2021-12-31'"
 """``pandemic_period``: counted while COVID-19 made traffic abnormal."""
 
 ROAD_CLASS_GROUP = """CASE
