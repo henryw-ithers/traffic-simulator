@@ -41,8 +41,17 @@ CUT_OFF = date(2025, 1, 1)  # D2 on #13
 VALIDATION_SHARE = 0.10
 VALIDATION_CUT_OFF = date(2024, 1, 1)
 
+# The split_set values label_examples gives
+TRAINING = "training"
+VALIDATION = "validation"
+LOCATION_TEST = "location_test"
+TIME_TEST = "time_test"
+UNUSED = "unused"
 
-class Source(BaseModel):
+
+class DatasetDownload(BaseModel):
+    """One source dataset of the examples and the day it was downloaded."""
+
     model_config = ConfigDict(extra="forbid")
 
     dataset: str
@@ -60,7 +69,7 @@ class Split(BaseModel):
     validation_share: float
     validation_cut_off: date
     drawn: date
-    provenance: list[Source]
+    provenance: list[DatasetDownload]
     location_test_ids: list[int]
     validation_ids: list[int]
 
@@ -71,8 +80,7 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
     Raises BuildError if ``examples`` is missing, or if ``out`` exists and
     ``force`` is false.
     """
-    if not Path(examples).is_file():
-        raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
+    require_examples(examples)
     if Path(out).exists() and not force:
         raise BuildError(f"{out} exists; the split is frozen (--force to redraw)")
     source = f"read_parquet({sql_string(examples)})"
@@ -91,24 +99,19 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
         return sorted(rng.sample(pool, round(share * len(pool))))
 
     location_test = draw(ids("in_study_area"), LOCATION_SHARE)
-    excluded = ", ".join(map(str, location_test)) or "NULL"
     validation = draw(
         ids(f"""count_date < DATE '{CUT_OFF}'
-            AND centreline_intersection_id NOT IN ({excluded})"""),
+            AND centreline_intersection_id NOT IN ({id_list(location_test)})"""),
         VALIDATION_SHARE,
     )
-    [(sources,)] = con.execute(
-        f"SELECT list_sort(list_distinct(flatten(list(DISTINCT provenance)))) "
-        f"FROM {source}"
-    ).fetchall()
-    drawn = Split(
+    split = Split(
         seed=seed,
         location_share=LOCATION_SHARE,
         cut_off=CUT_OFF,
         validation_share=VALIDATION_SHARE,
         validation_cut_off=VALIDATION_CUT_OFF,
         drawn=date.today(),
-        provenance=sources or [],
+        provenance=examples_provenance(examples),
         location_test_ids=location_test,
         validation_ids=validation,
     )
@@ -116,10 +119,42 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
     Path(out).write_text(
         "# The frozen Volume Model split (issue #16): written once by\n"
         "# `traffic-sim split`; see traffic_sim/split.py for the set rules.\n"
-        + yaml.safe_dump(drawn.model_dump(), sort_keys=False),
+        + yaml.safe_dump(split.model_dump(), sort_keys=False),
         encoding="utf-8",
     )
-    return drawn
+    return split
+
+
+def require_examples(examples: Path) -> None:
+    """Raise BuildError if there's no examples table at ``examples``."""
+    if not Path(examples).is_file():
+        raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
+
+
+def examples_provenance_sql(examples: Path) -> str:
+    """A SQL scalar subquery: every source dataset and download date in the
+    examples table's ``provenance`` column, sorted."""
+    return f"""(SELECT list_sort(list_distinct(flatten(list(DISTINCT provenance))))
+        FROM read_parquet({sql_string(examples)}))"""
+
+
+def examples_provenance(examples: Path) -> list[DatasetDownload]:
+    """The examples table's source datasets and download dates, sorted."""
+    [(sources,)] = duckdb.sql(f"SELECT {examples_provenance_sql(examples)}").fetchall()
+    return [DatasetDownload.model_validate(s) for s in sources or []]
+
+
+def provenance_text(sources: list[DatasetDownload]) -> str:
+    """``dataset download_date; ...``, sorted, as examples_dropped.csv writes it."""
+    return "; ".join(
+        f"{s.dataset} {s.download_date}"
+        for s in sorted(sources, key=lambda s: (s.dataset, s.download_date))
+    )
+
+
+def id_list(ids: list[int]) -> str:
+    """``ids`` for a SQL ``IN (...)``; ``NULL`` (matching nothing) if empty."""
+    return ", ".join(map(str, ids)) or "NULL"
 
 
 def load_split(path: Path) -> Split:
@@ -133,24 +168,20 @@ def load_split(path: Path) -> Split:
 
 
 def label_examples(
-    con: duckdb.DuckDBPyConnection, examples: Path, drawn: Split
+    con: duckdb.DuckDBPyConnection, examples: Path, split: Split
 ) -> duckdb.DuckDBPyRelation:
     """The examples table with ``split_set`` and ``never_counted`` appended."""
-
-    def listed(ids: list[int]) -> str:
-        return ", ".join(map(str, ids)) or "NULL"
-
     return con.sql(f"""
-        SELECT *, split_set = 'location_test' AS never_counted FROM (
+        SELECT *, split_set = '{LOCATION_TEST}' AS never_counted FROM (
         SELECT *, CASE
-                WHEN centreline_intersection_id IN ({listed(drawn.location_test_ids)})
-                    THEN 'location_test'
-                WHEN count_date >= DATE '{drawn.cut_off}' AND in_study_area
-                    THEN 'time_test'
-                WHEN count_date >= DATE '{drawn.cut_off}' THEN 'unused'
-                WHEN centreline_intersection_id IN ({listed(drawn.validation_ids)})
-                    OR count_date >= DATE '{drawn.validation_cut_off}'
-                    THEN 'validation'
-                ELSE 'training' END AS split_set
+                WHEN centreline_intersection_id IN ({id_list(split.location_test_ids)})
+                    THEN '{LOCATION_TEST}'
+                WHEN count_date >= DATE '{split.cut_off}' AND in_study_area
+                    THEN '{TIME_TEST}'
+                WHEN count_date >= DATE '{split.cut_off}' THEN '{UNUSED}'
+                WHEN centreline_intersection_id IN ({id_list(split.validation_ids)})
+                    OR count_date >= DATE '{split.validation_cut_off}'
+                    THEN '{VALIDATION}'
+                ELSE '{TRAINING}' END AS split_set
         FROM read_parquet({sql_string(examples)}))
         """)

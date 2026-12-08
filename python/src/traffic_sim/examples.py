@@ -12,6 +12,7 @@ come from today's Centreline (see ``network_features``).
 from __future__ import annotations
 
 import csv
+from datetime import date
 from pathlib import Path
 
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
@@ -48,9 +49,11 @@ PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18
 18:00 (PM peak)."""
 
 # Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
-# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020). The
-# end, 2021-12-31, is Henry's call (2026-12-04), not a legal date.
-PANDEMIC = "h.count_date BETWEEN DATE '2020-03-17' AND DATE '2021-12-31'"
+# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020).
+PANDEMIC_START = date(2020, 3, 17)
+# The column's end, 2021-12-31, is Henry's call (2026-12-04), not a legal date;
+# the Model Config's pandemic_end (model_config.PANDEMIC_END) is later.
+PANDEMIC = f"h.count_date BETWEEN DATE '{PANDEMIC_START}' AND DATE '2021-12-31'"
 """``pandemic_period``: counted while COVID-19 made traffic abnormal."""
 
 ROAD_CLASS_GROUP = """CASE
@@ -85,7 +88,7 @@ signal system. False, not null, where there's no signal."""
 def examples(
     data_dir: Path,
     out_dir: Path,
-    split: Path | None = None,
+    split_file: Path | None = None,
     stations: Path = STATIONS_FILE,
     continuations: Path | None = None,
 ) -> dict[str, int]:
@@ -95,7 +98,7 @@ def examples(
     number of examples written under ``examples``.
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
-    ``split`` is the split file: same-street neighbours never come from its
+    ``split_file`` is the split file: same-street neighbours never come from its
     location test or validation intersections, and there the last volume is
     null, as if never counted. Without one (the split is drawn from the
     examples) the neighbour and last-volume columns are null. Raises BuildError
@@ -128,17 +131,17 @@ def examples(
         # the location test. The lag is kept there: the refit for the test sets
         # learns from validation's counts, and selection blanks it
         # (quantile_lightgbm.blank_history).
-        drawn = load_split(split) if split else None
+        split = load_split(split_file) if split_file else None
         held_out = (
-            set(drawn.location_test_ids + drawn.validation_ids) if drawn else set()
+            set(split.location_test_ids + split.validation_ids) if split else set()
         )
-        allowed = counted - held_out if drawn else set()
-        never_counted = set(drawn.location_test_ids) if drawn else set()
+        allowed = counted - held_out if split else set()
+        never_counted = set(split.location_test_ids) if split else set()
         has_history = (
             "k.centreline_intersection_id NOT IN "
             f"({', '.join(map(str, never_counted))})"
             if never_counted
-            else str(drawn is not None)
+            else str(split is not None)
         )
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
         dropped = []
