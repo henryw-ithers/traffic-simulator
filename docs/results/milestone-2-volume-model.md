@@ -300,6 +300,8 @@ ADR-0011 asks whether bins finer than an hour are worth it. This milestone didn'
 - **The band is too narrow at never-counted intersections.** It holds 75% of location test counts against the 80% it targets (above).
 - **Uncounted hours aren't filled.** Filling the hours a count missed on its own day was left out of milestone 2 (D5 on #13).
 - **Counts measure throughput.** At saturated intersections a count is capped by capacity, not by demand, and the model learns that cap.
+- **Some time test rows have a very recent count.** A time test row's previous count, or its same-street neighbour's count, can be an earlier 2025 count. That's valid point-in-time, since the count came before the row's date, but it's an easier case than the typical one, where the latest count is years old. 12,432 time test rows have a previous count under 18 days old (see the results above).
+- **Two choices await Henry's decisions:** the corridor rule from #20, and the baseline's use of the median as its point prediction.
 
 ## What's next
 
@@ -323,6 +325,19 @@ uv run python scripts/leak_audit.py ../data/examples/examples.parquet configs/li
 uv run python scripts/through_route_check.py
 ```
 
-`traffic-sim split` isn't rerun: the split is frozen in `reference/split.yaml`. Ablation configs run with `train --q50-only`. Runs are logged to the MLflow store in `data/mlflow/`.
+`traffic-sim split` isn't rerun: the split is frozen in `reference/split.yaml`. Ablation configs run with `train --q50-only`. Runs are logged to the MLflow store in `data/mlflow/`. `configs/baseline.yaml` and `configs/lightgbm.yaml` pin the examples' provenance (the 2026-12-04 downloads), so `train` refuses examples built from other downloads.
+
+Some numbers on this page come from output that isn't tracked in git (`data/` is gitignored). To regenerate each, from `python/`:
+
+- **The through-route tables** are `scripts/through_route_check.py`'s output, saved as `data/corridors3.txt` (2026-12-06) and `data/final_corridors.txt` (2026-12-08): `uv run python scripts/through_route_check.py > ../data/final_corridors.txt`.
+- **The leak audit table** is `scripts/leak_audit.py`'s output, saved as `data/final_audit3.log` (2026-12-07): the `leak_audit.py` command above, redirected to that file.
+- **The repeat-count check** (12,432 time test rows with a previous count under 18 days old, and their MAE; the time test MAE without them follows from these and the whole time test's) is a query on the LightGBM predictions table that `train configs/lightgbm.yaml` writes:
+
+  ```bash
+  uv run python -c "import duckdb; print(duckdb.sql('''
+      SELECT count(*) AS n, avg(abs(q50 - volume)) AS mae
+      FROM '../data/lightgbm/predictions.parquet'
+      WHERE test_set = 'time_test' AND years_since_last_count < 18 / 365.25'''))"
+  ```
 
 Contains information licensed under the Open Government Licence - Toronto.
