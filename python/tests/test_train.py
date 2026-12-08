@@ -21,9 +21,10 @@ import pytest
 import yaml
 
 from traffic_sim.cli import main
+from traffic_sim.model_config import load_model_config
 from traffic_sim.raw import BuildError
 from traffic_sim.split import Split
-from traffic_sim.train import load_model_config, train
+from traffic_sim.train import train
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 FEATURES = [

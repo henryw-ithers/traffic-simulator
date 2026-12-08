@@ -31,11 +31,11 @@ from traffic_sim.split import label_examples, load_split
 
 def main(examples: Path, config_path: Path) -> int:
     config = load_model_config(config_path)
-    drawn = load_split(config.split)
+    split = load_split(config.split)
     con = duckdb.connect()
-    label_examples(con, examples, drawn).create_view("examples")
-    held_out = ", ".join(map(str, drawn.location_test_ids + drawn.validation_ids))
-    location_test = ", ".join(map(str, drawn.location_test_ids))
+    label_examples(con, examples, split).create_view("examples")
+    held_out = ", ".join(map(str, split.location_test_ids + split.validation_ids))
+    location_test = ", ".join(map(str, split.location_test_ids))
     counts = {
         "(a) neighbour source on or after the example date": """
             street_neighbour_volume IS NOT NULL
@@ -72,13 +72,13 @@ def main(examples: Path, config_path: Path) -> int:
     frame = con.sql(f"""SELECT split_set, never_counted,
             centreline_intersection_id AS intersection, {", ".join(history)}
         FROM examples WHERE split_set <> 'unused'""").df()
-    at_validation = frame.intersection.isin(drawn.validation_ids)
+    at_validation = frame.intersection.isin(split.validation_ids)
     location_test = frame.split_set == "location_test"
     train = frame.split_set == "training"
     fit_sets = train | (frame.split_set == "validation")
     stages = {
         # Selection predicts validation: its intersections must look unseen.
-        "selection": (set(drawn.validation_ids), train, {
+        "selection": (set(split.validation_ids), train, {
             "location test": (location_test, True),
             "validation intersection": (at_validation, True),
             # Rehearses the time test, which keeps history.

@@ -19,12 +19,10 @@ import mlflow
 
 from traffic_sim.evaluate import evaluate
 from traffic_sim.historical_average import historical_average
-from traffic_sim.model_config import ModelConfig, load_model_config
+from traffic_sim.model_config import load_model_config
 from traffic_sim.quantile_lightgbm import quantile_lightgbm
 from traffic_sim.raw import BuildError
 from traffic_sim.staging import sql_string
-
-__all__ = ["ModelConfig", "load_model_config", "train"]
 
 EXPERIMENT = "volume-model"  # MLflow's word; not a GLOSSARY Experiment
 METRICS = ["n", "mae", "geh_under_5_share", "band_coverage"]

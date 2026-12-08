@@ -79,9 +79,9 @@ def historical_average(
     """
     if not Path(examples).is_file():
         raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
-    drawn = load_split(split_file)
+    split = load_split(split_file)
     con = duckdb.connect()
-    label_examples(con, examples, drawn).create_view("labelled")
+    label_examples(con, examples, split).create_view("labelled")
     stats = {
         # least/greatest only undo floating-point interpolation noise (equal
         # values can give a 10th percentile a hair above the median)
@@ -122,7 +122,7 @@ def historical_average(
                 WHERE split_set IN ('training', 'validation')
             ),
             history_before_cut_off AS (
-                SELECT * FROM history WHERE count_date < DATE '{drawn.cut_off}'
+                SELECT * FROM history WHERE count_date < DATE '{split.cut_off}'
                     {pandemic if exclude_pandemic_period else ""}
             ),
             {", ".join(f"{name} AS ({sql})" for name, sql in stats.items())}

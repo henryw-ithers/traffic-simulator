@@ -80,10 +80,10 @@ def quantile_lightgbm(
     """
     if not Path(examples).is_file():
         raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
-    drawn = load_split(config.split)
-    validation_ids = set(drawn.validation_ids)
+    split = load_split(config.split)
+    validation_ids = set(split.validation_ids)
     con = duckdb.connect()
-    label_examples(con, examples, drawn).create_view("examples")
+    label_examples(con, examples, split).create_view("examples")
     con.execute("""CREATE TABLE labelled AS
         SELECT row_number() OVER () AS row_id, * FROM examples""")
     present = set(con.table("labelled").columns)
@@ -96,7 +96,7 @@ def quantile_lightgbm(
         FROM labelled WHERE split_set <> 'unused' ORDER BY row_id""").df()
 
     fit_sets = frame.split_set.isin(["training", "validation"])
-    if (frame.count_date[fit_sets] >= pd.Timestamp(drawn.cut_off)).any():
+    if (frame.count_date[fit_sets] >= pd.Timestamp(split.cut_off)).any():
         raise BuildError("a training or validation example is on or after the cut-off")
     train, valid = frame.split_set == "training", frame.split_set == "validation"
     test = ~fit_sets & (not q50_only)

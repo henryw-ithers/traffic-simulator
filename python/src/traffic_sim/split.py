@@ -42,7 +42,9 @@ VALIDATION_SHARE = 0.10
 VALIDATION_CUT_OFF = date(2024, 1, 1)
 
 
-class Source(BaseModel):
+class DatasetDownload(BaseModel):
+    """One source dataset of the examples and the day it was downloaded."""
+
     model_config = ConfigDict(extra="forbid")
 
     dataset: str
@@ -60,7 +62,7 @@ class Split(BaseModel):
     validation_share: float
     validation_cut_off: date
     drawn: date
-    provenance: list[Source]
+    provenance: list[DatasetDownload]
     location_test_ids: list[int]
     validation_ids: list[int]
 
@@ -101,7 +103,7 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
         f"SELECT list_sort(list_distinct(flatten(list(DISTINCT provenance)))) "
         f"FROM {source}"
     ).fetchall()
-    drawn = Split(
+    split = Split(
         seed=seed,
         location_share=LOCATION_SHARE,
         cut_off=CUT_OFF,
@@ -116,10 +118,10 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
     Path(out).write_text(
         "# The frozen Volume Model split (issue #16): written once by\n"
         "# `traffic-sim split`; see traffic_sim/split.py for the set rules.\n"
-        + yaml.safe_dump(drawn.model_dump(), sort_keys=False),
+        + yaml.safe_dump(split.model_dump(), sort_keys=False),
         encoding="utf-8",
     )
-    return drawn
+    return split
 
 
 def load_split(path: Path) -> Split:
@@ -133,7 +135,7 @@ def load_split(path: Path) -> Split:
 
 
 def label_examples(
-    con: duckdb.DuckDBPyConnection, examples: Path, drawn: Split
+    con: duckdb.DuckDBPyConnection, examples: Path, split: Split
 ) -> duckdb.DuckDBPyRelation:
     """The examples table with ``split_set`` and ``never_counted`` appended."""
 
@@ -143,13 +145,13 @@ def label_examples(
     return con.sql(f"""
         SELECT *, split_set = 'location_test' AS never_counted FROM (
         SELECT *, CASE
-                WHEN centreline_intersection_id IN ({listed(drawn.location_test_ids)})
+                WHEN centreline_intersection_id IN ({listed(split.location_test_ids)})
                     THEN 'location_test'
-                WHEN count_date >= DATE '{drawn.cut_off}' AND in_study_area
+                WHEN count_date >= DATE '{split.cut_off}' AND in_study_area
                     THEN 'time_test'
-                WHEN count_date >= DATE '{drawn.cut_off}' THEN 'unused'
-                WHEN centreline_intersection_id IN ({listed(drawn.validation_ids)})
-                    OR count_date >= DATE '{drawn.validation_cut_off}'
+                WHEN count_date >= DATE '{split.cut_off}' THEN 'unused'
+                WHEN centreline_intersection_id IN ({listed(split.validation_ids)})
+                    OR count_date >= DATE '{split.validation_cut_off}'
                     THEN 'validation'
                 ELSE 'training' END AS split_set
         FROM read_parquet({sql_string(examples)}))
