@@ -197,6 +197,7 @@ def test_committed_configs_are_valid(name: str) -> None:
     config = load_model_config(CONFIGS / f"{name}.yaml")
     assert config.name == name
     assert config.split.is_file()
+    assert config.provenance  # pinned to the final runs' examples
 
 
 def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
