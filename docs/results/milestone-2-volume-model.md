@@ -303,7 +303,7 @@ ADR-0011 asks whether bins finer than an hour are worth it. This milestone didn'
 - **Uncounted hours aren't filled.** Filling the hours a count missed on its own day was left out of milestone 2 (D5 on #13).
 - **Counts measure throughput.** At saturated intersections a count is capped by capacity, not by demand, and the model learns that cap.
 - **Some time test rows have a very recent count.** A time test row's previous count, or its same-street neighbour's count, can be an earlier 2025 count. That's valid point-in-time, since the count came before the row's date, but it's an easier case than the typical one, where the latest count is years old. 12,432 time test rows have a previous count under 18 days old (see the results above).
-- **The corridor rule from #20 awaits Henry's decision.**
+- **The kept network measures fail part of #20's corridor rule.** #20 said a measure that ranks Henry's corridors low is wrong, whatever its validation score. Through-route length ranks Spadina, Avenue/University and Dupont/Dundas W low among major arterials, and distance betweenness ranks King/Roncesvalles and Avenue/University low. Henry kept both anyway (2026-12-08): the rule was there to catch measures that score well by luck, and these held their gain on the location test. Part 2's turn graph (#32), with per-direction routes and travel-time betweenness, is meant to fix these misses, and the corridor check reruns there.
 
 ## What's next
 
