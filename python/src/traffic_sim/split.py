@@ -11,13 +11,25 @@ gets one ``split_set``, checked in this order:
 2. ``time_test``: on or after ``cut_off``, in the Study Area.
 3. ``unused``: on or after ``cut_off``, outside the Study Area. Evaluation is
    Study Area only, and training stays strictly before the cut-off.
-4. ``validation``: before ``cut_off`` and either at a validation intersection
-   (a seeded random ``validation_share`` of the remaining intersections,
-   citywide, with an example before the cut-off) or on or after
-   ``validation_cut_off`` (the last year before the cut-off). The two halves
-   rehearse the two test sets' jobs, a never-seen intersection and the next
-   year, inside training data, so tuning never touches the test sets.
-5. ``training``: everything else.
+4. ``validation`` at a validation intersection (a seeded random
+   ``validation_share`` of the remaining intersections, citywide, with an
+   example before the cut-off): every example before ``cut_off``.
+5. ``confirmation``: before ``cut_off`` at a Confirmation Set intersection
+   (issue #27), if the split file has one.
+6. ``validation`` on or after ``validation_cut_off`` (the last year before the
+   cut-off). Validation's two halves rehearse the two test sets' jobs, a
+   never-seen intersection and the next year, inside training data, so tuning
+   never touches the test sets.
+7. ``training``: everything else.
+
+The Confirmation Set is added later, to an existing split file, by
+``add_confirmation_set``: a seeded random ``CONFIRMATION_SHARE`` of the
+intersections, citywide, with an example before the cut-off that are in
+neither the location test nor validation. Every example there before the
+cut-off is kept out of every fit and comparison, so the chosen feature set can
+be confirmed once on intersections no decision touched. Its 2024 examples
+leave validation's next-year half; the location and time test sets are
+unchanged.
 
 ``never_counted`` is true for location test rows: the model never saw a count
 at that intersection.
@@ -40,6 +52,7 @@ LOCATION_SHARE = 0.25  # D1 on #13
 CUT_OFF = date(2025, 1, 1)  # D2 on #13
 VALIDATION_SHARE = 0.10
 VALIDATION_CUT_OFF = date(2024, 1, 1)
+CONFIRMATION_SHARE = 0.10  # #25, user story 6
 
 
 class Source(BaseModel):
@@ -47,6 +60,17 @@ class Source(BaseModel):
 
     dataset: str
     download_date: date
+
+
+class Confirmation(BaseModel):
+    """The Confirmation Set, drawn after the rest of the split (issue #27)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seed: int
+    share: float
+    drawn: date
+    ids: list[int]
 
 
 class Split(BaseModel):
@@ -63,6 +87,7 @@ class Split(BaseModel):
     provenance: list[Source]
     location_test_ids: list[int]
     validation_ids: list[int]
+    confirmation: Confirmation | None = None
 
 
 def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split:
@@ -122,6 +147,44 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
     return drawn
 
 
+def add_confirmation_set(examples: Path, path: Path, *, seed: int) -> Split:
+    """Draw the Confirmation Set with ``seed`` and append it to the split file
+    at ``path``, leaving the file's existing bytes as they are.
+
+    Raises BuildError if ``examples`` or the split file is missing, or if the
+    split file already has a Confirmation Set.
+    """
+    drawn = load_split(path)
+    if drawn.confirmation is not None:
+        raise BuildError(f"{path} already has a Confirmation Set; it is frozen")
+    if not Path(examples).is_file():
+        raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
+    held_out = ", ".join(map(str, drawn.location_test_ids + drawn.validation_ids))
+    pool = [row[0] for row in duckdb.sql(f"""SELECT DISTINCT centreline_intersection_id
+            FROM read_parquet({sql_string(examples)})
+            WHERE count_date < DATE '{drawn.cut_off}'
+                AND centreline_intersection_id NOT IN ({held_out or "NULL"})
+            ORDER BY 1""").fetchall()]
+    confirmation = Confirmation(
+        seed=seed,
+        share=CONFIRMATION_SHARE,
+        drawn=date.today(),
+        ids=sorted(
+            random.Random(seed).sample(pool, round(CONFIRMATION_SHARE * len(pool)))
+        ),
+    )
+    with Path(path).open("a", encoding="utf-8") as file:
+        file.write(
+            "# The Confirmation Set (issue #27): appended by `traffic-sim split\n"
+            "# --confirmation-seed`, before any part 2 comparison; the lines\n"
+            "# above are unchanged.\n"
+            + yaml.safe_dump(
+                {"confirmation": confirmation.model_dump()}, sort_keys=False
+            )
+        )
+    return drawn.model_copy(update={"confirmation": confirmation})
+
+
 def load_split(path: Path) -> Split:
     """Read and validate a split file; raise BuildError if missing or invalid."""
     if not Path(path).is_file():
@@ -140,6 +203,7 @@ def label_examples(
     def listed(ids: list[int]) -> str:
         return ", ".join(map(str, ids)) or "NULL"
 
+    confirmation = drawn.confirmation.ids if drawn.confirmation else []
     return con.sql(f"""
         SELECT *, split_set = 'location_test' AS never_counted FROM (
         SELECT *, CASE
@@ -149,7 +213,10 @@ def label_examples(
                     THEN 'time_test'
                 WHEN count_date >= DATE '{drawn.cut_off}' THEN 'unused'
                 WHEN centreline_intersection_id IN ({listed(drawn.validation_ids)})
-                    OR count_date >= DATE '{drawn.validation_cut_off}'
+                    THEN 'validation'
+                WHEN centreline_intersection_id IN ({listed(confirmation)})
+                    THEN 'confirmation'
+                WHEN count_date >= DATE '{drawn.validation_cut_off}'
                     THEN 'validation'
                 ELSE 'training' END AS split_set
         FROM read_parquet({sql_string(examples)}))

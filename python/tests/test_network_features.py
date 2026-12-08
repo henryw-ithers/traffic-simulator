@@ -124,13 +124,19 @@ STATIONS = f"""line,station,longitude,latitude,opened,closed
 
 
 def split_file(
-    path: Path, location_test_ids: list[int], validation_ids: list[int]
+    path: Path,
+    location_test_ids: list[int],
+    validation_ids: list[int],
+    confirmation_ids: list[int] | None = None,
 ) -> Path:
+    confirmation = {"confirmation": {"seed": 2, "share": 0.1,
+        "drawn": "2026-12-08", "ids": confirmation_ids}}  # fmt: skip
     path.write_text(yaml.safe_dump({
         "seed": 1, "location_share": 0.25, "cut_off": "2025-01-01",
         "validation_share": 0.1, "validation_cut_off": "2024-01-01",
         "drawn": "2026-12-05", "provenance": [],
         "location_test_ids": location_test_ids, "validation_ids": validation_ids,
+        **(confirmation if confirmation_ids else {}),
     }))  # fmt: skip
     return path
 
@@ -138,7 +144,8 @@ def split_file(
 @pytest.fixture(scope="module")
 def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build once; run examples with N3 in the location test set (``n3_test``),
-    in validation (``n3_validation``) and in neither (``n3_free``)."""
+    in validation (``n3_validation``), in the Confirmation Set
+    (``n3_confirmation``) and in none (``n3_free``)."""
     tmp_path = tmp_path_factory.mktemp("network")
     study_area = tmp_path / "study_area.geojson"
     study_area.write_text(json.dumps(STUDY_AREA))
@@ -153,9 +160,16 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
     stations = tmp_path / "stations.csv"
     stations.write_text(STATIONS)
-    runs = [("n3_test", [N3], []), ("n3_validation", [], [N3]), ("n3_free", [], [])]
-    for name, test_ids, validation_ids in runs:
-        split = split_file(tmp_path / f"{name}.yaml", test_ids, validation_ids)
+    runs = [
+        ("n3_test", [N3], [], []),
+        ("n3_validation", [], [N3], []),
+        ("n3_confirmation", [], [], [N3]),
+        ("n3_free", [], [], []),
+    ]
+    for name, test_ids, validation_ids, confirmation_ids in runs:
+        split = split_file(
+            tmp_path / f"{name}.yaml", test_ids, validation_ids, confirmation_ids
+        )
         examples(data_dir, tmp_path / name, split, stations)
     # Fork Rd forced to carry on as Main St (north) at M1.
     forced = tmp_path / "continuations.yaml"
@@ -196,12 +210,13 @@ def test_neighbour_volume_is_the_latest_earlier_count_up_the_street(
     assert feature(made, "n3_test", 3, "N", "street_neighbour_volume") is None
 
 
-def test_neighbour_never_reads_a_location_test_or_validation_intersection(
+def test_neighbour_never_reads_a_held_out_or_confirmation_intersection(
     made: Path,
 ) -> None:
     assert feature(made, "n3_free", 2, "N", "street_neighbour_volume") == 20
     assert feature(made, "n3_test", 2, "N", "street_neighbour_volume") is None
     assert feature(made, "n3_validation", 2, "N", "street_neighbour_volume") is None
+    assert feature(made, "n3_confirmation", 2, "N", "street_neighbour_volume") is None
 
 
 def test_neighbours_follow_the_street_name(made: Path) -> None:

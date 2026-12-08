@@ -4,8 +4,9 @@ quantile in the Model Config's band, objective ``quantile``.
 Select, then refit, like the baseline: each quantile's model trains on
 ``label_examples``'s ``training`` set with early stopping on ``validation`` and
 predicts validation; a refit on training and validation, for the best iteration
-count, predicts the location and time test sets. Test set and ``unused`` rows
-never reach a fit. Text features are LightGBM categoricals over the values in
+count, predicts the location and time test sets. Test set, ``unused`` and
+``confirmation`` rows never reach a fit, and Confirmation Set rows are never
+predicted (issue #27). Text features are LightGBM categoricals over the values in
 training and validation. At location test intersections the
 ``HISTORY_COLUMNS`` (``years_since_last_count`` and the lag) are blanked: they
 must look never counted. In selection they are blanked at validation
@@ -93,7 +94,8 @@ def quantile_lightgbm(
     columns = ", ".join(dict.fromkeys(needed))
     frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
             centreline_intersection_id AS intersection, {columns}
-        FROM labelled WHERE split_set <> 'unused' ORDER BY row_id""").df()
+        FROM labelled WHERE split_set NOT IN ('unused', 'confirmation')
+        ORDER BY row_id""").df()
 
     fit_sets = frame.split_set.isin(["training", "validation"])
     if (frame.count_date[fit_sets] >= pd.Timestamp(drawn.cut_off)).any():

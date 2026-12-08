@@ -17,18 +17,41 @@ from pathlib import Path
 import duckdb
 import mlflow
 
-from traffic_sim.evaluate import evaluate
+from traffic_sim.evaluate import GEH_UNDER_5, evaluate
 from traffic_sim.historical_average import historical_average
 from traffic_sim.model_config import ModelConfig, load_model_config
 from traffic_sim.quantile_lightgbm import quantile_lightgbm
 from traffic_sim.raw import BuildError
+from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
 
 __all__ = ["ModelConfig", "load_model_config", "train"]
 
 EXPERIMENT = "volume-model"  # MLflow's word; not a GLOSSARY Experiment
 METRICS = ["n", "mae", "geh_under_5_share", "band_coverage"]
-Q50_ONLY_METRICS = {"validation_n", "validation_mae"}
+Q50_ONLY_METRICS = {
+    f"validation{half}_{name}"
+    for half in ("", "_unseen", "_next_year")
+    for name in ("n", "mae", "geh_under_5_share")
+}
+"""Validation overall and its two halves (``validation_halves``)."""
+
+
+def validation_halves(predictions: Path, validation_ids: list[int]) -> dict:
+    """Validation's n, MAE and GEH share at its unseen intersections
+    (``validation_unseen_*``) and on its next-year rows elsewhere
+    (``validation_next_year_*``); empty if there are no validation rows."""
+    rows = duckdb.sql(f"""
+        SELECT centreline_intersection_id IN ({", ".join(map(str, validation_ids))
+                                               or "NULL"}) AS unseen,
+            count(*), avg(abs(q50 - volume)), avg(({GEH_UNDER_5})::INTEGER)
+        FROM read_parquet({sql_string(predictions)})
+        WHERE test_set = 'validation' GROUP BY ALL""").fetchall()
+    return {
+        f"validation_{'unseen' if unseen else 'next_year'}_{name}": value
+        for unseen, *values in rows
+        for name, value in zip(["n", "mae", "geh_under_5_share"], values, strict=True)
+    }
 
 
 def train(
@@ -84,6 +107,7 @@ def train(
         for test_set, *values in rows.fetchall()
         for name, value in zip(METRICS, values, strict=True)
     }
+    metrics |= validation_halves(predictions, load_split(config.split).validation_ids)
 
     if q50_only:
         metrics = {k: v for k, v in metrics.items() if k in Q50_ONLY_METRICS}

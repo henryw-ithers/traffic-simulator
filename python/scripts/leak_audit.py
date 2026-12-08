@@ -3,7 +3,7 @@
 (a) No ``street_neighbour_volume`` or ``last_volume`` comes from a count dated
     on or after the example's date.
 (b) None comes from a location test intersection, and no neighbour from a
-    validation intersection (the lag's source is the example's own
+    validation or Confirmation Set intersection (the lag's source is the example's own
     intersection, so it must be null at location test intersections; at
     validation intersections selection blanks it, checked in (c)).
 (c) At predict time, through ``quantile_lightgbm.blank_history``: in
@@ -34,7 +34,10 @@ def main(examples: Path, config_path: Path) -> int:
     drawn = load_split(config.split)
     con = duckdb.connect()
     label_examples(con, examples, drawn).create_view("examples")
-    held_out = ", ".join(map(str, drawn.location_test_ids + drawn.validation_ids))
+    confirmation = drawn.confirmation.ids if drawn.confirmation else []
+    held_out = ", ".join(
+        map(str, drawn.location_test_ids + drawn.validation_ids + confirmation)
+    )
     location_test = ", ".join(map(str, drawn.location_test_ids))
     counts = {
         "(a) neighbour source on or after the example date": """
@@ -47,7 +50,7 @@ def main(examples: Path, config_path: Path) -> int:
             last_volume IS NOT NULL AND NOT last_volume_count_date < count_date""",
         "(a) lag value without a source date": """
             last_volume IS NOT NULL AND last_volume_count_date IS NULL""",
-        "(b) neighbour at a location test or validation intersection": f"""
+        "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",
         "(b) lag at a location test intersection": f"""
@@ -71,7 +74,7 @@ def main(examples: Path, config_path: Path) -> int:
     history = [c for c in HISTORY_COLUMNS if c in config.features]
     frame = con.sql(f"""SELECT split_set, never_counted,
             centreline_intersection_id AS intersection, {", ".join(history)}
-        FROM examples WHERE split_set <> 'unused'""").df()
+        FROM examples WHERE split_set NOT IN ('unused', 'confirmation')""").df()
     at_validation = frame.intersection.isin(drawn.validation_ids)
     location_test = frame.split_set == "location_test"
     train = frame.split_set == "training"

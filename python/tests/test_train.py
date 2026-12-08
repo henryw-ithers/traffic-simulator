@@ -360,6 +360,61 @@ def test_q50_only_scores_validation_alone_and_logs_its_mae(run_dir: Path) -> Non
     assert np.isclose(preds.q50, full.q50).mean() > 0.8
     run = mlflow.get_run(run_id)
     assert run.data.tags["q50_only"] == "true"
-    assert set(run.data.metrics) == {
-        "validation_n", "validation_mae", "training_seconds",
-    }  # fmt: skip
+    halves = [f"validation{half}_{name}" for half in ("", "_unseen", "_next_year")
+              for name in ("n", "mae", "geh_under_5_share")]  # fmt: skip
+    assert set(run.data.metrics) == {*halves, "training_seconds"}
+    # Unseen: intersection 3, 2018 to 2024; next year: 2024 at the nine others
+    # (11 and 12 too: validation is citywide). 12 rows per count.
+    assert run.data.metrics["validation_unseen_n"] == 7 * 12
+    assert run.data.metrics["validation_next_year_n"] == 9 * 12
+    unseen = preds.centreline_intersection_id == 3
+    error = (preds.q50 - preds.volume).abs()
+    assert np.isclose(run.data.metrics["validation_unseen_mae"], error[unseen].mean())
+    assert np.isclose(
+        run.data.metrics["validation_next_year_mae"], error[~unseen].mean()
+    )
+    m, c = preds.q50.clip(lower=0), preds.volume
+    geh_ok = (np.sqrt(2 * (m - c) ** 2 / (m + c)) < 5)[~unseen]
+    assert np.isclose(
+        run.data.metrics["validation_next_year_geh_under_5_share"], geh_ok.mean()
+    )
+
+
+# --- Confirmation Set (issue #27) ------------------------------------------
+
+AT_CONFIRMATION = "centreline_intersection_id = 4 AND count_date < DATE '2025-01-01'"
+
+
+def set_confirmation_volume(run_dir: Path, value: int) -> None:
+    duckdb.connect().execute(f"""COPY (
+        SELECT * REPLACE (CASE WHEN {AT_CONFIRMATION} THEN {value}
+            ELSE volume END AS volume)
+        FROM '{run_dir / "examples.parquet"}') TO '{run_dir / "changed.parquet"}'
+        (FORMAT parquet)""")
+    (run_dir / "changed.parquet").replace(run_dir / "examples.parquet")
+
+
+@pytest.mark.parametrize("q50_only", [False, True])
+def test_no_confirmation_set_row_reaches_any_fit_or_early_stopping(
+    run_dir: Path, q50_only: bool
+) -> None:
+    drawn = SPLIT.model_copy(
+        update={"confirmation": {"seed": 5, "share": 0.1,
+                                 "drawn": date(2026, 12, 8), "ids": [4]}}
+    )  # fmt: skip
+    (run_dir / "split.yaml").write_text(drawn.model_dump_json())
+    config = write_config(run_dir / "c.yaml")
+    runs = []
+    for value in (0, 100_000):
+        set_confirmation_volume(run_dir, value)
+        out = run_dir / str(value)
+        train(config, run_dir / "examples.parquet", out, run_dir / "mlflow", q50_only)
+        runs.append(read(out / "predictions.parquet"))
+    zeros, huge = runs
+    assert "confirmation" not in set(zeros.test_set)
+    at_4 = zeros.centreline_intersection_id == 4
+    # only intersection 4's time test rows are predicted there (full run)
+    assert set(zeros.test_set[at_4]) == (set() if q50_only else {"time_test"})
+    pd.testing.assert_frame_equal(
+        zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
+    )
