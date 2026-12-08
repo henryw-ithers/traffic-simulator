@@ -32,7 +32,7 @@ NOT_FEATURES = {
 """Example columns that are labels, identifiers or split bookkeeping."""
 
 # Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
-# were 0.83 to 0.89 of 2017-19 levels through 2023). The examples'
+# were 0.82 to 0.91 of 2017-19 levels from 2020 to 2023). The examples'
 # pandemic_period column still ends 2021-12-31.
 PANDEMIC_END = date(2022, 12, 31)
 

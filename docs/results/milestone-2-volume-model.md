@@ -45,7 +45,7 @@ Intersection IDs and dates are left out, so the model has to generalize from wha
 
 ### The pandemic period
 
-Traffic during COVID-19 was abnormally low, and the counts from those years would pull predictions down. The period starts on 2020-03-17, Ontario's emergency declaration. Henry set its end at 2021-12-31 on 2026-12-04, then moved it to **2022-12-31 on 2026-12-07**: matched repeat counts were still 0.83 to 0.89 of their 2017 to 2019 levels, and ablations ending in 2022 and in 2023 differed only slightly (table below).
+Traffic during COVID-19 was abnormally low, and the counts from those years would pull predictions down. The period starts on 2020-03-17, Ontario's emergency declaration. Henry set its end at 2021-12-31 on 2026-12-04, then moved it to **2022-12-31 on 2026-12-07**: matched repeat counts were still 0.82 to 0.91 of their 2017 to 2019 levels from 2020 to 2023, and 0.88 to 0.95 in 2024, and ablations ending in 2022 and in 2023 differed only slightly (table below).
 
 Three treatments were compared on validation (2026-12-05, with the period ending 2021-12-31): a `pandemic_period` flag as a feature, halving the weight of pandemic examples in training, and both. Halving the weight won, so in the final model the 247,992 training examples from 2020-03-17 to 2022-12-31 count half. The baseline leaves pandemic counts out of its history altogether.
 
