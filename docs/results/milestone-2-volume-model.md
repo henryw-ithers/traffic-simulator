@@ -342,4 +342,26 @@ Some numbers on this page come from output that isn't tracked in git (`data/` is
       WHERE test_set = 'time_test' AND years_since_last_count < 18 / 365.25'''))"
   ```
 
+- **The pandemic recovery ratios** (matched repeat counts against 2017 to 2019, in "The pandemic period") came from a query Henry ran on the examples table on 2026-12-06. It reads only rows outside the Study Area and before 2025, so no test row. For each intersection, approach, movement and hour, the reference is the median volume over 2017 to 2019, kept where it's at least 20. For each year from 2019 and each half (H1 is January to June), it reports the median of volume divided by that reference, and how many intersections matched. Each cell rests on few intersections (18 to 158), so read the ratios as rough:
+
+  ```bash
+  uv run python -c "import duckdb; print(duckdb.sql('''
+      WITH e AS (
+          SELECT * FROM '../data/examples/examples.parquet'
+          WHERE NOT in_study_area AND count_date < DATE '2025-01-01'
+      ),
+      reference AS (
+          SELECT centreline_intersection_id, approach, movement, hour,
+              median(volume) AS reference
+          FROM e WHERE year BETWEEN 2017 AND 2019
+          GROUP BY ALL HAVING median(volume) >= 20
+      )
+      SELECT year, CASE WHEN month <= 6 THEN 'H1' ELSE 'H2' END AS half,
+          median(volume / reference) AS ratio,
+          count(DISTINCT centreline_intersection_id) AS intersections
+      FROM e JOIN reference USING (centreline_intersection_id, approach, movement, hour)
+      WHERE year >= 2019
+      GROUP BY ALL ORDER BY ALL'''))"
+  ```
+
 Contains information licensed under the Open Government Licence - Toronto.
