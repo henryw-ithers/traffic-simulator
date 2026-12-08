@@ -14,7 +14,7 @@ The second question is answered in simulation. The project uses [SUMO](https://e
 | Milestone | What it produces | Status |
 |---|---|---|
 | 1. Data pipeline | Turning Movement Counts, Centreline, signal locations and timing for the Study Area, in DuckDB and Parquet, with a coverage map | Done: [write-up](docs/results/milestone-1-data-pipeline.md) |
-| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Not started |
+| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Done: [write-up](docs/results/milestone-2-volume-model.md) |
 | 3. Simulation Area | A calibrated SUMO model of 4 to 8 signals, using the City's real timing | Not started |
 | 4. Learned Controller | An RL controller compared with the City's timing on Vehicle Delay | Not started |
 | 5. Sensing Levels | How much of that improvement survives with only the sensors Toronto's signals actually have | Not started |
@@ -26,6 +26,10 @@ Each finished milestone gets a short write-up in `docs/results/` with its charts
 **680 of 989 Study Area signals have a TMC under their current layout and run on TransSuite.** 631 of them rely on an assumed layout: no recorded layout history, and a recent count. These numbers are for the Study Area as extended on 2026-12-04. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-1-data-pipeline.md), which reports the original Study Area.
 
 ![Study Area coverage map](docs/results/milestone-1-coverage-map.png)
+
+### Milestone 2 result
+
+**At signalized Study Area intersections it never saw, in weekday peak hours, the LightGBM Volume Model's median prediction is off by 89 vehicles per hour on average, against 153 for a historical-average baseline.** Predicting counts from 2025 onward at intersections it did see, it's off by 42 against the baseline's 71 on the same slice. Its 10th to 90th percentile band holds 75% of counts at never-seen intersections and 81% of the later counts, against the 80% it targets. Both test sets were scored once, after every choice was made on validation. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-2-volume-model.md).
 
 ## How it works
 
@@ -111,7 +115,7 @@ An in-house simulation kernel validated against SUMO, deep-learning volume model
 
 ## Data licences
 
-Contains information licensed under the Open Government Licence – Toronto. Map data © OpenStreetMap contributors, under the ODbL.
+Contains information licensed under the Open Government Licence - Toronto. Map data © OpenStreetMap contributors, under the ODbL.
 
 ## License
 

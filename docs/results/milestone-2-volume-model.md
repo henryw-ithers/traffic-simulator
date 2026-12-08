@@ -1,14 +1,12 @@
 # Milestone 2: Volume Model
 
-> **DRAFT.** Test set numbers are placeholders of the form `{{FINAL: ...}}`. They are filled in from the final tracked run of [`python/configs/lightgbm.yaml`](../../python/configs/lightgbm.yaml) and [`python/configs/baseline.yaml`](../../python/configs/baseline.yaml). Every other number on this page comes from a run already logged in the local MLflow store, or from the logs named beside it.
-
-**Data downloaded:** 2026-12-04. **Produced by:** `traffic-sim examples`, `split`, `train` and `evaluate` (issues [#13](https://github.com/henryw-ithers/traffic-simulator/issues/13) to [#20](https://github.com/henryw-ithers/traffic-simulator/issues/20)). **Final runs:** {{FINAL: MLflow run IDs, LightGBM and baseline}}.
+**Data downloaded:** 2026-12-04. **Produced by:** `traffic-sim examples`, `split`, `train` and `evaluate` (issues [#13](https://github.com/henryw-ithers/traffic-simulator/issues/13) to [#20](https://github.com/henryw-ithers/traffic-simulator/issues/20)). **Final runs:** [`configs/lightgbm.yaml`](../../python/configs/lightgbm.yaml) as MLflow run `2b6d288554824f119e4184e6b2599860` and [`configs/baseline.yaml`](../../python/configs/baseline.yaml) as `828d27c89e564e468b14d4322a04f512`, in the local store `data/mlflow/`; every number on this page comes from those runs or from the logs named beside it.
 
 ## Headline
 
-**On the headline slice (signalized Study Area intersections, weekday peak hours), the LightGBM Volume Model's median prediction is off by {{FINAL: location test headline MAE, LightGBM}} vehicles per hour on average at intersections it never saw, against {{FINAL: location test headline MAE, baseline}} for the historical-average baseline.**
+**On the headline slice (signalized Study Area intersections, weekday peak hours), the LightGBM Volume Model's median prediction is off by 89.37 vehicles per hour on average at intersections it never saw, against 152.95 for the historical-average baseline.**
 
-On the time test set (counts from 2025 onward at intersections it trained on), the headline slice MAE is {{FINAL: time test headline MAE, LightGBM}} against the baseline's {{FINAL: time test headline MAE, baseline}}. The 10th to 90th percentile band holds {{FINAL: location test band coverage, LightGBM}} of location test counts and {{FINAL: time test band coverage, LightGBM}} of time test counts; a well-calibrated band would hold 80%.
+On the time test set (counts from 2025 onward at intersections it trained on), the headline slice MAE is 42.44 against the baseline's 70.92. The 10th to 90th percentile band holds 75% of location test counts and 81% of time test counts; a well-calibrated band would hold 80%.
 
 ## The question
 
@@ -123,9 +121,11 @@ An ablation adds one feature group at a time and keeps it only if validation err
 | 3 | kept + previous count, mask 0.40 | | 55.34 | 64.45 | 44.79 | 1,172 |
 | 4 | kept groups | 0.1, 8,000 | 55.12 | 61.64 | 47.56 | 5,775 |
 | 4 | kept + previous count, mask 0.25 | | **54.23** | 62.93 | **44.16** | 3,776 |
-| | Final: kept + previous count, mask 0.25, pandemic to 2022 | 0.1, 8,000 | {{FINAL: validation q50 MAE, all}} | {{FINAL: validation q50 MAE, unseen}} | {{FINAL: validation q50 MAE, 2024}} | {{FINAL: best iterations q10 / q50 / q90}} |
+| | Final: kept + previous count, mask 0.25, pandemic to 2022 | 0.1, 8,000 | 55.45 | 64.33 | 45.17 | 104 / 1,233 / 935 |
 
 *Unseen* is validation rows at the 508 validation intersections; *2024* is validation rows at training intersections. Each round's Model Configs are in [`python/configs/ablation/`](../../python/configs/ablation/), and the runs in `data/ablation20.log` (round 1), `data/phase3.log` (round 2), `data/phase4.log` (round 3) and `data/phase5.log` (round 4). Rounds 1 to 4 ran with the pandemic period ending 2021-12-31, the default at the time. Between rounds, the examples changed: round 3 blanked history at validation intersections (below), and round 4 rebuilt the examples with the continuations file and the layout-aware previous count. Compare rows within a round, not across rounds.
+
+The final row is the full run: three quantile models, their predictions sorted per row, and the pandemic period ending 2022-12-31. Its validation median error is 1.2 vehicles per hour worse than round 4's matching row (55.45 against 54.23), and its q50 model stopped at 1,233 rounds rather than 3,776. Two things changed between them, the pandemic end and the sorting, and this milestone doesn't separate them. A `--q50-only` run of the final config would. The best rounds are 104 for q10, 1,233 for q50 and 935 for q90.
 
 The earlier pandemic ablation (2026-12-05, base features, learning rate 0.05) scored 81.69 for the flag, **81.02 for halving the weight** and 81.57 for both.
 
@@ -163,7 +163,14 @@ The strokes join most of the jogging routes the issue named, and the length meas
 
 Two failures were geometry, not data. At Dupont St, Annette St and Dundas St W, Dupont's end is straightest against Annette, so the strokes paired them, though westbound Dupont carries straight on to Dundas St W. At Jarvis St, Mount Pleasant Rd leaves 46 degrees off straight, just over the limit. These went into [`reference/continuations.yaml`](../../python/src/traffic_sim/reference/continuations.yaml), a short hand-kept file of through movements the geometry gets wrong, each with its source (Henry, 2026-12-06, local knowledge). The strokes apply it after the geometric pairing. A 60-degree merge rule was also added: a road end left unpaired merges into the straightest stroke there. Round 4 used both.
 
-{{FINAL: corridor check rerun with continuations.yaml (Dupont St / Dundas St W and Jarvis St / Mount Pleasant Rd joined?)}}
+Rerun with the continuations file and the merge rule (`data/final_corridors.txt`, 2026-12-08), both now join into one stroke:
+
+| Route | Expect | Road class | One stroke? | Stroke km | Stroke pct | Betweenness pct |
+|---|---|---|---|---:|---:|---:|
+| Dupont St / Dundas St W | high | Major Arterial | yes | 8.5 | 14 | 61 |
+| Jarvis St / Mount Pleasant Rd | high | Major Arterial | yes | 9.7 | 16 | 32 |
+
+Joining didn't lift them far: they still rank in the bottom fifth of major arterials by stroke length, because major arterials in the Study Area mostly run much longer. The other rows barely moved. The largest changes are Dundas St W / Roncesvalles Ave (30.5 to 23.3 km, 93rd to 88th percentile) and King St W / Roncesvalles Ave (36.4 to 37.7 km). Brentcliffe Rd / Broadway Ave still doesn't join, and Annette St / Dundas St W and South Kingsway / The Queensway, both expected low, stay unjoined, as they should.
 
 Brentcliffe Rd / Broadway Ave was dropped from the list on 2026-12-07 (Henry: not significant), along with Eastern Ave Diversion / Richmond St and Dupont St / Davenport Rd on 2026-12-06 (unsure).
 
@@ -173,9 +180,9 @@ The most direct evidence for an intersection's volume is its own earlier count. 
 
 Added to the base features, it made validation worse overall (80.49 to 87.70). Splitting validation in two showed why. On 2024 rows at training intersections it helped (62.50 to 53.50). At unseen intersections it hurt badly (96.03 to 117.24). The model had learned to lean on the previous count, which is present for most training examples, and at unseen intersections it's always missing. This is **train/serve skew**: the inputs the model sees in use differ systematically from those it trained on.
 
-The fix is the **history mask**. At a seeded 25% of training intersections (about the location test share), the history columns are blanked for every example, so the model also learns to predict without them. A further leak in the same direction was closed in round 3: `years_since_last_count` had still been filled in at validation intersections, which made the unseen half of validation easier than the location test. Validation intersections now have every history column blanked, as location test intersections do. A mask of 0.25 beat 0.40 (round 3).
+The fix is the **history mask**. At a seeded 25% of training intersections (about the location test share), the history columns are blanked for every example, so the model also learns to predict without them. A further leak in the same direction was closed in round 3: `years_since_last_count` had still been filled in at validation intersections, which made the unseen half of validation easier than the location test. Validation intersections now have every history column blanked when choosing the model, as location test intersections do. The refit for the test sets learns from validation's counts, so there validation intersections keep their history (see the leak audit). A mask of 0.25 beat 0.40 (round 3).
 
-The previous count also has to describe today's road. From round 4 it comes only from a count in the same Layout Period and not during a Construction Period. This left 58.9% of examples with a previous count (59.1% before).
+The previous count also has to describe today's road. From round 4 it comes only from a count in the same Layout Period and not during a Construction Period. This left 58.9% of examples with a previous count (59.1% before), counting it as missing at validation intersections, as in round 4. The final examples keep it there for the refit: 65.5% (1,761,240) have one.
 
 ### One model, with the layout-aware previous count
 
@@ -190,38 +197,93 @@ The previous count helps the next-year job by 3.4 vehicles per hour and costs th
 
 ## Leak audit
 
-A feature leaks if it carries information the model couldn't have at prediction time, such as a count from after the example's date. Leaks make validation and test scores look better than real use. [`scripts/leak_audit.py`](../../python/scripts/leak_audit.py) checks the final examples and Model Config (`data/final_audit.log`, 2026-12-07):
+A feature leaks if it carries information the model couldn't have at prediction time, such as a count from after the example's date. Leaks make validation and test scores look better than real use. [`scripts/leak_audit.py`](../../python/scripts/leak_audit.py) checks the final examples and Model Config at both stages of training: selection, which fits on training and predicts validation, and the refit, which fits on training and validation and predicts the test sets (`data/final_audit3.log`, 2026-12-07):
 
 | Check | Result |
 |---|---|
 | Neighbour volume from a count on or after the example's date, or with no source date | 0 rows |
 | Previous count from a count on or after the example's date, or with no source date | 0 rows |
 | Neighbour taken from a location test or validation intersection | 0 rows |
-| Previous count present at a location test or validation intersection | 0 rows |
-| Location test rows with any history column at prediction time | 0 of 290,988 (232,248 before blanking) |
-| Validation-intersection rows with any history column at prediction time | 0 of 219,888 (178,680 before blanking) |
-| Validation 2024 rows with history (kept on purpose: they rehearse the time test) | 156,084 of 181,344 |
-| Training rows blanked by the history mask | 332,556 of 1,693,212 |
+| Previous count present at a location test intersection | 0 rows |
+| Selection: location test rows with any history column at prediction time | 0 of 290,988 (232,248 before blanking) |
+| Selection: validation-intersection rows with any history column at prediction time | 0 of 219,888 (178,680 before blanking) |
+| Selection: validation 2024 rows with history (kept on purpose: they rehearse the time test) | 156,084 of 181,344 |
+| Selection: training rows blanked by the history mask | 332,556 of 1,693,212 |
+| Refit: location test rows with any history column at prediction time | 0 of 290,988 |
+| Refit: time test rows with history (kept on purpose), of which at validation intersections | 115,248 of 129,192; 9,912 of 9,912 |
+| Refit: training and validation rows blanked by the history mask | 414,924 of 2,084,532 |
 
-Of the 2,689,512 examples, 1,722,513 have a same-street neighbour and 1,584,252 a previous count. All checks pass. Fixture tests at the `examples` and `train` seams check the same rules on hand-made data.
+Of the 2,689,512 examples, 1,722,513 have a same-street neighbour and 1,761,240 a previous count. All checks pass. Fixture tests at the `examples` and `train` seams check the same rules on hand-made data.
+
+Writing this page caught one error before any test number was read. 9,912 time test rows sit at 52 validation intersections in the Study Area. The first final run blanked their history at test time too, as if they'd never been counted, though the refit trains on those intersections' earlier counts. That run was stopped and its output deleted unread. Now validation intersections are blanked only when choosing the model; in the refit they're ordinary counted intersections. On those 9,912 rows the final model's error is 32.35 against the baseline's 65.89.
 
 ## Results
 
-{{FINAL: results tables, one per test set (location test, time test), rows: all, headline (signalized, peak), never counted, peak and off-peak, arterial / collector / local, years since last count (0-3, 3-6, 6-11, 11+, never counted); columns: n, then MAE, GEH < 5 share and band coverage for the baseline and for LightGBM}}
+MAE is in vehicles per hour, for the median prediction. Band coverage is the share of counts inside the 10th to 90th percentile band.
+
+**Location test** (intersections never seen in training; every row is never counted):
+
+| Slice | n | MAE, baseline | MAE, LightGBM | GEH < 5, baseline | GEH < 5, LightGBM | Band coverage, baseline | Band coverage, LightGBM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| All | 290,988 | 108.65 | 61.00 | 46% | 60% | 87% | 75% |
+| Headline (signalized, peak) | 78,156 | 152.95 | 89.37 | 36% | 50% | 87% | 73% |
+| Peak | 116,712 | 128.05 | 71.75 | 43% | 57% | 88% | 76% |
+| Off-peak | 174,276 | 95.65 | 53.80 | 48% | 62% | 86% | 75% |
+| Arterial | 248,136 | 123.11 | 68.07 | 42% | 58% | 86% | 74% |
+| Collector | 22,872 | 34.20 | 27.16 | 61% | 72% | 90% | 79% |
+| Local | 19,980 | 14.28 | 11.94 | 80% | 81% | 85% | 84% |
+
+**Time test** (counts from 2025 onward at intersections seen in training; years since the intersection's previous count, any count):
+
+| Slice | n | MAE, baseline | MAE, LightGBM | GEH < 5, baseline | GEH < 5, LightGBM | Band coverage, baseline | Band coverage, LightGBM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| All | 129,192 | 60.20 | 32.10 | 67% | 81% | 64% | 81% |
+| Headline (signalized, peak) | 28,008 | 70.92 | 42.44 | 65% | 77% | 62% | 80% |
+| Peak | 48,456 | 64.07 | 36.65 | 66% | 78% | 65% | 81% |
+| Off-peak | 80,736 | 57.88 | 29.37 | 67% | 83% | 63% | 81% |
+| Arterial | 105,840 | 69.58 | 35.82 | 65% | 81% | 63% | 80% |
+| Collector | 9,744 | 24.58 | 19.94 | 73% | 80% | 63% | 81% |
+| Local | 13,608 | 12.75 | 11.87 | 82% | 84% | 70% | 84% |
+| 0 to 3 years since last count | 65,352 | 55.42 | 27.01 | 70% | 87% | 54% | 81% |
+| 3 to 6 years | 26,040 | 74.40 | 44.03 | 61% | 73% | 72% | 80% |
+| 6 to 11 years | 13,776 | 64.35 | 35.72 | 67% | 78% | 70% | 81% |
+| 11 years or more | 10,080 | 66.94 | 39.69 | 66% | 76% | 68% | 82% |
+| No earlier count | 13,944 | 47.14 | 24.63 | 65% | 76% | 85% | 84% |
 
 GEH is the traffic engineer's standard fit statistic for hourly flows, √(2(m − c)² / (m + c)) for model m and count c; a GEH under 5 is the usual "good match" threshold.
 
-{{FINAL: two or three sentences reading the tables: where the model beats the baseline most and least, by test set and slice}}
+LightGBM beats the baseline on every slice of both test sets. It gains most where volumes are large. On arterials it cuts the baseline's error by 45% on the location test and 49% on the time test; on the headline slice, by 42% and 40%. It gains least on local streets (14.28 to 11.94 on the location test, 12.75 to 11.87 on the time test), where volumes are small and the baseline's road-class fallback already does about as well. On the time test, its error is lowest within 3 years of the previous count (27.01) and highest at 3 to 6 years (44.03), not at the oldest counts.
+
+About one time test row in ten comes from a repeat count: 12,432 rows (9.6%) have a previous count under 18 days old. Their MAE is 20.85. Without them the time test MAE would be about 33.3 rather than 32.10, so repeat counts help, but they don't drive the result.
 
 ### Band coverage
 
-{{FINAL: band coverage by test set and slice, and whether the band is too narrow or too wide against the 80% it targets}}
+The band targets 80%. On the time test, LightGBM's band is close to it on every slice (80% to 84%). At never-counted intersections it's too narrow: 75% overall and 73% on the headline slice, with arterials lowest (74%). Validation showed the same pattern: 80% on its 2024 half and 78% at its unseen intersections. So the band understates the uncertainty at intersections nobody has counted. The q10 model also stopped after only 104 rounds, which may be part of the reason; this milestone didn't test it.
+
+The baseline's band errs the other way on each set. At never-counted intersections it pools many similar intersections and is too wide (87%). On the time test it spans the few previous counts at the same intersection and is too narrow (64%, and 54% within 3 years of the previous count).
 
 ### Feature importance
 
 Permutation importance shuffles one feature at a time on the validation set and measures how much the q50 model's MAE rises. A feature the model relies on raises it a lot.
 
-{{FINAL: permutation importance table from data/final_lightgbm/importance.parquet, top features with mean MAE increase and standard deviation}}
+MAE increase is in vehicles per hour, the mean of 5 shuffles of 100,000 validation rows. The top 12 of 24 features:
+
+| Feature | MAE increase | Standard deviation |
+|---|---:|---:|
+| `movement` | 71.21 | 0.16 |
+| `street_neighbour_volume` | 48.12 | 0.47 |
+| `last_volume` | 38.69 | 0.42 |
+| `lowest_road_class` | 4.27 | 0.08 |
+| `control_mode` | 3.68 | 0.03 |
+| `hour` | 1.91 | 0.05 |
+| `highest_road_class` | 1.82 | 0.07 |
+| `latitude` | 1.26 | 0.05 |
+| `approach` | 1.24 | 0.02 |
+| `longitude` | 1.11 | 0.02 |
+| `leg_count` | 1.01 | 0.04 |
+| `through_route_km` | 0.84 | 0.02 |
+
+Movement matters most: a through movement carries far more than a turn. Next come the same-street neighbour volume and the previous count. The previous count's importance comes from validation's 2024 half, since it's blanked at the unseen half. Five features score slightly below zero (`signal_system`, `years_since_last_count`, `road_class_group`, `month`, `layout_history_known`, from -0.13 to -0.58): shuffling them doesn't hurt, so the model gets what they carry from other features.
 
 ### Finer-than-hourly bins
 
@@ -235,7 +297,7 @@ ADR-0011 asks whether bins finer than an hour are worth it. This milestone didn'
 - **The validation set was reused.** The same validation set chose the features, the pandemic treatment, the history mask share and the round cap, and does early stopping for every model. Validation scores are therefore optimistic. The test set scores above are the honest ones; neither test set was used for any choice.
 - **Pandemic handling is a judgment.** The window end (2022-12-31) is Henry's call from repeat counts, and the 0.5 weight was chosen on validation with the window ending 2021-12-31.
 - **Layout history is partial.** Only intersections in the layout history file can have counts dropped for being before the current layout, or a previous count limited to the same Layout Period. Elsewhere an old count is assumed to describe today's road (milestone 1's `layout_assumed`).
-- **Some time test rows are predicted as never counted.** 9,912 time test rows sit at 52 validation intersections in the Study Area. Their history is blanked, as at every validation intersection, so the model predicts them without their earlier counts, though the refit trained on those counts. This makes the time test score slightly pessimistic.
+- **The band is too narrow at never-counted intersections.** It holds 75% of location test counts against the 80% it targets (above).
 - **Uncounted hours aren't filled.** Filling the hours a count missed on its own day was left out of milestone 2 (D5 on #13).
 - **Counts measure throughput.** At saturated intersections a count is capped by capacity, not by demand, and the model learns that cap.
 
