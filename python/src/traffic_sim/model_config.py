@@ -37,7 +37,15 @@ PANDEMIC_END = date(2022, 12, 31)
 
 HISTORY_COLUMNS = ["years_since_last_count", "last_volume", "years_since_last_volume"]
 
-SET_BY_CONFIG = {"objective", "alpha", "seed", "deterministic", "verbosity"}
+SET_BY_CONFIG = {
+    "objective",
+    "alpha",
+    "seed",
+    "deterministic",
+    "verbosity",
+    "num_boost_round",
+    "early_stopping_rounds",
+}
 """LightGBM parameters train sets itself from the config's other fields."""
 
 
@@ -47,8 +55,12 @@ class ModelConfig(BaseModel):
     name: str = Field(min_length=1)
     model: Literal["historical_average", "lightgbm"]
     features: list[str] = []
-    # LightGBM parameters, plus num_boost_round and early_stopping_rounds
+    # lightgbm only: LightGBM parameters
     hyperparameters: dict[str, int | float | str | bool] = {}
+    # lightgbm only: the most boosting rounds, and the early-stopping patience
+    # on validation
+    num_boost_round: int = Field(default=1000, gt=0)
+    early_stopping_rounds: int = Field(default=50, gt=0)
     quantiles: list[float] = BAND
     seed: int
     split: Path
@@ -78,11 +90,12 @@ class ModelConfig(BaseModel):
                 or self.hyperparameters
                 or self.pandemic_weight != 1
                 or self.history_mask_share
+                or {"num_boost_round", "early_stopping_rounds"} & self.model_fields_set
             ):
                 raise ValueError(
-                    "historical_average takes no features, hyperparameters or "
-                    "pandemic_weight or history_mask_share (its grouping keys are "
-                    "fixed)"
+                    "historical_average takes no features, hyperparameters, "
+                    "num_boost_round, early_stopping_rounds, pandemic_weight or "
+                    "history_mask_share (its grouping keys are fixed)"
                 )
         else:
             if not self.features:

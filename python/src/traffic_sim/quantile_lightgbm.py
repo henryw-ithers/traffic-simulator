@@ -128,8 +128,7 @@ def quantile_lightgbm(
     weight[pandemic.to_numpy(bool)] = config.pandemic_weight
 
     params = dict(config.hyperparameters)
-    rounds = int(params.pop("num_boost_round", 1000))
-    patience = int(params.pop("early_stopping_rounds", 50))
+    rounds, patience = config.num_boost_round, config.early_stopping_rounds
     if "force_row_wise" not in params:
         params.setdefault("force_col_wise", True)  # deterministic needs one
     params |= {"objective": "quantile", "random_state": config.seed,

@@ -97,6 +97,11 @@ def train(
         "history_mask_share": config.history_mask_share,
         **{f"hp_{k}": v for k, v in config.hyperparameters.items()},
     }
+    if config.model == "lightgbm":  # logged as before they were typed fields
+        params |= {
+            "hp_num_boost_round": config.num_boost_round,
+            "hp_early_stopping_rounds": config.early_stopping_rounds,
+        }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)
     mlflow.set_tracking_uri(f"sqlite:///{(mlflow_dir / 'mlflow.db').as_posix()}")

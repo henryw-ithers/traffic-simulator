@@ -19,9 +19,10 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from traffic_sim.cli import main
-from traffic_sim.model_config import load_model_config
+from traffic_sim.model_config import ModelConfig, load_model_config
 from traffic_sim.raw import BuildError
 from traffic_sim.split import Split
 from traffic_sim.train import train
@@ -57,9 +58,9 @@ def write_config(path: Path, **fields) -> Path:
             "num_leaves": 7,
             "min_data_in_leaf": 5,
             "learning_rate": 0.1,
-            "num_boost_round": 60,
-            "early_stopping_rounds": 10,
         },
+        "num_boost_round": 60,
+        "early_stopping_rounds": 10,
         "seed": 7,
         "split": "split.yaml",
         **fields,
@@ -160,6 +161,8 @@ def read(path: Path) -> pd.DataFrame:
         ({"features": []}, "features"),
         ({"features": ["hour", "volume"]}, "volume"),
         ({"hyperparameters": {"objective": "l2"}}, "objective"),
+        ({"hyperparameters": {"num_boost_round": 5}}, "num_boost_round"),
+        ({"num_boost_round": 0}, "num_boost_round"),
         ({"pandemic_weight": 0}, "pandemic_weight"),
         ({"exclude_pandemic_period": True}, "exclude_pandemic_period"),
         ({"pandemic_end": "2019-12-31"}, "pandemic_end"),
@@ -193,6 +196,18 @@ def test_committed_configs_are_valid(name: str) -> None:
     config = load_model_config(CONFIGS / f"{name}.yaml")
     assert config.name == name
     assert config.split.is_file()
+
+
+def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
+    config = load_model_config(CONFIGS / "lightgbm.yaml")
+    assert (config.num_boost_round, config.early_stopping_rounds) == (8000, 100)
+    for ablation in (CONFIGS / "ablation").glob("*.yaml"):
+        assert load_model_config(ablation).num_boost_round in (3000, 6000, 8000)
+    with pytest.raises(ValidationError, match="early_stopping_rounds"):
+        ModelConfig(
+            name="b", model="historical_average", seed=0, split="s.yaml",
+            early_stopping_rounds=10,
+        )  # fmt: skip
 
 
 # --- LightGBM -------------------------------------------------------------
