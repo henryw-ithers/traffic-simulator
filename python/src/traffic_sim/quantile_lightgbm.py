@@ -32,12 +32,19 @@ import numpy as np
 import pandas as pd
 from sklearn.inspection import permutation_importance
 
+from traffic_sim.evaluate import QUANTILE_COLUMNS
 from traffic_sim.model_config import HISTORY_COLUMNS, PANDEMIC_START, ModelConfig
 from traffic_sim.raw import BuildError
-from traffic_sim.split import label_examples, load_split
+from traffic_sim.split import (
+    TRAINING,
+    UNUSED,
+    VALIDATION,
+    label_examples,
+    load_split,
+    require_examples,
+)
 from traffic_sim.staging import sql_string
 
-QUANTILE_COLUMNS = ["q10", "q50", "q90"]
 IMPORTANCE_ROWS = 100_000  # validation rows sampled per permutation
 IMPORTANCE_REPEATS = 5
 
@@ -78,8 +85,7 @@ def quantile_lightgbm(
     Returns the permutation importance table and each quantile's best
     iteration count. Raises BuildError if an input or feature is missing.
     """
-    if not Path(examples).is_file():
-        raise BuildError(f"no examples table at {examples}; run traffic-sim examples")
+    require_examples(examples)
     split = load_split(config.split)
     validation_ids = set(split.validation_ids)
     con = duckdb.connect()
@@ -93,12 +99,12 @@ def quantile_lightgbm(
     columns = ", ".join(dict.fromkeys(needed))
     frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
             centreline_intersection_id AS intersection, {columns}
-        FROM labelled WHERE split_set <> 'unused' ORDER BY row_id""").df()
+        FROM labelled WHERE split_set <> '{UNUSED}' ORDER BY row_id""").df()
 
-    fit_sets = frame.split_set.isin(["training", "validation"])
+    fit_sets = frame.split_set.isin([TRAINING, VALIDATION])
     if (frame.count_date[fit_sets] >= pd.Timestamp(split.cut_off)).any():
         raise BuildError("a training or validation example is on or after the cut-off")
-    train, valid = frame.split_set == "training", frame.split_set == "validation"
+    train, valid = frame.split_set == TRAINING, frame.split_set == VALIDATION
     test = ~fit_sets & (not q50_only)
 
     def matrix(unseen_ids: set, fit_rows: pd.Series) -> pd.DataFrame:
