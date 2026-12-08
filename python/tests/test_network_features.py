@@ -212,9 +212,10 @@ def test_refit_neighbour_may_read_a_validation_intersection_but_no_location_test
     assert feature(made, "n3_validation", 2, "N", "refit_street_neighbour_id") == N3
     km = feature(made, "n3_validation", 2, "N", "refit_street_neighbour_km")
     assert 0.21 < km < 0.23
-    assert str(
-        feature(made, "n3_validation", 2, "N", "refit_street_neighbour_count_date")
-    ) == "2020-05-05"
+    assert (
+        str(feature(made, "n3_validation", 2, "N", "refit_street_neighbour_count_date"))
+        == "2020-05-05"
+    )
     assert feature(made, "n3_test", 2, "N", "refit_street_neighbour_volume") is None
     # Elsewhere the two agree.
     assert feature(made, "n3_free", 2, "N", "refit_street_neighbour_volume") == 20

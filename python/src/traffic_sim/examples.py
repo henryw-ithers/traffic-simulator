@@ -78,7 +78,6 @@ EXIT_SIDE = """'NESW'[(instr('NESW', approach) - 1
     + CASE movement WHEN 'through' THEN 2 WHEN 'left' THEN 1 ELSE 3 END) % 4 + 1]"""
 
 
-
 def neighbour_cte(name: str, allowed: str) -> str:
     """A ``WITH`` entry: per example hour and approach, the nearest of the
     ``candidates`` meeting ``allowed`` with a count of that hour before the
