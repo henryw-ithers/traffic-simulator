@@ -11,7 +11,9 @@ training and validation. At location test intersections the
 must look never counted. In selection they are blanked at validation
 intersections too, so validation rehearses the location test; the refit learns
 from validation's counts, so there validation intersections keep their history
-(time test rows there included). The three predictions are sorted per row so
+(time test rows there included), and the same-street neighbour features come
+from the ``refit_`` columns, whose neighbours may be validation intersections.
+The three predictions are sorted per row so
 q10 <= q50 <= q90.
 
 Permutation importance: the validation q50 model's increase in MAE on the
@@ -40,6 +42,8 @@ from traffic_sim.staging import sql_string
 QUANTILE_COLUMNS = ["q10", "q50", "q90"]
 IMPORTANCE_ROWS = 100_000  # validation rows sampled per permutation
 IMPORTANCE_REPEATS = 5
+REFIT_NEIGHBOURS = ["street_neighbour_volume", "street_neighbour_km"]
+"""Features whose ``refit_`` column (see ``examples``) the refit reads instead."""
 
 
 def blank_history(
@@ -87,7 +91,8 @@ def quantile_lightgbm(
     con.execute("""CREATE TABLE labelled AS
         SELECT row_number() OVER () AS row_id, * FROM examples""")
     present = set(con.table("labelled").columns)
-    needed = config.features
+    refit_columns = {c: f"refit_{c}" for c in REFIT_NEIGHBOURS if c in config.features}
+    needed = config.features + list(refit_columns.values())
     if missing := [f for f in needed if f not in present]:
         raise BuildError(f"{examples} has no column {', '.join(missing)}")
     columns = ", ".join(dict.fromkeys(needed))
@@ -101,8 +106,10 @@ def quantile_lightgbm(
     train, valid = frame.split_set == "training", frame.split_set == "validation"
     test = ~fit_sets & (not q50_only)
 
-    def matrix(unseen_ids: set, fit_rows: pd.Series) -> pd.DataFrame:
+    def matrix(unseen_ids: set, fit_rows: pd.Series, refit: bool) -> pd.DataFrame:
         x = frame[config.features].copy()
+        for column, refit_column in refit_columns.items() if refit else ():
+            x[column] = frame[refit_column]
         x = blank_history(x, frame, config, unseen_ids, fit_rows)
         for column in config.features:
             if pd.api.types.is_numeric_dtype(x[column]):
@@ -112,8 +119,8 @@ def quantile_lightgbm(
                 x[column] = pd.Categorical(x[column], categories=known)
         return x
 
-    x = matrix(validation_ids, train)  # selection: validation looks unseen
-    x_refit = matrix(set(), fit_sets) if test.any() else x
+    x = matrix(validation_ids, train, False)  # selection: validation looks unseen
+    x_refit = matrix(set(), fit_sets, True) if test.any() else x
     y = frame.volume.to_numpy(dtype=float)
     weight = np.ones(len(frame))
     pandemic = frame.count_date.between(

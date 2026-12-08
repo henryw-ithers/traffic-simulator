@@ -25,6 +25,12 @@ NOT_FEATURES = {
     # Sources of point-in-time features, kept for the leak audit.
     "street_neighbour_id",
     "street_neighbour_count_date",
+    # The refit's neighbours, which may be validation intersections (#28);
+    # quantile_lightgbm swaps them in for the refit, never in selection.
+    "refit_street_neighbour_volume",
+    "refit_street_neighbour_km",
+    "refit_street_neighbour_id",
+    "refit_street_neighbour_count_date",
     "last_volume_count_date",
 }
 """Example columns that are labels, identifiers or split bookkeeping."""

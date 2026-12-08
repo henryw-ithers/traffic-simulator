@@ -204,6 +204,23 @@ def test_neighbour_never_reads_a_location_test_or_validation_intersection(
     assert feature(made, "n3_validation", 2, "N", "street_neighbour_volume") is None
 
 
+def test_refit_neighbour_may_read_a_validation_intersection_but_no_location_test(
+    made: Path,
+) -> None:
+    # The refit and test predictions learn from validation's counts (#28).
+    assert feature(made, "n3_validation", 2, "N", "refit_street_neighbour_volume") == 20
+    assert feature(made, "n3_validation", 2, "N", "refit_street_neighbour_id") == N3
+    km = feature(made, "n3_validation", 2, "N", "refit_street_neighbour_km")
+    assert 0.21 < km < 0.23
+    assert str(
+        feature(made, "n3_validation", 2, "N", "refit_street_neighbour_count_date")
+    ) == "2020-05-05"
+    assert feature(made, "n3_test", 2, "N", "refit_street_neighbour_volume") is None
+    # Elsewhere the two agree.
+    assert feature(made, "n3_free", 2, "N", "refit_street_neighbour_volume") == 20
+    assert feature(made, "n3_test", 2, "S", "refit_street_neighbour_volume") == 40
+
+
 def test_neighbours_follow_the_street_name(made: Path) -> None:
     # East of N2 is Side St, which reaches no counted intersection.
     assert feature(made, "n3_free", 2, "E", "street_neighbour_volume") is None
