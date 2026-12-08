@@ -249,18 +249,56 @@ def test_pandemic_end_moves_the_weighted_window(run_dir: Path) -> None:
     assert not default["q50"].equals(longer["q50"])
 
 
-def test_history_is_blank_at_validation_intersections(run_dir: Path) -> None:
-    before = run_lightgbm(run_dir, "before")
-    # Intersection 3 is a validation intersection: its history can't matter.
+LAG_FEATURES = [*FEATURES[:-1], "last_volume"]
+
+
+def change_last_volume(run_dir: Path, where: str, value: str) -> None:
     duckdb.connect().execute(f"""COPY (
-        SELECT * REPLACE (CASE WHEN centreline_intersection_id = 3 THEN 99.0
-            ELSE years_since_last_count END AS years_since_last_count)
+        SELECT * REPLACE (CASE WHEN {where} THEN {value}
+            ELSE last_volume END AS last_volume)
         FROM '{run_dir / "examples.parquet"}') TO '{run_dir / "changed.parquet"}'
         (FORMAT parquet)""")
     (run_dir / "changed.parquet").replace(run_dir / "examples.parquet")
+
+
+def test_selection_blanks_history_at_validation_intersections(run_dir: Path) -> None:
+    before = run_lightgbm(run_dir, "before", features=LAG_FEATURES)
+    # Intersection 3 is a validation intersection: in selection its history
+    # can't matter (the refit learns from it, so test rows may move).
+    change_last_volume(run_dir, "centreline_intersection_id = 3", "0")
+    after = run_lightgbm(run_dir, "after", features=LAG_FEATURES)
+    valid = before.test_set == "validation"
     pd.testing.assert_frame_equal(
-        before.drop(columns="years_since_last_count"),
-        run_lightgbm(run_dir, "after").drop(columns="years_since_last_count"),
+        before[valid].drop(columns="last_volume"),
+        after[valid].drop(columns="last_volume"),
+    )
+
+
+def test_time_test_rows_at_validation_intersections_keep_history(
+    run_dir: Path,
+) -> None:
+    before = run_lightgbm(run_dir, "before", features=LAG_FEATURES)
+    # Only intersection 3's time test rows change, so no fit does.
+    at_3 = "centreline_intersection_id = 3 AND count_date >= DATE '2025-01-01'"
+    change_last_volume(run_dir, at_3, "NULL")
+    after = run_lightgbm(run_dir, "after", features=LAG_FEATURES)
+    rows = (before.centreline_intersection_id == 3) & (before.test_set == "time_test")
+    assert rows.any()
+    assert not np.allclose(before.q50[rows], after.q50[rows])
+    pd.testing.assert_frame_equal(
+        before[~rows].drop(columns="last_volume"),
+        after[~rows].drop(columns="last_volume"),
+    )
+
+
+def test_history_is_blank_at_location_test_intersections(run_dir: Path) -> None:
+    before = run_lightgbm(run_dir, "before", features=LAG_FEATURES)
+    change_last_volume(run_dir, "centreline_intersection_id IN (1, 2)", "0")
+    pd.testing.assert_frame_equal(
+        before.drop(columns="last_volume"),
+        run_lightgbm(run_dir, "after", features=LAG_FEATURES).drop(
+            columns="last_volume"
+        ),
     )
 
 

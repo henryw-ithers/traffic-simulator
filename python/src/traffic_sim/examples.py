@@ -124,15 +124,20 @@ def examples(
                 FROM {t["hourly"]} WHERE centreline_intersection_id IS NOT NULL"""
             ).fetchall()
         }
-        # Validation intersections too, so validation rehearses the location test.
+        # Neighbours skip validation intersections too, so validation rehearses
+        # the location test. The lag is kept there: the refit for the test sets
+        # learns from validation's counts, and selection blanks it
+        # (quantile_lightgbm.blank_history).
         drawn = load_split(split) if split else None
         held_out = (
             set(drawn.location_test_ids + drawn.validation_ids) if drawn else set()
         )
         allowed = counted - held_out if drawn else set()
+        never_counted = set(drawn.location_test_ids) if drawn else set()
         has_history = (
-            f"k.centreline_intersection_id NOT IN ({', '.join(map(str, held_out))})"
-            if held_out
+            "k.centreline_intersection_id NOT IN "
+            f"({', '.join(map(str, never_counted))})"
+            if never_counted
             else str(drawn is not None)
         )
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
@@ -230,7 +235,7 @@ def examples(
                 ),
                 -- The same movement and hour at this intersection on its latest
                 -- earlier count in the same Layout Period, not during
-                -- construction; none where the split holds it out.
+                -- construction; none at the split's location test intersections.
                 last AS (
                     SELECT k.*, f.volume AS last_volume,
                         f.count_date AS last_volume_count_date,

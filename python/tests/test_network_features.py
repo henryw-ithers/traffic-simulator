@@ -250,12 +250,13 @@ def test_last_volume_is_the_latest_strictly_earlier_count(made: Path) -> None:
     assert round(years, 4) == round(728 / 365.25, 4)  # 2021-05-04 to 2023-05-02
 
 
-def test_last_volume_is_null_at_location_test_and_validation_intersections(
+def test_last_volume_is_null_at_location_test_intersections_only(
     made: Path,
 ) -> None:
     assert feature(made, "n3_free", 7, "N", "last_volume") == 20  # from 2018
     assert feature(made, "n3_test", 7, "N", "last_volume") is None
-    assert feature(made, "n3_validation", 7, "N", "last_volume") is None
+    # Kept at validation intersections: training blanks it in selection only.
+    assert feature(made, "n3_validation", 7, "N", "last_volume") == 20
 
 
 def test_a_listed_continuation_forces_the_pair(made: Path) -> None:

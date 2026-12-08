@@ -6,10 +6,13 @@ Select, then refit, like the baseline: each quantile's model trains on
 predicts validation; a refit on training and validation, for the best iteration
 count, predicts the location and time test sets. Test set and ``unused`` rows
 never reach a fit. Text features are LightGBM categoricals over the values in
-training and validation. At location test and validation intersections, the
+training and validation. At location test intersections the
 ``HISTORY_COLUMNS`` (``years_since_last_count`` and the lag) are blanked: they
-must look never counted, so validation rehearses the location test. The three
-predictions are sorted per row so q10 <= q50 <= q90.
+must look never counted. In selection they are blanked at validation
+intersections too, so validation rehearses the location test; the refit learns
+from validation's counts, so there validation intersections keep their history
+(time test rows there included). The three predictions are sorted per row so
+q10 <= q50 <= q90.
 
 Permutation importance: the validation q50 model's increase in MAE on the
 validation set when one feature is shuffled (seeded).
@@ -40,24 +43,30 @@ IMPORTANCE_REPEATS = 5
 
 
 def blank_history(
-    x: pd.DataFrame, frame: pd.DataFrame, config: ModelConfig, validation_ids: set
+    x: pd.DataFrame,
+    frame: pd.DataFrame,
+    config: ModelConfig,
+    unseen_ids: set,
+    fit_rows: pd.Series,
 ) -> pd.DataFrame:
     """Blank ``x``'s history columns where the model must not see history.
 
-    ``frame`` has ``split_set``, ``never_counted`` and ``intersection``. Blanked
-    at never-counted (location test) and validation intersections, and at the
-    Model Config's ``history_mask_share`` of training intersections (seeded).
+    ``frame`` has ``never_counted`` and ``intersection``. Blanked at
+    never-counted (location test) intersections and at ``unseen_ids``, and on
+    ``fit_rows`` at the Model Config's ``history_mask_share`` of their
+    intersections (seeded). Selection passes the validation intersections and
+    the training rows; the refit for the test sets passes none and the
+    training and validation rows, since it learns from validation's counts.
     """
     history = [c for c in HISTORY_COLUMNS if c in x]
-    unseen = frame.never_counted | frame.intersection.isin(validation_ids)
+    unseen = frame.never_counted | frame.intersection.isin(unseen_ids)
     x.loc[unseen, history] = np.nan
     if config.history_mask_share:
-        train = frame.split_set == "training"
-        pool = np.sort(frame.intersection[train].unique())
+        pool = np.sort(frame.intersection[fit_rows].unique())
         drawn_ids = np.random.default_rng(config.seed).choice(
             pool, round(config.history_mask_share * len(pool)), replace=False
         )
-        x.loc[train & frame.intersection.isin(drawn_ids), history] = np.nan
+        x.loc[fit_rows & frame.intersection.isin(drawn_ids), history] = np.nan
     return x
 
 
@@ -92,13 +101,19 @@ def quantile_lightgbm(
     train, valid = frame.split_set == "training", frame.split_set == "validation"
     test = ~fit_sets & (not q50_only)
 
-    x = blank_history(frame[config.features].copy(), frame, config, validation_ids)
-    for column in config.features:
-        if pd.api.types.is_numeric_dtype(x[column]):
-            x[column] = x[column].to_numpy(dtype=float, na_value=np.nan)
-        else:
-            known = sorted(x.loc[fit_sets, column].dropna().unique())
-            x[column] = pd.Categorical(x[column], categories=known)
+    def matrix(unseen_ids: set, fit_rows: pd.Series) -> pd.DataFrame:
+        x = frame[config.features].copy()
+        x = blank_history(x, frame, config, unseen_ids, fit_rows)
+        for column in config.features:
+            if pd.api.types.is_numeric_dtype(x[column]):
+                x[column] = x[column].to_numpy(dtype=float, na_value=np.nan)
+            else:
+                known = sorted(x.loc[fit_sets, column].dropna().unique())
+                x[column] = pd.Categorical(x[column], categories=known)
+        return x
+
+    x = matrix(validation_ids, train)  # selection: validation looks unseen
+    x_refit = matrix(set(), fit_sets) if test.any() else x
     y = frame.volume.to_numpy(dtype=float)
     weight = np.ones(len(frame))
     pandemic = frame.count_date.between(
@@ -114,7 +129,9 @@ def quantile_lightgbm(
     params |= {"objective": "quantile", "random_state": config.seed,
                "deterministic": True, "verbosity": -1}  # fmt: skip
 
-    def fit(rows: pd.Series, alpha: float, n: int, **kwargs) -> lgb.LGBMRegressor:
+    def fit(
+        x: pd.DataFrame, rows: pd.Series, alpha: float, n: int, **kwargs
+    ) -> lgb.LGBMRegressor:
         model = lgb.LGBMRegressor(n_estimators=n, alpha=alpha, **params)
         return model.fit(x[rows], y[rows], sample_weight=weight[rows], **kwargs)
 
@@ -126,6 +143,7 @@ def quantile_lightgbm(
         if q50_only and name != "q50":
             continue
         selected = fit(
+            x,
             train,
             alpha,
             rounds,
@@ -138,7 +156,8 @@ def quantile_lightgbm(
         best[name] = selected.best_iteration_ or rounds
         predicted[valid, i] = selected.predict(x[valid])
         if test.any():
-            predicted[test, i] = fit(fit_sets, alpha, best[name]).predict(x[test])
+            refit = fit(x_refit, fit_sets, alpha, best[name])
+            predicted[test, i] = refit.predict(x_refit[test])
         if name == "q50":
             median_model = selected
     if q50_only:

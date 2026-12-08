@@ -4,11 +4,14 @@
     on or after the example's date.
 (b) None comes from a location test intersection, and no neighbour from a
     validation intersection (the lag's source is the example's own
-    intersection, so the lag must be null at both).
-(c) At predict time, rows at location test and validation intersections
-    have every history column blank, through ``quantile_lightgbm.blank_history``.
-    Validation's time half (training intersections after the validation
-    cut-off) rehearses the time test and keeps history; it is reported only.
+    intersection, so it must be null at location test intersections; at
+    validation intersections selection blanks it, checked in (c)).
+(c) At predict time, through ``quantile_lightgbm.blank_history``: in
+    selection, rows at location test and validation intersections have every
+    history column blank; in the refit that predicts the test sets, rows at
+    location test intersections do. Validation's time half and time test rows
+    (validation intersections included, which the refit learns from) keep
+    history; they are reported only.
 
 Prints each check and exits 1 if any fails. Run from ``python/`` after
 ``traffic-sim examples``:
@@ -47,9 +50,9 @@ def main(examples: Path, config_path: Path) -> int:
         "(b) neighbour at a location test or validation intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",
-        "(b) lag at a location test or validation intersection": f"""
+        "(b) lag at a location test intersection": f"""
             last_volume IS NOT NULL
-            AND centreline_intersection_id IN ({held_out})""",
+            AND centreline_intersection_id IN ({location_test})""",
         "(b) lag at a location test intersection (by split_set)": """
             last_volume IS NOT NULL AND split_set = 'location_test'""",
     }
@@ -69,34 +72,45 @@ def main(examples: Path, config_path: Path) -> int:
     frame = con.sql(f"""SELECT split_set, never_counted,
             centreline_intersection_id AS intersection, {", ".join(history)}
         FROM examples WHERE split_set <> 'unused'""").df()
-    x = blank_history(frame[history].copy(), frame, config, set(drawn.validation_ids))
     at_validation = frame.intersection.isin(drawn.validation_ids)
-    groups = {
-        "location test": (frame.split_set == "location_test", True),
-        "validation intersection": (at_validation, True),
-        # Rehearses the time test, which keeps history: reported, not a check.
-        "validation time half": (
-            (frame.split_set == "validation") & ~at_validation,
-            False,
-        ),
-    }
-    for name, (rows, checked) in groups.items():
-        before = int(frame.loc[rows, history].notna().any(axis=1).sum())
-        left = int(x.loc[rows, history].notna().any(axis=1).sum())
-        failed |= checked and left > 0
-        verdict = ("FAIL" if left else "pass") if checked else "info"
-        print(
-            f"{verdict} (c) {name} rows with history at predict time: {left} of "
-            f"{int(rows.sum())} (before blanking: {before})"
-        )
+    location_test = frame.split_set == "location_test"
     train = frame.split_set == "training"
-    masked = x.loc[train, history].isna().all(axis=1) & frame.loc[
-        train, history
-    ].notna().any(axis=1)
-    print(
-        f"  training rows blanked by the mask: {int(masked.sum())} of "
-        f"{int(train.sum())}"
-    )
+    fit_sets = train | (frame.split_set == "validation")
+    stages = {
+        # Selection predicts validation: its intersections must look unseen.
+        "selection": (set(drawn.validation_ids), train, {
+            "location test": (location_test, True),
+            "validation intersection": (at_validation, True),
+            # Rehearses the time test, which keeps history.
+            "validation time half": (
+                (frame.split_set == "validation") & ~at_validation, False),
+        }),
+        # The refit on training and validation predicts the test sets.
+        "refit": (set(), fit_sets, {
+            "location test": (location_test, True),
+            "time test at a validation intersection": (
+                (frame.split_set == "time_test") & at_validation, False),
+            "time test": (frame.split_set == "time_test", False),
+        }),
+    }  # fmt: skip
+    for stage, (unseen_ids, fit_rows, groups) in stages.items():
+        x = blank_history(frame[history].copy(), frame, config, unseen_ids, fit_rows)
+        for name, (rows, checked) in groups.items():
+            before = int(frame.loc[rows, history].notna().any(axis=1).sum())
+            left = int(x.loc[rows, history].notna().any(axis=1).sum())
+            failed |= checked and left > 0
+            verdict = ("FAIL" if left else "pass") if checked else "info"
+            print(
+                f"{verdict} (c) {stage}: {name} rows with history at predict time: "
+                f"{left} of {int(rows.sum())} (before blanking: {before})"
+            )
+        masked = x.loc[fit_rows, history].isna().all(axis=1) & frame.loc[
+            fit_rows, history
+        ].notna().any(axis=1)
+        print(
+            f"  {stage}: fit rows blanked by the mask: {int(masked.sum())} of "
+            f"{int(fit_rows.sum())}"
+        )
     print("FAILED" if failed else "all checks pass")
     return int(failed)
 
