@@ -87,18 +87,19 @@ def load_continuations(path: Path) -> list[Continuation]:
 
 
 def segment_ends(con: duckdb.DuckDBPyConnection, segments: str) -> pd.DataFrame:
-    """One row per network segment: its ends ``a`` and ``b``, name, length in
-    metres and the bearing (degrees clockwise from north) leaving each end."""
+    """One row per network segment: its ends ``a`` and ``b``, name, one-way
+    code, length in metres and the bearing (degrees clockwise from north)
+    leaving each end."""
     return con.sql(f"""
         WITH s AS (
-            SELECT centreline_segment_id AS segment, street_name,
+            SELECT centreline_segment_id AS segment, street_name, oneway_dir_code,
                 from_intersection_id AS a, to_intersection_id AS b,
                 ST_LineMerge({projected("geometry")}) AS g
             FROM {segments}
             WHERE {NETWORK_CODES} AND from_intersection_id IS NOT NULL
                 AND to_intersection_id IS NOT NULL
         ), m AS (SELECT *, ST_Length(g) AS length_m FROM s WHERE ST_Length(g) > 0)
-        SELECT segment, street_name, a, b, length_m,
+        SELECT segment, street_name, oneway_dir_code, a, b, length_m,
             degrees(ST_Azimuth(ST_StartPoint(g),
                 ST_LineInterpolatePoint(g, least(1, {LOOK_AHEAD_M} / length_m))))
                 AS a_bearing,
@@ -254,6 +255,38 @@ def side(bearing: float) -> str:
     return SIDES[round(bearing / 90) % 4]
 
 
+def _leg_per_side(bearings: Sequence[float]) -> dict[str, int]:
+    """The index of each side's leg: when two legs are on one side, the one
+    nearer the side's compass axis."""
+    best: dict[str, tuple[float, int]] = {}
+    for i, bearing in enumerate(bearings):
+        off_axis = abs((bearing + 45) % 90 - 45)
+        if side(bearing) not in best or off_axis < best[side(bearing)][0]:
+            best[side(bearing)] = (off_axis, i)
+    return {leg_side: i for leg_side, (_, i) in best.items()}
+
+
+def one_way_legs(ends: pd.DataFrame) -> pd.DataFrame:
+    """Each intersection's leg on each side as ``two_way``, or one-way
+    ``towards`` or ``away`` from the intersection (from the Centreline's
+    ``oneway_dir_code``: 1 runs from ``a`` to ``b``, -1 from ``b`` to ``a``)."""
+    legs = defaultdict(list)  # intersection -> [(bearing, one-way)]
+    for r in ends.itertuples(index=False):
+        if r.a == r.b:
+            continue
+        code = 0 if pd.isna(r.oneway_dir_code) else r.oneway_dir_code
+        legs[r.a].append((r.a_bearing, {0: "two_way", 1: "away"}.get(code, "towards")))
+        legs[r.b].append((r.b_bearing, {0: "two_way", 1: "towards"}.get(code, "away")))
+    return pd.DataFrame(
+        [
+            (node, leg_side, here[i][1])
+            for node, here in legs.items()
+            for leg_side, i in _leg_per_side([b for b, _ in here]).items()
+        ],
+        columns=["centreline_intersection_id", "side", "one_way"],
+    )
+
+
 def street_neighbours(
     ends: pd.DataFrame, starts: set[int], neighbours: set[int]
 ) -> pd.DataFrame:
@@ -275,12 +308,8 @@ def street_neighbours(
         legs[r.b].append((r.street_name, r.a, km, r.b_bearing, r.a_bearing))
     out = []
     for start in sorted(starts & legs.keys()):
-        best: dict[str, tuple[float, int]] = {}
-        for i, (_, _, _, bearing, _) in enumerate(legs[start]):
-            off_axis = abs((bearing + 45) % 90 - 45)
-            if side(bearing) not in best or off_axis < best[side(bearing)][0]:
-                best[side(bearing)] = (off_axis, i)
-        for leg_side, (_, i) in best.items():
+        bearings = [bearing for _, _, _, bearing, _ in legs[start]]
+        for leg_side, i in _leg_per_side(bearings).items():
             name, first, km, _, arriving = legs[start][i]
             queue = [(km, first, arriving)]
             seen = {start}
