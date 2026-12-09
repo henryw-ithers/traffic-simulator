@@ -1,15 +1,11 @@
 """Fakes for ``fetch``'s OpenStreetMap downloads, and hand-made raw OSM files."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import osmium
-
-OHSOME_METADATA = {
-    "apiVersion": "2.1.3",
-    "temporalExtent": {"start": "2007-10-08T00:00:00Z", "end": "2026-12-07T21:00:00Z"},
-}
 
 
 def fake_get(url: str) -> bytes:
@@ -26,21 +22,6 @@ def fake_get(url: str) -> bytes:
 
 def fake_download(url: str, dest: Path) -> None:
     dest.write_bytes(url.encode())
-
-
-class FakeOhsome:
-    """The ohsome API: metadata, and a named response per extraction filter."""
-
-    def __init__(self) -> None:
-        self.posts: list[tuple[str, dict]] = []
-
-    def __call__(self, path: str, body: dict | None) -> bytes:
-        if body is None:
-            assert path == "metadata"
-            return json.dumps(OHSOME_METADATA).encode()
-        self.posts.append((path, body))
-        name = "turn_restrictions" if "restriction" in body["filter"] else "oneway"
-        return f"rows for {name}".encode()
 
 
 EXTRACT_DATE = "2026-12-08"
@@ -81,28 +62,45 @@ def write_extract(
     return path
 
 
-# An ohsome v2 extraction's rows: (osm_type, osm_id, version, edit_timestamp,
-# valid_to_timestamp, tags). 2222-01-01 marks the current version.
-OhsomeRow = tuple[str, int, int, str, str, dict[str, str]]
+# A version in the full history: (id, version, timestamp, visible, tags).
+Version = tuple[int, int, str, bool, dict[str, str]]
 
 
-def write_ohsome(raw_dir: Path, name: str, rows: list[OhsomeRow], day: str) -> Path:
-    """A saved ohsome response, with the GeoParquet columns its v2 API documents
-    (geometry left out: staging doesn't read it)."""
-    import duckdb
-
-    folder = raw_dir / "ohsome" / day
+def write_history(
+    raw_dir: Path,
+    ways: list[Version] = (),
+    relations: list[Version] = (),
+    day: str = EXTRACT_DATE,
+) -> Path:
+    """A hand-made Geofabrik full-history extract (``.osh.pbf``). Every version
+    carries a user name and ID, as internal extracts do, so tests can check
+    they're never staged."""
+    folder = raw_dir / "geofabrik-ontario-history" / day
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{name}.parquet"
-    values = ", ".join(
-        f"('{kind}', {osm_id}, {version}, TIMESTAMP '{start}', TIMESTAMP '{end}', "
-        f"MAP {{{', '.join(f'{k!r}: {v!r}' for k, v in tags.items())}}})"
-        for kind, osm_id, version, start, end, tags in rows
-    )
-    duckdb.execute(f"""
-        COPY (SELECT * FROM (VALUES {values}) AS t(osm_type, osm_id, version,
-            edit_timestamp, valid_to_timestamp, tags))
-        TO '{path}' (FORMAT parquet)
-        """)
-    (folder / f"{name}.query.json").write_text(json.dumps({"queried_on": day}))
+    path = folder / "ontario-internal.osh.pbf"
+    writer = osmium.SimpleWriter(str(path), overwrite=True)
+
+    def common(osm_id: int, version: int, stamp: str, visible: bool) -> dict:
+        when = datetime.fromisoformat(stamp).replace(tzinfo=UTC)
+        return {
+            "id": osm_id,
+            "version": version,
+            "timestamp": when,
+            "visible": visible,
+            "user": "mapper",
+            "uid": 4242,
+            "changeset": 1,
+        }
+
+    try:
+        for osm_id, version, stamp, visible, tags in ways:
+            stamped = common(osm_id, version, stamp, visible)
+            writer.add_way(osmium.osm.mutable.Way(**stamped, nodes=[1, 2], tags=tags))
+        for osm_id, version, stamp, visible, tags in relations:
+            stamped = common(osm_id, version, stamp, visible)
+            writer.add_relation(
+                osmium.osm.mutable.Relation(**stamped, members=[], tags=tags)
+            )
+    finally:
+        writer.close()
     return path

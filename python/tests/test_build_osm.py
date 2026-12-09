@@ -13,7 +13,7 @@ import pytest
 
 from centreline_fixtures import write_centreline
 from gtfs_fixtures import write_gtfs
-from osm_fixtures import EXTRACT_TIMESTAMP, write_extract, write_ohsome
+from osm_fixtures import EXTRACT_TIMESTAMP, write_extract, write_history
 from test_build_signals import query, signal_row, study_area, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
@@ -109,10 +109,7 @@ def test_turn_restrictions_are_joined_to_the_intersection_at_their_via_node(
     assert rows == [(20, "no_left_turn", 10, 1, 11, 100)]
 
 
-CURRENT = "2222-01-01 00:00:00"
-
-
-def test_first_seen_dates_come_from_the_saved_ohsome_history(
+def test_first_seen_dates_come_from_the_full_history_extract(
     tmp_path: Path, study_area: Path
 ) -> None:
     raw_dir = tmp_path / "raw"
@@ -120,39 +117,47 @@ def test_first_seen_dates_come_from_the_saved_ohsome_history(
     write_centreline(raw_dir)
     write_tmc_fixture(raw_dir)
     write_timing_fixture(raw_dir)
-    write_extract(raw_dir)
+    write_extract(raw_dir, NODES, WAYS, RELATIONS)
     write_gtfs(raw_dir)
     ban = {"type": "restriction", "restriction": "no_left_turn"}
-    write_ohsome(raw_dir, "turn_restrictions", [
-        ("relation", 20, 1, "2015-03-01 10:00:00", "2019-06-01 00:00:00", ban),
-        ("relation", 20, 2, "2019-06-01 00:00:00", CURRENT, {**ban, "note": "x"}),
-    ], "2026-12-08")  # fmt: skip
-    write_ohsome(raw_dir, "oneway", [
-        ("way", 10, 2, "2012-05-05 00:00:00", "2020-02-02 00:00:00",
-         {"highway": "primary", "oneway": "yes"}),
-        ("way", 10, 3, "2020-02-02 00:00:00", "2021-01-01 00:00:00",
-         {"highway": "primary", "oneway": "no"}),
-        ("way", 10, 4, "2021-01-01 00:00:00", CURRENT,
-         {"highway": "primary", "oneway": "no", "lanes": "2"}),
-    ], "2026-12-08")  # fmt: skip
+    road = {"highway": "primary"}
+    write_history(raw_dir, ways=[
+        (10, 1, "2012-05-05", True, road),
+        (10, 2, "2014-06-01", True, {**road, "oneway": "yes"}),
+        (10, 3, "2020-02-02", True, {**road, "oneway": "no"}),
+        (10, 4, "2021-01-01", True, {**road, "oneway": "no", "lanes": "2"}),
+        # Outside the Study Area: the current extract doesn't keep it.
+        (12, 1, "2013-01-01", True, {**road, "oneway": "yes"}),
+    ], relations=[
+        (20, 1, "2015-03-01T10:00:00", True, ban),
+        (20, 2, "2019-06-01", True, {**ban, "note": "x"}),
+        # Deleted before today's map: not a current restriction.
+        (99, 1, "2016-01-01", True, ban),
+        (99, 2, "2018-01-01", False, {}),
+    ])  # fmt: skip
     build(raw_dir, tmp_path / "out", study_area=study_area)
+    table = tmp_path / "out" / "staged" / "osm_first_seen.parquet"
     rows = query(f"""
         SELECT history, osm_type, osm_id, first_seen, last_changed, value, provenance
-        FROM '{tmp_path / "out" / "staged" / "osm_first_seen.parquet"}'
-        ORDER BY history
+        FROM '{table}' ORDER BY history
         """)
-    ohsome = [{"dataset": "ohsome", "download_date": date(2026, 12, 8)}]
+    history = [
+        {"dataset": "geofabrik-ontario-history", "download_date": date(2026, 12, 8)}
+    ]
     assert rows == [
-        # oneway changed from yes to no in 2020; adding lanes isn't a change.
-        ("oneway", "way", 10, datetime(2012, 5, 5), datetime(2020, 2, 2), "no",
-         ohsome),
+        # oneway first tagged in 2014, changed to no in 2020; lanes isn't a change.
+        ("oneway", "way", 10, datetime(2014, 6, 1), datetime(2020, 2, 2), "no",
+         history),
         # A restriction's change is a change to its restriction tags only.
         ("turn_restrictions", "relation", 20, datetime(2015, 3, 1, 10),
-         datetime(2015, 3, 1, 10), "no_left_turn", ohsome),
+         datetime(2015, 3, 1, 10), "no_left_turn", history),
     ]  # fmt: skip
+    # Internal extracts name their contributors; none of that is staged.
+    columns = query(f"SELECT name FROM parquet_schema('{table}')")
+    assert not {"user", "uid", "changeset"} & {name for (name,) in columns}
 
 
-def test_without_ohsome_history_the_build_skips_first_seen_dates(
+def test_without_the_history_extract_the_build_skips_first_seen_dates(
     built: Path,
 ) -> None:
     assert not (built / "osm_first_seen.parquet").exists()

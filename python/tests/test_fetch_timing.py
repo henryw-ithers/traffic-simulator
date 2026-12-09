@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from osm_fixtures import FakeOhsome, fake_download
+from osm_fixtures import fake_download
 from timing_fixtures import TIMING_PACKAGE, TIMING_ZIP
 from traffic_sim.fetch import fetch
 
@@ -60,7 +60,6 @@ def test_unchanged_feed_saves_nothing_and_logs_the_check(tmp_path: Path) -> None
         today=TODAY,
         get=fake_get(OLD_FEED),
         download=fake_download,
-        ohsome=FakeOhsome(),
     )
     assert not snapshot(tmp_path, "2026-12-05").exists()
     assert checks(tmp_path) == [
@@ -76,7 +75,6 @@ def test_changed_feed_saves_a_new_snapshot(tmp_path: Path) -> None:
         today=TODAY,
         get=fake_get(NEW_FEED),
         download=fake_download,
-        ohsome=FakeOhsome(),
     )
     assert snapshot(tmp_path, "2026-12-05").read_bytes() == NEW_FEED
     assert old.read_bytes() == OLD_FEED
@@ -89,14 +87,12 @@ def test_checks_append_to_the_log(tmp_path: Path) -> None:
         today=date(2026, 12, 4),
         get=fake_get(OLD_FEED),
         download=fake_download,
-        ohsome=FakeOhsome(),
     )
     fetch(
         tmp_path,
         today=TODAY,
         get=fake_get(OLD_FEED),
         download=fake_download,
-        ohsome=FakeOhsome(),
     )
     assert checks(tmp_path) == [
         "checked_on,sha256,result",
@@ -113,7 +109,6 @@ def test_existing_snapshot_for_today_is_never_overwritten(tmp_path: Path) -> Non
         force=True,
         get=fake_get(NEW_FEED),
         download=fake_download,
-        ohsome=FakeOhsome(),
     )
     assert existing.read_bytes() == OLD_FEED
     assert checks(tmp_path)[-1] == f"2026-12-05,{sha256(NEW_FEED)},kept_existing"
