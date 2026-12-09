@@ -156,6 +156,7 @@ def build_signals_mart(
                     WHEN 'TransSuite' THEN false
                 END AS adaptive,
                 control_mode,
+                activation_date,
                 centreline_intersection_id,
                 match_method,
                 match_distance_m,
