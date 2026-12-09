@@ -28,6 +28,9 @@ expressway access point on today's Centreline (``expressway_access``), and
 neighbours, within ``NEIGHBOUR_MAX_KM``) to the nearest signal activated before
 D. The signals file lists only today's signals, so one removed before 2026 is
 never seen.
+
+Issue #30's ``turn_banned`` comes from today's OpenStreetMap turn restrictions,
+each unknown before the date it is known from (see ``turn_restrictions``).
 """
 
 from __future__ import annotations
@@ -36,7 +39,9 @@ import csv
 from datetime import date, timedelta
 from pathlib import Path
 
+from traffic_sim import pipeline
 from traffic_sim.lanes import approach_lanes
+from traffic_sim.layout_history import load_layout_history
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     expressway_access,
@@ -51,6 +56,7 @@ from traffic_sim.pipeline import REFERENCE_DIR, connect
 from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
+from traffic_sim.turn_restrictions import TURN_BANNED, restriction_tables
 
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
@@ -70,7 +76,10 @@ TABLES = {
     "stations": "marts/rapid_transit_stations.parquet",
     "segment_ways": "staged/osm_segment_ways.parquet",
     "ways": "staged/osm_ways.parquet",
+    "osm_restrictions": "staged/osm_turn_restrictions.parquet",
 }
+FIRST_SEEN = "staged/osm_first_seen.parquet"  # optional: absent until history is
+
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to
@@ -199,6 +208,7 @@ def examples(
     out_dir: Path,
     split_file: Path | None = None,
     continuations: Path | None = None,
+    layout_history: Path | None = None,
     school_calendar: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
@@ -214,7 +224,8 @@ def examples(
     the last volume is null, as if never counted. Without one (the split is
     drawn from the examples) the neighbour and last-volume columns are null.
     ``is_school_day`` is null on dates outside every school year in
-    ``school_calendar``. Raises BuildError if a table is missing.
+    ``school_calendar``. ``layout_history`` (default: the build's) dates turn
+    restrictions. Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -227,7 +238,17 @@ def examples(
         name: f"read_parquet({sql_string(data_dir / p)})" for name, p in TABLES.items()
     }
     out = out_dir / "examples.parquet"
+    # Looked up at call time so tests can point the default at a fixture.
+    events = load_layout_history(Path(layout_history or pipeline.LAYOUT_HISTORY_FILE))
+    first_seen = data_dir / FIRST_SEEN
+    history_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet("
+        f"{sql_string(first_seen)}))"
+        if first_seen.is_file()
+        else ""
+    )
     with connect() as con:
+        restriction_tables(con, data_dir / "staged", events)
         ends = segment_ends(con, t["segments"])
         # Looked up at call time so tests can point the default at a fixture.
         known = load_continuations(continuations or CONTINUATIONS_FILE)
@@ -305,7 +326,9 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
                 (SELECT any_value(provenance) FROM {t["signals"]}),
                 (SELECT any_value(provenance) FROM {t["stations"]}),
-                (SELECT any_value(provenance) FROM {t["segment_ways"]})
+                (SELECT any_value(provenance) FROM {t["segment_ways"]}),
+                (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
+                {history_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -492,6 +515,7 @@ def examples(
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL
                 ),
+                {TURN_BANNED},
                 defaults AS (
                     SELECT * FROM read_csv({sql_string(LANE_DEFAULTS_FILE)},
                         columns = {{'road_class': 'VARCHAR',
@@ -597,6 +621,10 @@ def examples(
                         THEN ow_a.one_way END AS approach_one_way,
                     CASE WHEN h.current_layout IS DISTINCT FROM false
                         THEN ow_x.one_way END AS exit_one_way,
+                    -- No restriction names the movement: allowed.
+                    CASE WHEN tb.count_date IS NULL THEN false
+                        ELSE tb.turn_banned END AS turn_banned,
+                    tb.turn_restriction_id, tb.turn_restriction_known_from,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -654,6 +682,11 @@ def examples(
                 LEFT JOIN one_way AS ow_x
                     ON ow_x.centreline_intersection_id = h.centreline_intersection_id
                     AND ow_x.side = h.exit_side
+                LEFT JOIN turn_dated AS tb
+                    ON tb.centreline_intersection_id = h.centreline_intersection_id
+                    AND tb.count_date = h.count_date
+                    AND tb.hour_start = h.hour_start
+                    AND tb.approach = h.approach AND tb.movement = h.movement
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)

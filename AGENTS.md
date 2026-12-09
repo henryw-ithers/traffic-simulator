@@ -60,7 +60,7 @@ Add dependencies with `uv add` so `uv.lock` stays current; CI installs with `--l
 The data pipeline (needs network for `fetch`; CI doesn't run it):
 
 ```bash
-uv run traffic-sim fetch      # raw Toronto Open Data, OSM (Geofabrik, ohsome) and TTC GTFS into /data/raw/
+uv run traffic-sim fetch      # raw Toronto Open Data, OSM (Geofabrik) and TTC GTFS into /data/raw/
 uv run traffic-sim build      # staged and mart Parquet tables
 uv run traffic-sim coverage   # Study Area coverage summary, data-quality findings, map
 uv run traffic-sim examples    # Volume Model examples: label, features, rows dropped per filter

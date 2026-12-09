@@ -6,11 +6,6 @@ from urllib.parse import parse_qs, urlparse
 
 import osmium
 
-OHSOME_METADATA = {
-    "apiVersion": "2.1.3",
-    "temporalExtent": {"start": "2007-10-08T00:00:00Z", "end": "2026-12-07T21:00:00Z"},
-}
-
 
 def fake_get(url: str) -> bytes:
     """Toronto Open Data's CKAN API, with no package publishing extra files."""
@@ -26,21 +21,6 @@ def fake_get(url: str) -> bytes:
 
 def fake_download(url: str, dest: Path) -> None:
     dest.write_bytes(url.encode())
-
-
-class FakeOhsome:
-    """The ohsome API: metadata, and a named response per extraction filter."""
-
-    def __init__(self) -> None:
-        self.posts: list[tuple[str, dict]] = []
-
-    def __call__(self, path: str, body: dict | None) -> bytes:
-        if body is None:
-            assert path == "metadata"
-            return json.dumps(OHSOME_METADATA).encode()
-        self.posts.append((path, body))
-        name = "turn_restrictions" if "restriction" in body["filter"] else "oneway"
-        return f"rows for {name}".encode()
 
 
 EXTRACT_DATE = "2026-12-08"
@@ -59,11 +39,11 @@ def write_extract(
     ways: list[Way] = (),
     relations: list[Relation] = (),
     day: str = EXTRACT_DATE,
+    path: Path | None = None,
 ) -> Path:
     """A hand-made Geofabrik extract, as an ``.osm.pbf`` with its header timestamp."""
-    folder = raw_dir / "geofabrik-ontario" / day
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "ontario-latest.osm.pbf"
+    path = path or raw_dir / "geofabrik-ontario" / day / "ontario-latest.osm.pbf"
+    path.parent.mkdir(parents=True, exist_ok=True)
     header = osmium.io.Header()
     header.set("osmosis_replication_timestamp", EXTRACT_TIMESTAMP)
     writer = osmium.SimpleWriter(str(path), header=header, overwrite=True)
@@ -81,28 +61,15 @@ def write_extract(
     return path
 
 
-# An ohsome v2 extraction's rows: (osm_type, osm_id, version, edit_timestamp,
-# valid_to_timestamp, tags). 2222-01-01 marks the current version.
-OhsomeRow = tuple[str, int, int, str, str, dict[str, str]]
-
-
-def write_ohsome(raw_dir: Path, name: str, rows: list[OhsomeRow], day: str) -> Path:
-    """A saved ohsome response, with the GeoParquet columns its v2 API documents
-    (geometry left out: staging doesn't read it)."""
-    import duckdb
-
-    folder = raw_dir / "ohsome" / day
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{name}.parquet"
-    values = ", ".join(
-        f"('{kind}', {osm_id}, {version}, TIMESTAMP '{start}', TIMESTAMP '{end}', "
-        f"MAP {{{', '.join(f'{k!r}: {v!r}' for k, v in tags.items())}}})"
-        for kind, osm_id, version, start, end, tags in rows
-    )
-    duckdb.execute(f"""
-        COPY (SELECT * FROM (VALUES {values}) AS t(osm_type, osm_id, version,
-            edit_timestamp, valid_to_timestamp, tags))
-        TO '{path}' (FORMAT parquet)
-        """)
-    (folder / f"{name}.query.json").write_text(json.dumps({"queried_on": day}))
-    return path
+def write_snapshot(
+    raw_dir: Path,
+    year: int,
+    nodes: list[Node] = (),
+    ways: list[Way] = (),
+    relations: list[Relation] = (),
+    day: str = EXTRACT_DATE,
+) -> Path:
+    """A hand-made January 1 snapshot, ``ontario-YY0101.osm.pbf``."""
+    name = f"ontario-{year % 100:02}0101.osm.pbf"
+    path = raw_dir / "geofabrik-ontario-snapshots" / day / name
+    return write_extract(raw_dir, nodes, ways, relations, path=path)

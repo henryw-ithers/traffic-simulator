@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from osm_fixtures import FakeOhsome, fake_download
+from osm_fixtures import fake_download
 from tmc_fixtures import TMC_PACKAGE
 from traffic_sim.fetch import fetch
 
@@ -47,7 +47,6 @@ def test_fetch_downloads_every_decade_file_in_the_resource_list(
         today=date(2026, 12, 4),
         get=fake_get,
         download=fake_download,
-        ohsome=FakeOhsome(),
     )
     folder = tmp_path / TMC_PACKAGE / "2026-12-04"
     assert sorted(path.name for path in folder.iterdir()) == [

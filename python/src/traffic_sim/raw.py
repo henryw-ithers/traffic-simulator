@@ -86,7 +86,7 @@ SIGNAL_TIMING_CHECKS = "checks.csv"
 
 
 # OpenStreetMap (ADR-0016), outside Toronto Open Data, so not in SOURCES. The
-# resource IDs are unused: Geofabrik has a fixed URL, ohsome answers queries.
+# resource ID is unused: Geofabrik has a fixed URL.
 GEOFABRIK_URL = (
     "https://download.geofabrik.de/north-america/canada/ontario/ontario-latest.osm.pbf"
 )
@@ -94,31 +94,16 @@ ONTARIO_PBF = Resource("ontario-latest.osm.pbf", "")
 GEOFABRIK = Source("geofabrik-ontario", (ONTARIO_PBF,))
 
 
-@dataclass(frozen=True)
-class OhsomeQuery:
-    """One ohsome extraction, saved as ``<name>.parquet`` with ``<name>.query.json``."""
-
-    name: str
-    endpoint: str
-    filter: str
-
-    @property
-    def resource(self) -> Resource:
-        return Resource(f"{self.name}.parquet", "")
+# Geofabrik's January 1 snapshots of Ontario (ADR-0016 amendment 2), which date
+# OSM tags to the year. Published from 2014; a snapshot never changes.
+GEOFABRIK_SNAPSHOT_URL = "https://download.geofabrik.de/north-america/canada/ontario/"
+FIRST_SNAPSHOT_YEAR = 2014
+SNAPSHOTS = Source("geofabrik-ontario-snapshots", ())
 
 
-OHSOME_QUERIES = (
-    # Restriction relations are collections, not features, in ohsome's v2 API.
-    OhsomeQuery(
-        "turn_restrictions",
-        "extraction/collections.parquet",
-        "type:relation and type=restriction",
-    ),
-    OhsomeQuery(
-        "oneway", "extraction/features.parquet", "type:way and highway=* and oneway=*"
-    ),
-)
-OHSOME = Source("ohsome", tuple(query.resource for query in OHSOME_QUERIES))
+def snapshot(year: int) -> Resource:
+    """The January 1 snapshot of ``year``: ``ontario-YY0101.osm.pbf``."""
+    return Resource(f"ontario-{year % 100:02}0101.osm.pbf", "")
 
 
 @dataclass(frozen=True)
