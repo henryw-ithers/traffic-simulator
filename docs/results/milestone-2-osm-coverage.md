@@ -49,3 +49,14 @@ The matching looks sound. On arterials, collectors and local streets, the first 
 - **One-way streets:** OpenStreetMap leaves `oneway` off two-way streets, so its low share is expected. Group 3 uses the Centreline's one-way code.
 - **Restriction dates:** the ohsome history isn't downloaded yet, so restrictions can't be dated. ohsome's v2 API needs an API key (see data-sources.md).
 - **Unmatched approaches:** about 12% of signalized approaches have no matched road, against 4% of all approaches. Big junctions are mapped as separate carriageways and turn lanes, which the 20 m rule can miss.
+
+## Lane feature sources (issue #31)
+
+Share of examples (one row per hourly movement) whose lane features came from each source, on the examples built 2026-12-09. *Tagged* is OpenStreetMap, *researched* the by-law rush-hour rules, *assumed* the defaults by road class.
+
+| Examples | Count | Lanes from OSM | Parking tagged | Parking researched | Parking assumed |
+|---|---:|---:|---:|---:|---:|
+| Study Area | 1,180,476 | 78.9% | 5.2% | 11.3% | 83.5% |
+| All (citywide) | 2,689,512 | 50.2% | 2.5% | 5.0% | 92.5% |
+
+Outside the Study Area there's no OpenStreetMap road and no researched rule, so those rows take the defaults. `turn:lanes` gives turn-lane counts for 10.3% of Study Area examples. On weekdays at approaches with a researched rule, effective lanes average 1.67 to 1.72 in the 07:00, 08:00, 16:00 and 17:00 hours against 1.07 to 1.13 at midday.

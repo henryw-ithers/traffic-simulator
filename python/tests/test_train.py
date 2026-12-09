@@ -113,6 +113,8 @@ def examples_frame() -> pd.DataFrame:
                             "layout_history_known": cid % 4 != 0,
                             "pandemic_period": year in (2020, 2021),
                             "last_volume": None if year == 2018 else round(volume),
+                            "street_neighbour_volume": round(volume * 0.9),
+                            "refit_street_neighbour_volume": round(volume * 0.9),
                             "volume": max(0, round(volume)),
                         })  # fmt: skip
     return pd.DataFrame(rows)
@@ -161,6 +163,10 @@ def read(path: Path) -> pd.DataFrame:
         ({"quantiles": [0.05, 0.5, 0.95]}, "quantiles"),
         ({"features": []}, "features"),
         ({"features": ["hour", "volume"]}, "volume"),
+        (
+            {"features": ["hour", "refit_street_neighbour_volume"]},
+            "refit_street_neighbour_volume",
+        ),
         ({"hyperparameters": {"objective": "l2"}}, "objective"),
         ({"hyperparameters": {"num_boost_round": 5}}, "num_boost_round"),
         ({"num_boost_round": 0}, "num_boost_round"),
@@ -270,10 +276,12 @@ def test_pandemic_end_moves_the_weighted_window(run_dir: Path) -> None:
 LAG_FEATURES = [*FEATURES[:-1], "last_volume"]
 
 
-def change_last_volume(run_dir: Path, where: str, value: str) -> None:
+def change_last_volume(
+    run_dir: Path, where: str, value: str, column: str = "last_volume"
+) -> None:
     duckdb.connect().execute(f"""COPY (
         SELECT * REPLACE (CASE WHEN {where} THEN {value}
-            ELSE last_volume END AS last_volume)
+            ELSE {column} END AS {column})
         FROM '{run_dir / "examples.parquet"}') TO '{run_dir / "changed.parquet"}'
         (FORMAT parquet)""")
     (run_dir / "changed.parquet").replace(run_dir / "examples.parquet")
@@ -306,6 +314,30 @@ def test_time_test_rows_at_validation_intersections_keep_history(
     pd.testing.assert_frame_equal(
         before[~rows].drop(columns="last_volume"),
         after[~rows].drop(columns="last_volume"),
+    )
+
+
+def test_the_refit_reads_neighbours_at_validation_intersections_selection_doesnt(
+    run_dir: Path,
+) -> None:
+    features = [*FEATURES, "street_neighbour_volume"]
+    before = run_lightgbm(run_dir, "before", features=features)
+    # A time test row whose nearest neighbour is a validation intersection: only
+    # the refit's column has it (#28).
+    at_3 = "centreline_intersection_id = 3 AND count_date >= DATE '2025-01-01'"
+    change_last_volume(run_dir, at_3, "0", "refit_street_neighbour_volume")
+    after = run_lightgbm(run_dir, "after", features=features)
+    rows = (before.centreline_intersection_id == 3) & (before.test_set == "time_test")
+    assert rows.any()
+    assert not np.allclose(before.q50[rows], after.q50[rows])
+    # Selection never reads the refit's column.
+    change_last_volume(run_dir, "true", "0", "refit_street_neighbour_volume")
+    valid = before.test_set == "validation"
+    pd.testing.assert_frame_equal(
+        before[valid].drop(columns="refit_street_neighbour_volume"),
+        run_lightgbm(run_dir, "all", features=features)[valid].drop(
+            columns="refit_street_neighbour_volume"
+        ),
     )
 
 

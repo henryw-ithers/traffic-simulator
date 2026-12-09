@@ -46,10 +46,11 @@ HIGH = [
     ["King St W", "Roncesvalles Ave"],
     ["Dundas St W", "Roncesvalles Ave"],
     ["Bloor St E", "Prince Edward Viaduct", "Danforth Ave"],
+    # Henry, 2026-12-08 (#28): northbound only, onto Bloor and over the viaduct
+    ["Parliament St", "Bloor St E", "Prince Edward Viaduct", "Danforth Ave"],
     ["Laird Dr", "Leaside Bdge", "Millwood Rd"],
     ["Front St E", "Wellington St E"],
     ["Chaplin Cres", "Davisville Ave"],
-    ["Brentcliffe Rd", "Broadway Ave"],
     ["Jarvis St", "Mount Pleasant Rd"],
 ]
 LOW = [

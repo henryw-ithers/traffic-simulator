@@ -98,7 +98,7 @@ What it shows:
 | Unseen intersections | 209,976 | 64.59 | 65.94 | −1.35 | 0.599 | 0.597 |
 | 2024 rows, other intersections | 165,108 | 44.41 | 45.17 | −0.76 | 0.760 | 0.766 |
 
-Under #25's single-group rule (lower validation MAE by at least 0.5, and unseen intersections no more than 0.5 worse) the group is kept. Run-to-run noise on validation MAE is about 0.6 vehicles an hour, so the 1.09 gain is less than twice the noise: real but modest. The share of rows with GEH under 5 barely moves, so the gain is mostly in larger errors on banned movements. The drop-one runs from the all-groups model (#25) are the better test of whether it adds anything beside the one-way and lane groups.
+Under #25's single-group rule (lower validation MAE by at least 0.5, and unseen intersections no more than 0.5 worse) the group is kept. Run-to-run noise on validation MAE is about 0.6 vehicles an hour, so the 1.09 gain is less than twice the noise: probably real, but modest. The share of rows with GEH under 5 barely moves. The drop-one runs from the all-groups model (#25) are the better test of whether it adds anything beside the one-way and lane groups.
 
 ## Known limits
 

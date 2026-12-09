@@ -11,7 +11,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from traffic_sim.examples import PANDEMIC_START
+from traffic_sim.examples import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.raw import BuildError
 from traffic_sim.split import DatasetDownload
 
@@ -27,18 +27,23 @@ NOT_FEATURES = {
     # Sources of point-in-time features, kept for the leak audit.
     "street_neighbour_id",
     "street_neighbour_count_date",
+    # The refit's neighbours, which may be validation intersections (#28);
+    # quantile_lightgbm swaps them in for the refit, never in selection.
+    "refit_street_neighbour_volume",
+    "refit_street_neighbour_km",
+    "refit_street_neighbour_id",
+    "refit_street_neighbour_count_date",
     "last_volume_count_date",
     "area_trend_source_date",
     "area_trend_neighbour_ids",
     "recent_area_trend_source_date",
     "recent_area_trend_neighbour_ids",
+    # Which source filled the lane features (issue #31).
+    "lanes_source",
+    "parking_source",
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 
-# Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
-# were 0.82 to 0.91 of 2017-19 levels from 2020 to 2023). The examples'
-# pandemic_period column still ends 2021-12-31.
-PANDEMIC_END = date(2022, 12, 31)
 
 HISTORY_COLUMNS = [
     "years_since_last_count",
