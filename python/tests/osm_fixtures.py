@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import osmium
+
 OHSOME_METADATA = {
     "apiVersion": "2.1.3",
     "temporalExtent": {"start": "2007-10-08T00:00:00Z", "end": "2026-12-07T21:00:00Z"},
@@ -39,3 +41,41 @@ class FakeOhsome:
         self.posts.append((path, body))
         name = "turn_restrictions" if "restriction" in body["filter"] else "oneway"
         return f"rows for {name}".encode()
+
+
+EXTRACT_DATE = "2026-12-08"
+EXTRACT_TIMESTAMP = "2026-12-07T21:21:02Z"
+
+# A node is (id, lon, lat); a way (id, node ids, tags); a relation
+# (id, [(member type, ref, role)], tags).
+Node = tuple[int, float, float]
+Way = tuple[int, list[int], dict[str, str]]
+Relation = tuple[int, list[tuple[str, int, str]], dict[str, str]]
+
+
+def write_extract(
+    raw_dir: Path,
+    nodes: list[Node] = (),
+    ways: list[Way] = (),
+    relations: list[Relation] = (),
+    day: str = EXTRACT_DATE,
+) -> Path:
+    """A hand-made Geofabrik extract, as an ``.osm.pbf`` with its header timestamp."""
+    folder = raw_dir / "geofabrik-ontario" / day
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "ontario-latest.osm.pbf"
+    header = osmium.io.Header()
+    header.set("osmosis_replication_timestamp", EXTRACT_TIMESTAMP)
+    writer = osmium.SimpleWriter(str(path), header=header, overwrite=True)
+    try:
+        for node_id, lon, lat in nodes:
+            writer.add_node(osmium.osm.mutable.Node(id=node_id, location=(lon, lat)))
+        for way_id, refs, tags in ways:
+            writer.add_way(osmium.osm.mutable.Way(id=way_id, nodes=refs, tags=tags))
+        for relation_id, members, tags in relations:
+            writer.add_relation(
+                osmium.osm.mutable.Relation(id=relation_id, members=members, tags=tags)
+            )
+    finally:
+        writer.close()
+    return path

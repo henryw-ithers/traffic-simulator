@@ -28,6 +28,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
+from traffic_sim.osm import study_area_aoi
 from traffic_sim.pipeline import STUDY_AREA_FILE
 from traffic_sim.raw import (
     GEOFABRIK,
@@ -48,9 +49,6 @@ from traffic_sim.raw import (
 CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 
 OHSOME_BASE = "https://api.heigit.org/ohsome-api/v2"
-AOI_BUFFER_DEGREES = 0.01
-"""About 1 km round the Study Area's bounding box, so roads at its edge keep
-their far ends."""
 
 HttpGet = Callable[[str], bytes]
 HttpDownload = Callable[[str, Path], None]
@@ -182,20 +180,6 @@ def fetch_extract(
     download(GEOFABRIK_URL, partial)
     partial.replace(dest)
     print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
-
-
-def study_area_aoi(study_area: Path) -> list[float]:
-    """``[xmin, ymin, xmax, ymax]``: the Study Area's bounding box plus the buffer."""
-    features = json.loads(Path(study_area).read_text())["features"]
-    points = [
-        point
-        for feature in features
-        for ring in feature["geometry"]["coordinates"]
-        for point in ring
-    ]
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    pad = AOI_BUFFER_DEGREES
-    return [min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad]
 
 
 def fetch_ohsome(

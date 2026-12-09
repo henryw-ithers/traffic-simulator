@@ -36,6 +36,10 @@ NEAREST_INTERSECTION_TOLERANCE_M = 30.0
 """How far a count location or signal without a usable Centreline ID may sit
 from the Centreline intersection it is matched to."""
 
+ROAD_CLASS_CODES = "road_class_code BETWEEN 201100 AND 201899"
+"""Centreline feature codes that are roads (201xxx); railways, rivers, trails and
+the like don't make an intersection leg."""
+
 PROJECTED_CRS = "EPSG:2952"  # NAD83(CSRS) / MTM zone 10, metres, covers Toronto
 
 

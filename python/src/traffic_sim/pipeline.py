@@ -19,6 +19,7 @@ from traffic_sim.marts import (
     build_signals_mart,
     build_turning_volumes_marts,
 )
+from traffic_sim.osm import stage_osm
 from traffic_sim.staging import (
     stage_centreline_intersections,
     stage_centreline_segments,
@@ -77,3 +78,4 @@ def build(
         build_turning_volumes_marts(con, staged_dir, marts_dir, study_area, events)
         add_screening_fields(con, marts_dir)
         stage_phase_events(con, raw_dir, staged_dir)
+        stage_osm(con, raw_dir, staged_dir, study_area)

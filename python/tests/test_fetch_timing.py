@@ -9,8 +9,8 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from timing_fixtures import TIMING_PACKAGE, TIMING_ZIP
 from osm_fixtures import FakeOhsome, fake_download
+from timing_fixtures import TIMING_PACKAGE, TIMING_ZIP
 from traffic_sim.fetch import fetch
 
 TODAY = date(2026, 12, 5)

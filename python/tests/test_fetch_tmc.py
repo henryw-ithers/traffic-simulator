@@ -8,8 +8,8 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from tmc_fixtures import TMC_PACKAGE
 from osm_fixtures import FakeOhsome, fake_download
+from tmc_fixtures import TMC_PACKAGE
 from traffic_sim.fetch import fetch
 
 # Names as Toronto Open Data lists them: file resources end in .csv/.xml/.json, the

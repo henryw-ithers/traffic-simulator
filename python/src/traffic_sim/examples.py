@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
+from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     load_continuations,
     segment_ends,
@@ -38,10 +38,6 @@ TABLES = {
     "signals": "marts/signals.parquet",
     "segments": "staged/centreline_segments.parquet",
 }
-
-ROAD_CLASS_CODES = "road_class_code BETWEEN 201100 AND 201899"
-"""Centreline feature codes that are roads (201xxx); railways, rivers, trails and
-the like don't make an intersection leg."""
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to

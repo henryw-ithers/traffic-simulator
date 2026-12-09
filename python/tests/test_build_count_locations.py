@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from centreline_fixtures import intersection_row, write_centreline
+from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import TMC_PACKAGE, tmc_row, write_tmc
@@ -80,6 +81,7 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
     rows = [tmc_row(c, "08:00", "08:15", n_appr_cars_t=10) for c in COUNTS]
     write_tmc(raw_dir, "tmc_raw_data_2020_2029.csv", "2026-11-21", rows)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
     build(raw_dir, tmp_path / "out", study_area=study_area)
     return tmp_path / "out"
 
