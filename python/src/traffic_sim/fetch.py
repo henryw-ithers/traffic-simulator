@@ -20,8 +20,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import re
+import shutil
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
