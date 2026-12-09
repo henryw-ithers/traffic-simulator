@@ -79,9 +79,12 @@ PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18
 # Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
 # Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020).
 PANDEMIC_START = date(2020, 3, 17)
-# The column's end, 2021-12-31, is Henry's call (2026-12-04), not a legal date;
-# the Model Config's pandemic_end (model_config.PANDEMIC_END) is later.
-PANDEMIC = f"h.count_date BETWEEN DATE '{PANDEMIC_START}' AND DATE '2021-12-31'"
+# Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
+# were 0.82 to 0.91 of 2017-19 levels from 2020 to 2023). The column and the
+# Model Config's default pandemic_end (model_config) both end here (#28; the
+# column ended 2021-12-31 in part 1).
+PANDEMIC_END = date(2022, 12, 31)
+PANDEMIC = f"h.count_date BETWEEN DATE '{PANDEMIC_START}' AND DATE '{PANDEMIC_END}'"
 """``pandemic_period``: counted while COVID-19 made traffic abnormal."""
 
 ROAD_CLASS_GROUP = """CASE
@@ -107,6 +110,29 @@ FILTERS = [
 # from the N approach turning left heads east), right one step anticlockwise.
 EXIT_SIDE = """'NESW'[(instr('NESW', approach) - 1
     + CASE movement WHEN 'through' THEN 2 WHEN 'left' THEN 1 ELSE 3 END) % 4 + 1]"""
+
+
+def neighbour_cte(name: str, allowed: str) -> str:
+    """A ``WITH`` entry: per example hour and approach, the nearest of the
+    ``candidates`` meeting ``allowed`` with a count of that hour before the
+    example, and its latest such count."""
+    return f"""{name} AS (
+        SELECT k.*, f.volume, c.distance_km, f.neighbour_id,
+            f.count_date AS neighbour_count_date
+        FROM (SELECT DISTINCT centreline_intersection_id, count_date,
+                hour(hour_start) AS hour, approach FROM usable) AS k
+        JOIN candidates AS c
+            ON c.centreline_intersection_id = k.centreline_intersection_id
+            AND c.side = k.approach AND {allowed}
+        JOIN flow AS f
+            ON f.neighbour_id = c.neighbour_id
+            AND f.exit_side = c.neighbour_side
+            AND f.hour = k.hour AND f.count_date < k.count_date
+        QUALIFY row_number() OVER (
+            PARTITION BY k.centreline_intersection_id, k.count_date,
+                k.hour, k.approach
+            ORDER BY c.distance_km, f.count_date DESC) = 1
+    )"""
 
 
 def easter(year: int) -> date:
@@ -182,12 +208,13 @@ def examples(
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
     ``split_file`` is the split file: same-street neighbours never come from
-    its location test, validation or Confirmation Set intersections, and at its
-    location test intersections the last volume is null, as if never counted.
-    Without one (the split is drawn from the examples) the neighbour and
-    last-volume columns are null. ``is_school_day`` is null on dates outside
-    every school year in ``school_calendar``. Raises BuildError if a table is
-    missing.
+    its location test or Confirmation Set intersections, nor from its
+    validation intersections except in the ``refit_street_neighbour_*`` columns
+    that the refit for the test sets uses; at its location test intersections
+    the last volume is null, as if never counted. Without one (the split is
+    drawn from the examples) the neighbour and last-volume columns are null.
+    ``is_school_day`` is null on dates outside every school year in
+    ``school_calendar``. Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -233,18 +260,17 @@ def examples(
                 FROM {t["hourly"]} WHERE centreline_intersection_id IS NOT NULL"""
             ).fetchall()
         }
-        # Neighbours skip validation intersections too, so validation rehearses
-        # the location test. The lag is kept there: the refit for the test sets
-        # learns from validation's counts, and selection blanks it
-        # (quantile_lightgbm.blank_history).
+        # Selection's neighbours skip validation intersections too, so
+        # validation rehearses the location test; the refit_ neighbours and the
+        # lag don't, since the refit for the test sets learns from validation's
+        # counts (selection blanks the lag: quantile_lightgbm.blank_history).
         split = load_split(split_file) if split_file else None
-        held_out = (
-            set(split.location_test_ids + split.validation_ids) if split else set()
-        )
+        never_counted = set(split.location_test_ids) if split else set()
+        held_out = set(never_counted)
         if split and split.confirmation:  # never in a fit (issue #27)
             held_out |= set(split.confirmation.ids)
         allowed = counted - held_out if split else set()
-        never_counted = set(split.location_test_ids) if split else set()
+        validation = ", ".join(map(str, split.validation_ids if split else []))
         has_history = (
             "k.centreline_intersection_id NOT IN "
             f"({', '.join(map(str, never_counted))})"
@@ -260,7 +286,9 @@ def examples(
             ).fetchall()
         }
         signal_candidates = street_neighbours(ends, counted, signalled)  # noqa: F841
-        nearby = road_neighbours(ends, counted, allowed)  # noqa: F841
+        # The area trend never reads validation intersections (issue #33).
+        trend_allowed = allowed - set(split.validation_ids) if split else set()
+        nearby = road_neighbours(ends, counted, trend_allowed)  # noqa: F841
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -339,23 +367,10 @@ def examples(
                 ),
                 -- The nearest neighbour up the approach's street with a count of
                 -- the same hour dated before the example; its latest such count.
-                neighbour AS (
-                    SELECT k.*, f.volume, c.distance_km, f.neighbour_id,
-                        f.count_date AS neighbour_count_date
-                    FROM (SELECT DISTINCT centreline_intersection_id, count_date,
-                            hour(hour_start) AS hour, approach FROM usable) AS k
-                    JOIN candidates AS c
-                        ON c.centreline_intersection_id = k.centreline_intersection_id
-                        AND c.side = k.approach
-                    JOIN flow AS f
-                        ON f.neighbour_id = c.neighbour_id
-                        AND f.exit_side = c.neighbour_side
-                        AND f.hour = k.hour AND f.count_date < k.count_date
-                    QUALIFY row_number() OVER (
-                        PARTITION BY k.centreline_intersection_id, k.count_date,
-                            k.hour, k.approach
-                        ORDER BY c.distance_km, f.count_date DESC) = 1
-                ),
+                -- Selection's (neighbour) skips validation intersections.
+                {neighbour_cte("neighbour", f"c.neighbour_id NOT IN ({validation})"
+                    if validation else "true")},
+                {neighbour_cte("refit_neighbour", "true")},
                 -- The same movement and hour at this intersection on its latest
                 -- earlier count in the same Layout Period, not during
                 -- construction; none at the split's location test intersections.
@@ -546,6 +561,10 @@ def examples(
                     -- Sources of the point-in-time features, for the leak audit.
                     n.neighbour_id AS street_neighbour_id,
                     n.neighbour_count_date AS street_neighbour_count_date,
+                    rn.volume AS refit_street_neighbour_volume,
+                    rn.distance_km AS refit_street_neighbour_km,
+                    rn.neighbour_id AS refit_street_neighbour_id,
+                    rn.neighbour_count_date AS refit_street_neighbour_count_date,
                     l.last_volume_count_date,
                     g.area_trend_source_date, g.area_trend_neighbour_ids,
                     rg.recent_area_trend_source_date,
@@ -597,6 +616,10 @@ def examples(
                     ON n.centreline_intersection_id = h.centreline_intersection_id
                     AND n.count_date = h.count_date
                     AND n.hour = hour(h.hour_start) AND n.approach = h.approach
+                LEFT JOIN refit_neighbour AS rn
+                    ON rn.centreline_intersection_id = h.centreline_intersection_id
+                    AND rn.count_date = h.count_date
+                    AND rn.hour = hour(h.hour_start) AND rn.approach = h.approach
                 LEFT JOIN last AS l
                     ON l.centreline_intersection_id = h.centreline_intersection_id
                     AND l.count_date = h.count_date

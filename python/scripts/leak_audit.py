@@ -1,14 +1,15 @@
 """Issue #20's leak audit of the point-in-time features on the real examples,
 with issue #33's area trends.
 
-(a) No ``street_neighbour_volume``, ``last_volume``, ``area_trend`` or
-    ``recent_area_trend`` comes from a count dated on or after the example's
-    date.
+(a) No ``street_neighbour_volume``, ``refit_street_neighbour_volume``,
+    ``last_volume``, ``area_trend`` or ``recent_area_trend`` comes from a count
+    dated on or after the example's date.
     No ``next_signal_km`` comes from a signal activated on or after it (#34).
 (b) None comes from a location test intersection, and no neighbour from a
-    validation or Confirmation Set intersection, nor any area trend
-    neighbour; ``area_trend`` and ``growth_adjusted_last_volume`` are null at
-    location test intersections (the lag's source is the example's own
+    validation or Confirmation Set intersection (except a validation one in
+    the refit's), nor any area trend neighbour; ``area_trend`` and
+    ``growth_adjusted_last_volume`` are null at location test intersections
+    (the lag's source is the example's own
     intersection, so it must be null at location test intersections; at
     validation intersections selection blanks it, checked in (c)).
 (c) At predict time, through ``quantile_lightgbm.blank_history``: in
@@ -58,6 +59,7 @@ def main(examples: Path, config_path: Path) -> int:
     confirmation = split.confirmation.ids if split.confirmation else []
     held_out = id_list(split.location_test_ids + split.validation_ids + confirmation)
     location_test = id_list(split.location_test_ids)
+    refit_held_out = id_list(split.location_test_ids + confirmation)
     counts = {
         "(a) neighbour source on or after the example date": """
             street_neighbour_volume IS NOT NULL
@@ -65,6 +67,12 @@ def main(examples: Path, config_path: Path) -> int:
         "(a) neighbour value without a source date": """
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_count_date IS NULL""",
+        "(a) refit neighbour source on or after the example date": """
+            refit_street_neighbour_volume IS NOT NULL
+            AND NOT refit_street_neighbour_count_date < count_date""",
+        "(a) refit neighbour value without a source date": """
+            refit_street_neighbour_volume IS NOT NULL
+            AND refit_street_neighbour_count_date IS NULL""",
         "(a) lag source on or after the example date": """
             last_volume IS NOT NULL AND NOT last_volume_count_date < count_date""",
         "(a) lag value without a source date": """
@@ -77,6 +85,10 @@ def main(examples: Path, config_path: Path) -> int:
         "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",
+        "(b) refit neighbour at a location test or Confirmation Set intersection": (
+            f"""refit_street_neighbour_volume IS NOT NULL
+            AND refit_street_neighbour_id IN ({refit_held_out})"""
+        ),
         "(b) lag at a location test intersection": f"""
             last_volume IS NOT NULL
             AND centreline_intersection_id IN ({location_test})""",

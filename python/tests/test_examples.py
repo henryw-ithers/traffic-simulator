@@ -10,12 +10,13 @@ movements), so each kept or dropped count is 12 rows.
   dropped) and 2023.
 - Intersection 300: no layout history, no signal, one Collector leg; a 2018
   count, then counts either side of the pandemic period's edges (2020-03-16,
-  2020-03-17 and 2021-12-31).
+  2020-03-17, 2022-12-31 and 2023-01-01).
 - A 2020 count with retired Centreline ID 999, nowhere near an intersection.
 """
 
 import csv
 import json
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -30,6 +31,7 @@ from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
 from traffic_sim.cli import main
 from traffic_sim.examples import examples
+from traffic_sim.model_config import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.pipeline import build
 
 INTERSECTIONS = [
@@ -97,7 +99,8 @@ COUNTS = [
     count("6", "2020-06-02", "999", -79.33),  # retired ID, unmatched
     count("7", "2020-03-16", "300", -79.36),  # the day before the pandemic period
     count("8", "2020-03-17", "300", -79.36),  # its first day
-    count("9", "2021-12-31", "300", -79.36),  # its last day
+    count("9", "2022-12-31", "300", -79.36),  # its last day
+    count("10", "2023-01-01", "300", -79.36),  # the day after
 ]
 
 
@@ -146,8 +149,8 @@ def read_examples(made: Path) -> list[dict]:
 
 def test_filters_keep_only_usable_full_hours(made: Path) -> None:
     rows = read_examples(made)
-    assert sorted({row["count_id"] for row in rows}) == [3, 4, 5, 7, 8, 9]
-    assert len(rows) == 72
+    assert sorted({row["count_id"] for row in rows}) == [3, 4, 5, 7, 8, 9, 10]
+    assert len(rows) == 84
     assert {row["hour"] for row in rows} == {8}
 
 
@@ -217,13 +220,16 @@ def test_features_of_an_unsignalized_intersection_without_history(made: Path) ->
     assert row["road_class_group"] == "collector"
 
 
-def test_pandemic_period_runs_from_the_emergency_to_the_end_of_2021(
+def test_pandemic_period_runs_from_the_emergency_to_the_model_configs_end(
     made: Path,
 ) -> None:
     rows = read_examples(made)
     assert {
-        c: row_for(rows, c, "N", "through")["pandemic_period"] for c in (3, 5, 7, 8, 9)
-    } == {3: False, 5: False, 7: False, 8: True, 9: True}
+        c: row_for(rows, c, "N", "through")["pandemic_period"]
+        for c in (3, 4, 5, 7, 8, 9, 10)
+    } == {3: True, 4: False, 5: False, 7: False, 8: True, 9: True, 10: False}
+    assert PANDEMIC_START == date(2020, 3, 17)
+    assert PANDEMIC_END == date(2022, 12, 31)
 
 
 def test_provenance_names_every_source(made: Path) -> None:
@@ -250,7 +256,7 @@ def test_command_prints_rows_dropped_and_examples(
     assert main(["examples", "--data-dir", str(data_dir), "--out-dir", str(made)]) == 0
     printed = capsys.readouterr().out
     assert "partial_hour: 12" in printed
-    assert "examples: 72" in printed
+    assert "examples: 84" in printed
 
 
 # Calendar (issue #35): one count a day at intersection 300, each on a date
