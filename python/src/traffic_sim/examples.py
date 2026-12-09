@@ -78,7 +78,6 @@ EXIT_SIDE = """'NESW'[(instr('NESW', approach) - 1
     + CASE movement WHEN 'through' THEN 2 WHEN 'left' THEN 1 ELSE 3 END) % 4 + 1]"""
 
 
-
 def easter(year: int) -> date:
     """Easter Sunday: the anonymous Gregorian algorithm (Meeus, 1991)."""
     a = year % 19
@@ -97,33 +96,39 @@ def nth_monday(year: int, month: int, n: int) -> date:
     return first + timedelta(days=(7 - first.weekday()) % 7 + 7 * (n - 1))
 
 
-def ontario_holidays(year: int) -> set[date]:
-    """Ontario's public holidays under the Employment Standards Act, 2000 (s. 1).
+def monday_holidays(year: int) -> set[date]:
+    """Ontario's public holidays that move with the calendar, plus Good Friday.
 
-    Family Day from 2008, its first year (2008-02-18); see
-    https://www.ontario.ca/document/your-guide-employment-standards-act-0/public-holidays
-    The Civic Holiday (August) and Easter Monday aren't public holidays. A
-    fixed-date holiday on a weekend is also observed on the next weekday that
-    isn't itself a holiday (Christmas on Saturday: Monday; Boxing Day on
-    Sunday: Tuesday), as most employers and the Ontario Public Service do.
+    Schools close on all of them that fall in the school year.
     """
-    fixed = [date(year, 1, 1), date(year, 7, 1), date(year, 12, 25), date(year, 12, 26)]
     may_25 = date(year, 5, 25)
     days = {
-        *fixed,
         easter(year) - timedelta(days=2),  # Good Friday
         may_25 - timedelta(days=may_25.weekday() or 7),  # Victoria Day
         nth_monday(year, 9, 1),  # Labour Day
         nth_monday(year, 10, 2),  # Thanksgiving
     }
     if year >= 2008:
-        days.add(nth_monday(year, 2, 3))  # Family Day
-    for day in fixed:
-        if day.weekday() >= 5:
-            observed = day
-            while observed.weekday() >= 5 or observed in days:
-                observed += timedelta(days=1)
-            days.add(observed)
+        days.add(nth_monday(year, 2, 3))  # Family Day, first held 2008-02-18
+    return days
+
+
+def ontario_holidays(year: int) -> set[date]:
+    """Ontario's public holidays under the Employment Standards Act, 2000.
+
+    https://www.ontario.ca/document/your-guide-employment-standards-act-0/public-holidays
+    The Civic Holiday (August) and Easter Monday aren't public holidays. A
+    fixed-date holiday on a weekend is also observed on the next weekday that
+    isn't itself a holiday (Christmas on Saturday: Monday; Boxing Day on
+    Sunday: Tuesday), as the Ontario Public Service and most employers do.
+    """
+    fixed = [date(year, 1, 1), date(year, 7, 1), date(year, 12, 25), date(year, 12, 26)]
+    days = monday_holidays(year) | set(fixed)
+    for day in (d for d in fixed if d.weekday() >= 5):
+        observed = day
+        while observed.weekday() >= 5 or observed in days:
+            observed += timedelta(days=1)
+        days.add(observed)
     return days
 
 
@@ -172,18 +177,20 @@ def examples(
         [(first, last)] = con.execute(
             f"SELECT year(min(count_date)), year(max(count_date)) FROM {t['hourly']}"
         ).fetchall()
-        holidays = sorted(
-            day for year in range(first or 1, (last or 0) + 1)
-            for day in ontario_holidays(year)
-        )  # fmt: skip
-        # Schools also close on Easter Monday, which isn't a public holiday.
-        closed = holidays + [
-            easter(year) + timedelta(days=1) for year in range(first or 1, (last or 0) + 1)
+        years = range(first or 1, (last or 0) + 1)
+        holidays = sorted(day for year in years for day in ontario_holidays(year))
+        # Schools also close on Easter Monday; New Year's, Christmas and Boxing
+        # Day fall in the winter break, and observed days don't close them
+        # (TDSB resumed on 2011-01-03).
+        closed = [
+            day
+            for year in years
+            for day in monday_holidays(year) | {easter(year) + timedelta(days=1)}
         ]
-        con.execute("CREATE TEMP TABLE holidays AS SELECT unnest($1::DATE[]) AS day",
-                    [holidays])  # fmt: skip
-        con.execute("CREATE TEMP TABLE school_closed AS SELECT unnest($1::DATE[]) AS day",
-                    [closed])  # fmt: skip
+        for name, days in [("holidays", holidays), ("school_closed", closed)]:
+            con.execute(
+                f"CREATE TEMP TABLE {name} AS SELECT unnest($1::DATE[]) AS day", [days]
+            )
         calendar = sql_string(school_calendar or SCHOOL_CALENDAR_FILE)
         counted = {
             row[0]

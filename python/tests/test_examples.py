@@ -269,6 +269,8 @@ CALENDAR_DAYS = {
     "2019-05-07": (False, True),
     "2019-06-28": (False, False),  # after the last day
     "2019-08-05": (False, False),  # Civic Holiday: not statutory; summer
+    # New Year's Day fell on a Saturday: observed Monday, but schools reopened.
+    "2011-01-03": (True, True),
     "2021-12-27": (True, None),  # Christmas fell on a Saturday: observed Monday
     "2021-12-28": (True, None),  # Boxing Day fell on a Sunday: observed Tuesday
 }
@@ -277,6 +279,8 @@ SCHOOL_CALENDAR = [
     "school_year,first_day,last_day,winter_break_start,winter_break_end,"
     "march_break_start,march_break_end,source",
     "2018-2019,2018-09-04,2019-06-27,2018-12-24,2019-01-04,2019-03-11,2019-03-15,"
+    "https://www.tdsb.on.ca/example",
+    "2010-2011,2010-09-07,2011-06-29,2010-12-20,2010-12-31,2011-03-14,2011-03-18,"
     "https://www.tdsb.on.ca/example",
 ]
 
@@ -295,6 +299,8 @@ def calendar_rows(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21",
               [row for c in counts for row in full_hour(c)])  # fmt: skip
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, [("1", "Union Station - Subway Platform", -79.38, 43.645)])
     history = tmp_path / "layout_history.yaml"
     history.write_text("[]")
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
