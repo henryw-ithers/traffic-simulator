@@ -6,13 +6,14 @@ wrote and writes ``examples.parquet`` and ``examples_dropped.csv``.
 Issue #20's features are point-in-time: on a count dated D, the same-street
 neighbour volume and the last volume come from counts before D, and the
 rapid-transit distance from stations open on D. The through-route features
-come from today's Centreline (see ``network_features``).
+come from today's Centreline (see ``network_features``), and the lane
+features from today's OpenStreetMap (see ``lanes``).
 
-Issue #33's area trend is too. A neighbour's change is its count volume over
-an earlier count's, summed over the (hour, approach, movement) cells both
-counted, full hours outside construction; neighbours are counted intersections
-within 2 km by road (``road_neighbours``), never held out. With at least 3
-neighbours, the median change:
+Issue #33's area trend is point-in-time too. A neighbour's change is its
+count volume over an earlier count's, summed over the (hour, approach,
+movement) cells both counted, full hours outside construction; neighbours
+are counted intersections within 2 km by road (``road_neighbours``), never
+held out. With at least 3 neighbours, the median change:
 
 - ``area_trend``: from each neighbour's latest count before D, back to its count
   nearest this intersection's last count before D and within a year of it.
@@ -35,6 +36,7 @@ import csv
 from datetime import date, timedelta
 from pathlib import Path
 
+from traffic_sim.lanes import approach_lanes
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     expressway_access,
@@ -52,6 +54,10 @@ from traffic_sim.staging import sql_string
 
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
+RUSH_HOUR_FILE = REFERENCE_DIR / "rush_hour_no_stopping.csv"
+"""Researched weekday no-stopping hours from the traffic and parking by-law."""
+LANE_DEFAULTS_FILE = REFERENCE_DIR / "lane_defaults_by_road_class.csv"
+"""Lanes and curb parking by road class, where OSM and the by-law are silent."""
 SCHOOL_CALENDAR_FILE = REFERENCE_DIR / "school_calendar.csv"
 """TDSB school years: first and last day, winter break and March break, one
 sourced row a school year (issue #35)."""
@@ -62,6 +68,8 @@ TABLES = {
     "signals": "marts/signals.parquet",
     "segments": "staged/centreline_segments.parquet",
     "stations": "marts/rapid_transit_stations.parquet",
+    "segment_ways": "staged/osm_segment_ways.parquet",
+    "ways": "staged/osm_ways.parquet",
 }
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
@@ -197,6 +205,7 @@ def examples(
         # Looked up at call time so tests can point the default at a fixture.
         known = load_continuations(continuations or CONTINUATIONS_FILE)
         network = through_routes(ends, known)  # noqa: F841 (read by DuckDB)
+        lanes = approach_lanes(con, t, RUSH_HOUR_FILE)  # noqa: F841
         ramps = expressway_access(con, t["segments"], ends)  # noqa: F841
         [(first, last)] = con.execute(
             f"SELECT year(min(count_date)), year(max(count_date)) FROM {t['hourly']}"
@@ -267,7 +276,8 @@ def examples(
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
                 (SELECT any_value(provenance) FROM {t["signals"]}),
-                (SELECT any_value(provenance) FROM {t["stations"]})
+                (SELECT any_value(provenance) FROM {t["stations"]}),
+                (SELECT any_value(provenance) FROM {t["segment_ways"]})
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -467,6 +477,12 @@ def examples(
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL
                 ),
+                defaults AS (
+                    SELECT * FROM read_csv({sql_string(LANE_DEFAULTS_FILE)},
+                        columns = {{'road_class': 'VARCHAR',
+                            'lanes_per_direction': 'INTEGER',
+                            'curb_parking': 'BOOLEAN', 'source': 'VARCHAR'}})
+                ),
                 -- The nearest signal up the approach's street, among signals
                 -- activated before the count date.
                 next_signal AS (
@@ -535,6 +551,25 @@ def examples(
                     rg.recent_area_trend_source_date,
                     rg.recent_area_trend_neighbour_ids,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
+                    ln.approach_lanes, ln.through_lanes, ln.left_turn_lanes,
+                    ln.right_turn_lanes,
+                    -- Parking takes a lane where allowed, except in no-stopping
+                    -- hours on weekdays other than public holidays; a lane is
+                    -- always left.
+                    CASE WHEN coalesce(ln.approach_lanes, d.lanes_per_direction) = 0
+                        THEN 0
+                        ELSE greatest(1,
+                            coalesce(ln.approach_lanes, d.lanes_per_direction)
+                            - CASE WHEN coalesce(ln.curb_parking, d.curb_parking)
+                                AND NOT (isodow(h.count_date) <= 5
+                                    AND h.count_date NOT IN (SELECT day FROM holidays)
+                                    AND (coalesce(ln.no_stopping_hours, 0)
+                                        >> hour(h.hour_start)) & 1 = 1)
+                                THEN 1 ELSE 0 END)
+                        END AS effective_lanes,
+                    CASE WHEN ln.approach_lanes IS NULL THEN 'default' ELSE 'osm' END
+                        AS lanes_source,
+                    coalesce(ln.parking_source, 'default') AS parking_source,
                     ramp.expressway_ramp_km, ns.next_signal_km,
                     ns.next_signal_activated,
                     -- Today's Centreline: unknown before a layout change there
@@ -579,6 +614,12 @@ def examples(
                     AND rg.count_date = h.count_date
                 LEFT JOIN network AS net
                     ON net.centreline_intersection_id = h.centreline_intersection_id
+                LEFT JOIN lanes AS ln
+                    ON ln.centreline_intersection_id = h.centreline_intersection_id
+                    AND ln.approach = h.approach
+                -- No leg on the approach's side: the biggest road there.
+                LEFT JOIN defaults AS d
+                    ON d.road_class = coalesce(ln.road_class, r.highest_road_class)
                 LEFT JOIN next_signal AS ns
                     ON ns.centreline_intersection_id = h.centreline_intersection_id
                     AND ns.count_date = h.count_date AND ns.approach = h.approach

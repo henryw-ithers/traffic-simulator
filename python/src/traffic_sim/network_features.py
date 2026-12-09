@@ -90,17 +90,19 @@ def load_continuations(path: Path) -> list[Continuation]:
         raise BuildError(f"{path}: invalid continuations file: {error}") from error
 
 
-def segment_ends(con: duckdb.DuckDBPyConnection, segments: str) -> pd.DataFrame:
-    """One row per network segment: its ends ``a`` and ``b``, name, one-way
-    code, length in metres and the bearing (degrees clockwise from north)
-    leaving each end."""
+def segment_ends(
+    con: duckdb.DuckDBPyConnection, segments: str, roads: str = NETWORK_CODES
+) -> pd.DataFrame:
+    """One row per segment matching ``roads`` (network segments by default): its
+    ends ``a`` and ``b``, name, one-way code, length in metres and the bearing
+    (degrees clockwise from north) leaving each end."""
     return con.sql(f"""
         WITH s AS (
             SELECT centreline_segment_id AS segment, street_name, oneway_dir_code,
                 from_intersection_id AS a, to_intersection_id AS b,
                 ST_LineMerge({projected("geometry")}) AS g
             FROM {segments}
-            WHERE {NETWORK_CODES} AND from_intersection_id IS NOT NULL
+            WHERE {roads} AND from_intersection_id IS NOT NULL
                 AND to_intersection_id IS NOT NULL
         ), m AS (SELECT *, ST_Length(g) AS length_m FROM s WHERE ST_Length(g) > 0)
         SELECT segment, street_name, oneway_dir_code, a, b, length_m,

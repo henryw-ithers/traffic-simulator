@@ -32,6 +32,9 @@ NOT_FEATURES = {
     "area_trend_neighbour_ids",
     "recent_area_trend_source_date",
     "recent_area_trend_neighbour_ids",
+    # Which source filled the lane features (issue #31).
+    "lanes_source",
+    "parking_source",
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 

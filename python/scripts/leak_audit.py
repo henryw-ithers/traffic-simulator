@@ -19,6 +19,8 @@ with issue #33's area trends.
     history; they are reported only.
 (d) No one-way value (issue #29), which comes from today's Centreline, on an
     example counted before a recorded layout change at its intersection.
+(e) No lane value (issue #31), from today's OpenStreetMap, on an example
+    counted before a recorded layout change at its intersection.
 
 Prints each check and exits 1 if any fails. Run from ``python/`` after
 ``traffic-sim examples``:
@@ -82,6 +84,11 @@ def main(examples: Path, config_path: Path) -> int:
             last_volume IS NOT NULL AND split_set = '{LOCATION_TEST}'""",
         "(d) one-way value before a layout change": f"""
             (approach_one_way IS NOT NULL OR exit_one_way IS NOT NULL)
+            AND count_id IN (SELECT count_id FROM read_parquet('{hourly.as_posix()}')
+                WHERE current_layout IS NOT DISTINCT FROM false)""",
+        "(e) lane value before a layout change": f"""
+            coalesce(approach_lanes, through_lanes, left_turn_lanes,
+                right_turn_lanes) IS NOT NULL
             AND count_id IN (SELECT count_id FROM read_parquet('{hourly.as_posix()}')
                 WHERE current_layout IS NOT DISTINCT FROM false)""",
     }
