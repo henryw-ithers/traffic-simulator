@@ -10,7 +10,7 @@ line,station,opened,closed,longitude,latitude,source
 3,Ellesmere,1985-03-24,2023-07-24,-79.27639,43.76694,https://en.wikipedia.org/wiki/Line_3_Scarborough; location from https://en.wikipedia.org/wiki/Ellesmere_station (accessed 2026-12-05)
 3,Lawrence East,1985-03-24,2023-07-24,-79.27028,43.75028,https://en.wikipedia.org/wiki/Line_3_Scarborough; location from https://en.wikipedia.org/wiki/Lawrence_East_station (accessed 2026-12-05)
 3,McCowan,1985-03-24,2023-07-24,-79.25167,43.774917,https://en.wikipedia.org/wiki/Line_3_Scarborough; location from https://en.wikipedia.org/wiki/McCowan_station (accessed 2026-12-05)
-3,Midland,1985-03-24,2023-07-24,-79.27194,43.770417,https://en.wikipedia.org/wiki/Line_3_Scarborough; location from https://en.wikipedia.org/wiki/Midland_station (accessed 2026-12-05)
+3,Midland,1985-03-24,2023-07-24,-79.27194,43.770417,https://en.wikipedia.org/wiki/Line_3_Scarborough; location from https://en.wikipedia.org/wiki/Midland_station_(Toronto) (accessed 2026-12-05; link corrected 2026-12-08)
 3,Scarborough Centre,1985-03-24,2023-07-24,-79.25778,43.77444,https://en.wikipedia.org/wiki/Line_3_Scarborough; location from https://en.wikipedia.org/wiki/Scarborough_Centre_station (accessed 2026-12-05)
 4,Bayview,2002-11-22,,,,https://en.wikipedia.org/wiki/Line_4_Sheppard (accessed 2026-12-05)
 4,Bessarion,2002-11-22,,,,https://en.wikipedia.org/wiki/Line_4_Sheppard (accessed 2026-12-05)
