@@ -42,3 +42,24 @@ The old corridor scripts used the Overpass API through osmnx. Overpass answers l
 
 1. [x] Henry: accept or amend this ADR. Accepted 2026-12-08.
 2. [ ] Implement the download, staging and coverage report (part 2a ticket 1).
+
+## Amendment 1: history from a Geofabrik full-history extract, not ohsome
+
+**Status:** Proposed (2026-12-08). Henry chose the option on 2026-12-08; he accepts the wording.
+
+**Context.** The ohsome API's v1, which needed no key, shut down on 2026-11-30. v2 refuses requests without an API key (found while building #26). Decision 3 can't be carried out as written.
+
+**Decision.** Decision 3 is replaced:
+
+3. **History:** Geofabrik's full-history Ontario extract (`ontario-internal.osh.pbf`, from its internal server, which needs an OpenStreetMap account login) holds every version of every object, with timestamps. Henry downloads it by hand, because the login is his, into `data/raw/geofabrik-ontario-history/<download date>/`. `build` reads it with pyosmium, already a dependency, clipped like the current extract, and stages when each turn restriction and one-way tag first appeared and when it last changed. The ohsome code from #26 is removed.
+
+**Consequences.**
+- No third-party API at fetch time. `fetch` doesn't download the history file; `build` reads the latest one on disk and skips the history tables, with a message, if there is none.
+- Internal extracts carry contributor user names and IDs, which are personal data under Geofabrik's terms. They stay in the gitignored data folder; staged tables keep only object IDs, versions, timestamps and tags, never user fields.
+- The file is several times the size of the current extract. Only the Study Area plus buffer is kept after staging.
+- Options considered: an ohsome key (needs registration with HeiGIT, whose terms weren't checked) and dropping history (loses Henry's requirement). Henry chose this option.
+
+**Action items.**
+1. [ ] Henry: accept this amendment.
+2. [ ] Henry: log in at osm-internal.download.geofabrik.de with an OpenStreetMap account and download the Ontario `.osh.pbf`.
+3. [ ] #30: replace the ohsome fetch and staging with the history-file reader; update data-sources.md.
