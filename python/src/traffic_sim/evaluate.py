@@ -36,13 +36,13 @@ import duckdb
 from traffic_sim.raw import BuildError
 from traffic_sim.staging import sql_string
 
+QUANTILE_COLUMNS = ["q10", "q50", "q90"]
+
 PREDICTION_COLUMNS = [
     "model",
     "test_set",
     "volume",
-    "q10",
-    "q50",
-    "q90",
+    *QUANTILE_COLUMNS,
     "never_counted",
     "road_class_group",
     "years_since_last_count",

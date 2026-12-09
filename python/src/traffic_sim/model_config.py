@@ -1,6 +1,6 @@
 """The Model Config (ADR-0015): one YAML file pinning a Volume Model training
-result's model type, features, hyperparameters, quantiles, seed and split file.
-The split file in turn records the examples' source provenance."""
+result's model type, features, hyperparameters, quantiles, seed, split file and,
+optionally, the examples' source provenance."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from traffic_sim.examples import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.raw import BuildError
+from traffic_sim.split import DatasetDownload
 
 BAND = [0.1, 0.5, 0.9]  # D7 on #13; evaluate's contract names them q10, q50, q90
 
@@ -35,17 +37,18 @@ NOT_FEATURES = {
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 
-# Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
-# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020).
-PANDEMIC_START = date(2020, 3, 17)
-# Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
-# were 0.83 to 0.89 of 2017-19 levels through 2023). The examples'
-# pandemic_period column ends here too (#28; it ended 2021-12-31 in part 1).
-PANDEMIC_END = date(2022, 12, 31)
 
 HISTORY_COLUMNS = ["years_since_last_count", "last_volume", "years_since_last_volume"]
 
-SET_BY_CONFIG = {"objective", "alpha", "seed", "deterministic", "verbosity"}
+SET_BY_CONFIG = {
+    "objective",
+    "alpha",
+    "seed",
+    "deterministic",
+    "verbosity",
+    "num_boost_round",
+    "early_stopping_rounds",
+}
 """LightGBM parameters train sets itself from the config's other fields."""
 
 
@@ -55,11 +58,18 @@ class ModelConfig(BaseModel):
     name: str = Field(min_length=1)
     model: Literal["historical_average", "lightgbm"]
     features: list[str] = []
-    # LightGBM parameters, plus num_boost_round and early_stopping_rounds
+    # lightgbm only: LightGBM parameters
     hyperparameters: dict[str, int | float | str | bool] = {}
+    # lightgbm only: the most boosting rounds, and the early-stopping patience
+    # on validation
+    num_boost_round: int = Field(default=1000, gt=0)
+    early_stopping_rounds: int = Field(default=50, gt=0)
     quantiles: list[float] = BAND
     seed: int
     split: Path
+    # the examples' source datasets and download dates; if set, train refuses
+    # examples with any other
+    provenance: list[DatasetDownload] | None = None
     # historical_average only: pandemic-period counts are not history
     exclude_pandemic_period: bool = False
     # lightgbm only: sample weight of pandemic-period training examples
@@ -86,11 +96,12 @@ class ModelConfig(BaseModel):
                 or self.hyperparameters
                 or self.pandemic_weight != 1
                 or self.history_mask_share
+                or {"num_boost_round", "early_stopping_rounds"} & self.model_fields_set
             ):
                 raise ValueError(
-                    "historical_average takes no features, hyperparameters or "
-                    "pandemic_weight or history_mask_share (its grouping keys are "
-                    "fixed)"
+                    "historical_average takes no features, hyperparameters, "
+                    "num_boost_round, early_stopping_rounds, pandemic_weight or "
+                    "history_mask_share (its grouping keys are fixed)"
                 )
         else:
             if not self.features:

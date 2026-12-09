@@ -12,10 +12,10 @@ come from today's Centreline (see ``network_features``).
 from __future__ import annotations
 
 import csv
+from datetime import date
 from pathlib import Path
 
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
-from traffic_sim.model_config import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.network_features import (
     load_continuations,
     segment_ends,
@@ -48,8 +48,14 @@ PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to
 18:00 (PM peak)."""
 
-# The same period as the Model Config's pandemic weighting (see model_config.py
-# for both ends' sources).
+# Ontario declared a provincial COVID-19 emergency on 2020-03-17 (Order in
+# Council 518/2020, https://www.ontario.ca/orders-in-council/oc-5182020).
+PANDEMIC_START = date(2020, 3, 17)
+# Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
+# were 0.82 to 0.91 of 2017-19 levels from 2020 to 2023). The column and the
+# Model Config's default pandemic_end (model_config) both end here (#28; the
+# column ended 2021-12-31 in part 1).
+PANDEMIC_END = date(2022, 12, 31)
 PANDEMIC = f"h.count_date BETWEEN DATE '{PANDEMIC_START}' AND DATE '{PANDEMIC_END}'"
 """``pandemic_period``: counted while COVID-19 made traffic abnormal."""
 
@@ -109,7 +115,7 @@ signal system. False, not null, where there's no signal."""
 def examples(
     data_dir: Path,
     out_dir: Path,
-    split: Path | None = None,
+    split_file: Path | None = None,
     stations: Path = STATIONS_FILE,
     continuations: Path | None = None,
 ) -> dict[str, int]:
@@ -119,7 +125,7 @@ def examples(
     number of examples written under ``examples``.
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
-    ``split`` is the split file: same-street neighbours never come from its
+    ``split_file`` is the split file: same-street neighbours never come from its
     location test intersections, nor from its validation intersections except
     in the ``refit_street_neighbour_*`` columns that the refit for the test sets
     uses; at location test intersections the last volume is null, as if never
@@ -154,15 +160,15 @@ def examples(
         # validation rehearses the location test; the refit_ neighbours and the
         # lag don't, since the refit for the test sets learns from validation's
         # counts (selection blanks the lag: quantile_lightgbm.blank_history).
-        drawn = load_split(split) if split else None
-        never_counted = set(drawn.location_test_ids) if drawn else set()
-        allowed = counted - never_counted if drawn else set()
-        validation = ", ".join(map(str, drawn.validation_ids if drawn else []))
+        split = load_split(split_file) if split_file else None
+        never_counted = set(split.location_test_ids) if split else set()
+        allowed = counted - never_counted if split else set()
+        validation = ", ".join(map(str, split.validation_ids if split else []))
         has_history = (
             "k.centreline_intersection_id NOT IN "
             f"({', '.join(map(str, never_counted))})"
             if never_counted
-            else str(drawn is not None)
+            else str(split is not None)
         )
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
         dropped = []

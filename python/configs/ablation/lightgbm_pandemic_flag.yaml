@@ -28,8 +28,8 @@ hyperparameters:
   min_data_in_leaf: 50
   feature_fraction: 0.9
   lambda_l2: 1.0
-  num_boost_round: 3000
-  early_stopping_rounds: 100
+num_boost_round: 3000
+early_stopping_rounds: 100
 seed: 20261204
 split: ../../src/traffic_sim/reference/split.yaml
 pandemic_end: 2021-12-31  # as run, before the 2022-12-31 default (Henry, 2026-12-07)

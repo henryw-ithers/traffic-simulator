@@ -27,16 +27,25 @@ import duckdb
 
 from traffic_sim.model_config import HISTORY_COLUMNS, load_model_config
 from traffic_sim.quantile_lightgbm import blank_history
-from traffic_sim.split import label_examples, load_split
+from traffic_sim.split import (
+    LOCATION_TEST,
+    TIME_TEST,
+    TRAINING,
+    UNUSED,
+    VALIDATION,
+    id_list,
+    label_examples,
+    load_split,
+)
 
 
 def main(examples: Path, config_path: Path) -> int:
     config = load_model_config(config_path)
-    drawn = load_split(config.split)
+    split = load_split(config.split)
     con = duckdb.connect()
-    label_examples(con, examples, drawn).create_view("examples")
-    held_out = ", ".join(map(str, drawn.location_test_ids + drawn.validation_ids))
-    location_test = ", ".join(map(str, drawn.location_test_ids))
+    label_examples(con, examples, split).create_view("examples")
+    held_out = id_list(split.location_test_ids + split.validation_ids)
+    location_test = id_list(split.location_test_ids)
     counts = {
         "(a) neighbour source on or after the example date": """
             street_neighbour_volume IS NOT NULL
@@ -63,8 +72,8 @@ def main(examples: Path, config_path: Path) -> int:
         "(b) lag at a location test intersection": f"""
             last_volume IS NOT NULL
             AND centreline_intersection_id IN ({location_test})""",
-        "(b) lag at a location test intersection (by split_set)": """
-            last_volume IS NOT NULL AND split_set = 'location_test'""",
+        "(b) lag at a location test intersection (by split_set)": f"""
+            last_volume IS NOT NULL AND split_set = '{LOCATION_TEST}'""",
     }
     failed = False
     [(rows, neighbours, lags)] = con.sql("""SELECT count(*),
@@ -81,26 +90,26 @@ def main(examples: Path, config_path: Path) -> int:
     history = [c for c in HISTORY_COLUMNS if c in config.features]
     frame = con.sql(f"""SELECT split_set, never_counted,
             centreline_intersection_id AS intersection, {", ".join(history)}
-        FROM examples WHERE split_set <> 'unused'""").df()
-    at_validation = frame.intersection.isin(drawn.validation_ids)
-    location_test = frame.split_set == "location_test"
-    train = frame.split_set == "training"
-    fit_sets = train | (frame.split_set == "validation")
+        FROM examples WHERE split_set <> '{UNUSED}'""").df()
+    at_validation = frame.intersection.isin(split.validation_ids)
+    location_test = frame.split_set == LOCATION_TEST
+    train = frame.split_set == TRAINING
+    fit_sets = train | (frame.split_set == VALIDATION)
     stages = {
         # Selection predicts validation: its intersections must look unseen.
-        "selection": (set(drawn.validation_ids), train, {
+        "selection": (set(split.validation_ids), train, {
             "location test": (location_test, True),
             "validation intersection": (at_validation, True),
             # Rehearses the time test, which keeps history.
             "validation time half": (
-                (frame.split_set == "validation") & ~at_validation, False),
+                (frame.split_set == VALIDATION) & ~at_validation, False),
         }),
         # The refit on training and validation predicts the test sets.
         "refit": (set(), fit_sets, {
             "location test": (location_test, True),
             "time test at a validation intersection": (
-                (frame.split_set == "time_test") & at_validation, False),
-            "time test": (frame.split_set == "time_test", False),
+                (frame.split_set == TIME_TEST) & at_validation, False),
+            "time test": (frame.split_set == TIME_TEST, False),
         }),
     }  # fmt: skip
     for stage, (unseen_ids, fit_rows, groups) in stages.items():
