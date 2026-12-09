@@ -5,17 +5,19 @@ St (segment 1001) runs from intersection 100 at (-79.37, 43.65) to 200 at
 (-79.35, 43.69). The fixture Study Area is lon -79.40..-79.30, lat 43.60..43.70.
 """
 
-from datetime import date
+import csv
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 
 from centreline_fixtures import write_centreline
 from gtfs_fixtures import write_gtfs
-from osm_fixtures import EXTRACT_TIMESTAMP, write_extract
+from osm_fixtures import EXTRACT_TIMESTAMP, write_extract, write_ohsome
 from test_build_signals import query, signal_row, study_area, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
+from traffic_sim.coverage import coverage
 from traffic_sim.pipeline import build
 
 __all__ = ["study_area"]
@@ -30,7 +32,11 @@ NODES = [
     (7, -80.49, 43.00),
 ]
 WAYS = [
-    (10, [1, 2], {"highway": "primary", "name": "Jarvis Street", "lanes": "4"}),
+    (
+        10,
+        [1, 2],
+        {"highway": "primary", "name": "Jarvis Street", "lanes": "4", "maxspeed": "50"},
+    ),
     (11, [1, 3], {"highway": "secondary", "name": "Front Street East"}),
     (12, [6, 7], {"highway": "primary"}),
     (13, [4, 5], {"highway": "footway"}),
@@ -101,3 +107,72 @@ def test_turn_restrictions_are_joined_to_the_intersection_at_their_via_node(
         FROM '{built / "osm_turn_restrictions.parquet"}'
         """)
     assert rows == [(20, "no_left_turn", 10, 1, 11, 100)]
+
+
+CURRENT = "2222-01-01 00:00:00"
+
+
+def test_first_seen_dates_come_from_the_saved_ohsome_history(
+    tmp_path: Path, study_area: Path
+) -> None:
+    raw_dir = tmp_path / "raw"
+    write_signals(raw_dir, [signal_row("0002", -79.37, 43.65, "TransSuite", "SA1")])
+    write_centreline(raw_dir)
+    write_tmc_fixture(raw_dir)
+    write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir)
+    ban = {"type": "restriction", "restriction": "no_left_turn"}
+    write_ohsome(raw_dir, "turn_restrictions", [
+        ("relation", 20, 1, "2015-03-01 10:00:00", "2019-06-01 00:00:00", ban),
+        ("relation", 20, 2, "2019-06-01 00:00:00", CURRENT, {**ban, "note": "x"}),
+    ], "2026-12-08")  # fmt: skip
+    write_ohsome(raw_dir, "oneway", [
+        ("way", 10, 2, "2012-05-05 00:00:00", "2020-02-02 00:00:00",
+         {"highway": "primary", "oneway": "yes"}),
+        ("way", 10, 3, "2020-02-02 00:00:00", "2021-01-01 00:00:00",
+         {"highway": "primary", "oneway": "no"}),
+        ("way", 10, 4, "2021-01-01 00:00:00", CURRENT,
+         {"highway": "primary", "oneway": "no", "lanes": "2"}),
+    ], "2026-12-08")  # fmt: skip
+    build(raw_dir, tmp_path / "out", study_area=study_area)
+    rows = query(f"""
+        SELECT history, osm_type, osm_id, first_seen, last_changed, value, provenance
+        FROM '{tmp_path / "out" / "staged" / "osm_first_seen.parquet"}'
+        ORDER BY history
+        """)
+    ohsome = [{"dataset": "ohsome", "download_date": date(2026, 12, 8)}]
+    assert rows == [
+        # oneway changed from yes to no in 2020; adding lanes isn't a change.
+        ("oneway", "way", 10, datetime(2012, 5, 5), datetime(2020, 2, 2), "no",
+         ohsome),
+        # A restriction's change is a change to its restriction tags only.
+        ("turn_restrictions", "relation", 20, datetime(2015, 3, 1, 10),
+         datetime(2015, 3, 1, 10), "no_left_turn", ohsome),
+    ]  # fmt: skip
+
+
+def test_without_ohsome_history_the_build_skips_first_seen_dates(
+    built: Path,
+) -> None:
+    assert not (built / "osm_first_seen.parquet").exists()
+
+
+def test_coverage_reports_tag_shares_over_study_area_approaches(
+    built: Path, tmp_path: Path, study_area: Path
+) -> None:
+    # Jarvis St (segment 1001) gives two approaches, at 100 (signalized) and
+    # 200; both match way 10, tagged lanes and maxspeed but not the rest.
+    coverage(built.parent, tmp_path / "coverage", study_area=study_area)
+    with (tmp_path / "coverage" / "osm_coverage.csv").open(encoding="utf-8") as f:
+        rows = {(r["measure"], r["group"]): r["value"] for r in csv.DictReader(f)}
+    assert rows[("approaches", "all")] == "2"
+    assert rows[("approaches", "signalized")] == "1"
+    assert rows[("approaches", "Major Arterial")] == "2"
+    assert rows[("matched_percent", "all")] == "100.0"
+    assert rows[("lanes_percent", "all")] == "100.0"
+    assert rows[("maxspeed_percent", "signalized")] == "100.0"
+    for tag in ("turn_lanes", "parking", "oneway"):
+        assert rows[(f"{tag}_percent", "all")] == "0.0"
+    assert rows[("turn_restriction_relations", "within_buffer")] == "1"
+    assert rows[("turn_restriction_relations", "at_study_area_intersection")] == "1"

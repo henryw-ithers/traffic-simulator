@@ -79,3 +79,30 @@ def write_extract(
     finally:
         writer.close()
     return path
+
+
+# An ohsome v2 extraction's rows: (osm_type, osm_id, version, edit_timestamp,
+# valid_to_timestamp, tags). 2222-01-01 marks the current version.
+OhsomeRow = tuple[str, int, int, str, str, dict[str, str]]
+
+
+def write_ohsome(raw_dir: Path, name: str, rows: list[OhsomeRow], day: str) -> Path:
+    """A saved ohsome response, with the GeoParquet columns its v2 API documents
+    (geometry left out: staging doesn't read it)."""
+    import duckdb
+
+    folder = raw_dir / "ohsome" / day
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.parquet"
+    values = ", ".join(
+        f"('{kind}', {osm_id}, {version}, TIMESTAMP '{start}', TIMESTAMP '{end}', "
+        f"MAP {{{', '.join(f'{k!r}: {v!r}' for k, v in tags.items())}}})"
+        for kind, osm_id, version, start, end, tags in rows
+    )
+    duckdb.execute(f"""
+        COPY (SELECT * FROM (VALUES {values}) AS t(osm_type, osm_id, version,
+            edit_timestamp, valid_to_timestamp, tags))
+        TO '{path}' (FORMAT parquet)
+        """)
+    (folder / f"{name}.query.json").write_text(json.dumps({"queried_on": day}))
+    return path
