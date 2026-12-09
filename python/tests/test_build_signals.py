@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from centreline_fixtures import write_centreline
+from gtfs_fixtures import write_gtfs
 from osm_fixtures import write_extract
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
@@ -125,6 +126,7 @@ def built(tmp_path: Path, study_area: Path) -> Path:
     write_tmc_fixture(raw_dir)
     write_timing_fixture(raw_dir)
     write_extract(raw_dir)
+    write_gtfs(raw_dir)
     out_dir = tmp_path / "out"
     build(raw_dir, out_dir, study_area=study_area)
     return out_dir
@@ -200,6 +202,7 @@ def test_default_study_area_is_the_committed_file(tmp_path: Path) -> None:
     write_tmc_fixture(raw_dir)
     write_timing_fixture(raw_dir)
     write_extract(raw_dir)
+    write_gtfs(raw_dir)
     build(raw_dir, tmp_path / "out")
     rows = query(f"""
         SELECT px, in_study_area

@@ -23,6 +23,7 @@ import pytest
 import yaml
 
 from centreline_fixtures import intersection_row, segment_row, write_centreline
+from gtfs_fixtures import write_gtfs
 from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
@@ -126,6 +127,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", rows)
     write_timing_fixture(raw_dir)
     write_extract(raw_dir)
+    write_gtfs(raw_dir)
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(EVENTS))
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)

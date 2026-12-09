@@ -27,9 +27,6 @@ from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
 
-STATIONS_FILE = REFERENCE_DIR / "rapid_transit_stations.csv"
-"""Subway and LRT stations with opening and closing dates (blank: open before
-the first TMC in 1984, or still open); see docs/data-sources.md."""
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
 
@@ -38,6 +35,7 @@ TABLES = {
     "intersections": "marts/centreline_intersections.parquet",
     "signals": "marts/signals.parquet",
     "segments": "staged/centreline_segments.parquet",
+    "stations": "marts/rapid_transit_stations.parquet",
 }
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
@@ -85,7 +83,6 @@ def examples(
     data_dir: Path,
     out_dir: Path,
     split_file: Path | None = None,
-    stations: Path = STATIONS_FILE,
     continuations: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
@@ -266,7 +263,7 @@ def examples(
                         FROM usable) AS k
                     JOIN {t["intersections"]} AS i
                         ON i.centreline_intersection_id = k.centreline_intersection_id
-                    JOIN read_csv({sql_string(stations)}, header = true) AS s
+                    JOIN {t["stations"]} AS s
                         ON coalesce(s.opened <= k.count_date, true)
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL

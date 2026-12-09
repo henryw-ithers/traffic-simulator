@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from centreline_fixtures import intersection_row, write_centreline
+from gtfs_fixtures import write_gtfs
 from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
@@ -86,6 +87,7 @@ def write_raw(tmp_path: Path) -> tuple[Path, Path]:
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", rows)
     write_timing_fixture(raw_dir)
     write_extract(raw_dir)
+    write_gtfs(raw_dir)
     return raw_dir, study_area
 
 
