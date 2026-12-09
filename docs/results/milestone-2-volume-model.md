@@ -4,7 +4,7 @@
 
 ## Headline
 
-**On the headline slice (signalized Study Area intersections, weekday peak hours), the LightGBM Volume Model's median prediction is off by 89.37 vehicles per hour on average at intersections it never saw, against 152.95 for the historical-average baseline.**
+**On the headline slice (signalized Study Area intersections, weekday peak hours), the LightGBM Volume Model's median prediction is off by 89.37 vehicles per hour on average at intersections it never saw, against 152.95 for the historical-average baseline, which predicts the median of matching past counts.**
 
 On the time test set (counts from 2025 onward at intersections it trained on), the headline slice MAE is 42.44 against the baseline's 70.92. The 10th to 90th percentile band holds 75% of location test counts and 81% of time test counts; a well-calibrated band would hold 80%.
 
@@ -45,7 +45,7 @@ Intersection IDs and dates are left out, so the model has to generalize from wha
 
 ### The pandemic period
 
-Traffic during COVID-19 was abnormally low, and the counts from those years would pull predictions down. The period starts on 2020-03-17, Ontario's emergency declaration. Henry set its end at 2021-12-31 on 2026-12-04, then moved it to **2022-12-31 on 2026-12-07**: matched repeat counts were still 0.83 to 0.89 of their 2017 to 2019 levels, and ablations ending in 2022 and in 2023 differed only slightly (table below).
+Traffic during COVID-19 was abnormally low, and the counts from those years would pull predictions down. The period starts on 2020-03-17, Ontario's emergency declaration. Henry set its end at 2021-12-31 on 2026-12-04, then moved it to **2022-12-31 on 2026-12-07**: matched repeat counts were still 0.82 to 0.91 of their 2017 to 2019 levels from 2020 to 2023, and 0.88 to 0.95 in 2024, and ablations ending in 2022 and in 2023 differed only slightly (table below).
 
 Three treatments were compared on validation (2026-12-05, with the period ending 2021-12-31): a `pandemic_period` flag as a feature, halving the weight of pandemic examples in training, and both. Halving the weight won, so in the final model the 247,992 training examples from 2020-03-17 to 2022-12-31 count half. The baseline leaves pandemic counts out of its history altogether.
 
@@ -78,7 +78,9 @@ Every model and feature choice in this milestone was made on the validation set.
 
 ## The baseline
 
-The baseline is what a traffic engineer would do without machine learning. For each example it takes the counts before the cut-off at the same intersection, approach, movement and hour, on a weekday or weekend to match, and predicts their median, with their 10th and 90th percentiles as the band. Where the intersection has no history, as at every location test intersection, it falls back to intersections with the same road classes crossing, then to the same road-class group, movement and hour.
+The historical median baseline is what a traffic engineer would do without machine learning. For each example it takes the counts before the cut-off at the same intersection, approach, movement and hour, on a weekday or weekend to match, and predicts their median, with their 10th and 90th percentiles as the band. Where the intersection has no history, as at every location test intersection, it falls back to intersections with the same road classes crossing, then to the same road-class group, movement and hour.
+
+It predicts the median, not the mean, of the matching counts: **Henry decided on 2026-12-08 that the baseline keeps the median.**
 
 It follows the same rules as the model: validation is predicted from training counts only, and the test sets from training and validation counts. On validation its median prediction is off by 102.79 vehicles per hour: 119.53 at unseen intersections and 83.40 on 2024 rows. On the headline slice it's 134.58. Its band holds 76% of validation counts.
 
@@ -300,6 +302,8 @@ ADR-0011 asks whether bins finer than an hour are worth it. This milestone didn'
 - **The band is too narrow at never-counted intersections.** It holds 75% of location test counts against the 80% it targets (above).
 - **Uncounted hours aren't filled.** Filling the hours a count missed on its own day was left out of milestone 2 (D5 on #13).
 - **Counts measure throughput.** At saturated intersections a count is capped by capacity, not by demand, and the model learns that cap.
+- **Some time test rows have a very recent count.** A time test row's previous count, or its same-street neighbour's count, can be an earlier 2025 count. That's valid point-in-time, since the count came before the row's date, but it's an easier case than the typical one, where the latest count is years old. 12,432 time test rows have a previous count under 18 days old (see the results above).
+- **The kept network measures fail part of #20's corridor rule.** #20 said a measure that ranks Henry's corridors low is wrong, whatever its validation score. Through-route length ranks Spadina, Avenue/University and Dupont/Dundas W low among major arterials, and distance betweenness ranks King/Roncesvalles and Avenue/University low. Henry kept both anyway (2026-12-08): the rule was there to catch measures that score well by luck, and these held their gain on the location test. Part 2's turn graph (#32), with per-direction routes and travel-time betweenness, is meant to fix these misses, and the corridor check reruns there.
 
 ## What's next
 
@@ -323,6 +327,41 @@ uv run python scripts/leak_audit.py ../data/examples/examples.parquet configs/li
 uv run python scripts/through_route_check.py
 ```
 
-`traffic-sim split` isn't rerun: the split is frozen in `reference/split.yaml`. Ablation configs run with `train --q50-only`. Runs are logged to the MLflow store in `data/mlflow/`.
+`traffic-sim split` isn't rerun: the split is frozen in `reference/split.yaml`. Ablation configs run with `train --q50-only`. Runs are logged to the MLflow store in `data/mlflow/`. `configs/baseline.yaml` and `configs/lightgbm.yaml` pin the examples' provenance (the 2026-12-04 downloads), so `train` refuses examples built from other downloads.
+
+Some numbers on this page come from output that isn't tracked in git (`data/` is gitignored). To regenerate each, from `python/`:
+
+- **The through-route tables** are `scripts/through_route_check.py`'s output, saved as `data/corridors3.txt` (2026-12-06) and `data/final_corridors.txt` (2026-12-08): `uv run python scripts/through_route_check.py > ../data/final_corridors.txt`.
+- **The leak audit table** is `scripts/leak_audit.py`'s output, saved as `data/final_audit3.log` (2026-12-07): the `leak_audit.py` command above, redirected to that file.
+- **The repeat-count check** (12,432 time test rows with a previous count under 18 days old, and their MAE; the time test MAE without them follows from these and the whole time test's) is a query on the LightGBM predictions table that `train configs/lightgbm.yaml` writes:
+
+  ```bash
+  uv run python -c "import duckdb; print(duckdb.sql('''
+      SELECT count(*) AS n, avg(abs(q50 - volume)) AS mae
+      FROM '../data/lightgbm/predictions.parquet'
+      WHERE test_set = 'time_test' AND years_since_last_count < 18 / 365.25'''))"
+  ```
+
+- **The pandemic recovery ratios** (matched repeat counts against 2017 to 2019, in "The pandemic period") came from a query Henry ran on the examples table on 2026-12-06. It reads only rows outside the Study Area and before 2025, so no test row. For each intersection, approach, movement and hour, the reference is the median volume over 2017 to 2019, kept where it's at least 20. For each year from 2019 and each half (H1 is January to June), it reports the median of volume divided by that reference, and how many intersections matched. Each cell rests on few intersections (18 to 158), so read the ratios as rough:
+
+  ```bash
+  uv run python -c "import duckdb; print(duckdb.sql('''
+      WITH e AS (
+          SELECT * FROM '../data/examples/examples.parquet'
+          WHERE NOT in_study_area AND count_date < DATE '2025-01-01'
+      ),
+      reference AS (
+          SELECT centreline_intersection_id, approach, movement, hour,
+              median(volume) AS reference
+          FROM e WHERE year BETWEEN 2017 AND 2019
+          GROUP BY ALL HAVING median(volume) >= 20
+      )
+      SELECT year, CASE WHEN month <= 6 THEN 'H1' ELSE 'H2' END AS half,
+          median(volume / reference) AS ratio,
+          count(DISTINCT centreline_intersection_id) AS intersections
+      FROM e JOIN reference USING (centreline_intersection_id, approach, movement, hour)
+      WHERE year >= 2019
+      GROUP BY ALL ORDER BY ALL'''))"
+  ```
 
 Contains information licensed under the Open Government Licence - Toronto.

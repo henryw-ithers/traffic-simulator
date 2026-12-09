@@ -6,4 +6,14 @@ name: baseline
 model: historical_average
 seed: 0  # the baseline draws nothing at random
 split: ../src/traffic_sim/reference/split.yaml
+# the examples the final runs used (2026-12-07); train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
 exclude_pandemic_period: true

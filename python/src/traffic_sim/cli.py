@@ -127,9 +127,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out_dir}")
             return 0
         if args.command == "split":
-            drawn = split(args.examples, args.out, seed=args.seed, force=args.force)
-            print(f"location test intersections: {len(drawn.location_test_ids):,}")
-            print(f"validation intersections: {len(drawn.validation_ids):,}")
+            new_split = split(args.examples, args.out, seed=args.seed, force=args.force)
+            print(f"location test intersections: {len(new_split.location_test_ids):,}")
+            print(f"validation intersections: {len(new_split.validation_ids):,}")
             print(f"wrote {args.out}")
             return 0
         if args.command == "train":
