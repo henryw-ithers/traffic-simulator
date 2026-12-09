@@ -1,9 +1,13 @@
-"""Issue #20's leak audit of the point-in-time features on the real examples.
+"""Issue #20's leak audit of the point-in-time features on the real examples,
+with issue #33's area trends.
 
-(a) No ``street_neighbour_volume`` or ``last_volume`` comes from a count dated
-    on or after the example's date.
+(a) No ``street_neighbour_volume``, ``last_volume``, ``area_trend`` or
+    ``recent_area_trend`` comes from a count dated on or after the example's
+    date.
 (b) None comes from a location test intersection, and no neighbour from a
-    validation or Confirmation Set intersection (the lag's source is the example's own
+    validation or Confirmation Set intersection, nor any area trend
+    neighbour; ``area_trend`` and ``growth_adjusted_last_volume`` are null at
+    location test intersections (the lag's source is the example's own
     intersection, so it must be null at location test intersections; at
     validation intersections selection blanks it, checked in (c)).
 (c) At predict time, through ``quantile_lightgbm.blank_history``: in
@@ -67,6 +71,19 @@ def main(examples: Path, config_path: Path) -> int:
         "(b) lag at a location test intersection (by split_set)": f"""
             last_volume IS NOT NULL AND split_set = '{LOCATION_TEST}'""",
     }
+    for trend in ("area_trend", "recent_area_trend"):
+        counts |= {
+            f"(a) {trend} source on or after the example date": f"""
+                {trend} IS NOT NULL AND NOT {trend}_source_date < count_date""",
+            f"(a) {trend} value without a source date": f"""
+                {trend} IS NOT NULL AND {trend}_source_date IS NULL""",
+            f"(b) {trend} from a held-out or Confirmation Set intersection": f"""
+                list_has_any({trend}_neighbour_ids, [{held_out}])""",
+        }
+    counts["(b) area trend or growth-adjusted lag at a location test intersection"] = (
+        f"""(area_trend IS NOT NULL OR growth_adjusted_last_volume IS NOT NULL)
+            AND centreline_intersection_id IN ({location_test})"""
+    )
     failed = False
     [(rows, neighbours, lags)] = con.sql("""SELECT count(*),
         count(street_neighbour_volume), count(last_volume) FROM examples""").fetchall()
