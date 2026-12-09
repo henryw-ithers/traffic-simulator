@@ -67,6 +67,10 @@ provenance:
   # run before it, on the hand-made station file; the base doesn't use rapid_transit_km.
   - dataset: ttc-routes-and-schedules
     download_date: 2026-12-08
+  # Added with #31: examples now read the matched OSM roads for the lane features.
+  # The base doesn't use them.
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
 pandemic_weight: 0.5  # pandemic-period training examples count half
 pandemic_end: 2022-12-31
 history_mask_share: 0.25

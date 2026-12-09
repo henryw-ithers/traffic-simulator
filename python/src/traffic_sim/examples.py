@@ -6,13 +6,14 @@ wrote and writes ``examples.parquet`` and ``examples_dropped.csv``.
 Issue #20's features are point-in-time: on a count dated D, the same-street
 neighbour volume and the last volume come from counts before D, and the
 rapid-transit distance from stations open on D. The through-route features
-come from today's Centreline (see ``network_features``).
+come from today's Centreline (see ``network_features``), and the lane
+features from today's OpenStreetMap (see ``lanes``).
 
-Issue #33's area trend is too. A neighbour's change is its count volume over
-an earlier count's, summed over the (hour, approach, movement) cells both
-counted, full hours outside construction; neighbours are counted intersections
-within 2 km by road (``road_neighbours``), never held out. With at least 3
-neighbours, the median change:
+Issue #33's area trend is point-in-time too. A neighbour's change is its
+count volume over an earlier count's, summed over the (hour, approach,
+movement) cells both counted, full hours outside construction; neighbours
+are counted intersections within 2 km by road (``road_neighbours``), never
+held out. With at least 3 neighbours, the median change:
 
 - ``area_trend``: from each neighbour's latest count before D, back to its count
   nearest this intersection's last count before D and within a year of it.
@@ -20,16 +21,25 @@ neighbours, the median change:
   null where the last volume is (location test intersections).
 - ``recent_area_trend``: from the same latest count back to the neighbour's
   count before it, so never-counted intersections have it too.
+
+Issue #34's features: ``expressway_ramp_km``, the road distance to the nearest
+expressway access point on today's Centreline (``expressway_access``), and
+``next_signal_km``, the distance up the approach's street (as for same-street
+neighbours, within ``NEIGHBOUR_MAX_KM``) to the nearest signal activated before
+D. The signals file lists only today's signals, so one removed before 2026 is
+never seen.
 """
 
 from __future__ import annotations
 
 import csv
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
+from traffic_sim.lanes import approach_lanes
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
+    expressway_access,
     load_continuations,
     one_way_legs,
     road_neighbours,
@@ -44,6 +54,13 @@ from traffic_sim.staging import sql_string
 
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
+RUSH_HOUR_FILE = REFERENCE_DIR / "rush_hour_no_stopping.csv"
+"""Researched weekday no-stopping hours from the traffic and parking by-law."""
+LANE_DEFAULTS_FILE = REFERENCE_DIR / "lane_defaults_by_road_class.csv"
+"""Lanes and curb parking by road class, where OSM and the by-law are silent."""
+SCHOOL_CALENDAR_FILE = REFERENCE_DIR / "school_calendar.csv"
+"""TDSB school years: first and last day, winter break and March break, one
+sourced row a school year (issue #35)."""
 
 TABLES = {
     "hourly": "marts/turning_volumes_hourly.parquet",
@@ -51,6 +68,8 @@ TABLES = {
     "signals": "marts/signals.parquet",
     "segments": "staged/centreline_segments.parquet",
     "stations": "marts/rapid_transit_stations.parquet",
+    "segment_ways": "staged/osm_segment_ways.parquet",
+    "ways": "staged/osm_ways.parquet",
 }
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
@@ -116,6 +135,60 @@ def neighbour_cte(name: str, allowed: str) -> str:
     )"""
 
 
+def easter(year: int) -> date:
+    """Easter Sunday: the anonymous Gregorian algorithm (Meeus, 1991)."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    g = (b - (b + 8) // 25 + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = h + m - 7 * ((a + 11 * h + 22 * m) // 451) + 114
+    return date(year, n // 31, n % 31 + 1)
+
+
+def nth_monday(year: int, month: int, n: int) -> date:
+    first = date(year, month, 1)
+    return first + timedelta(days=(7 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def monday_holidays(year: int) -> set[date]:
+    """Ontario's public holidays that move with the calendar, plus Good Friday.
+
+    Schools close on all of them that fall in the school year.
+    """
+    may_25 = date(year, 5, 25)
+    days = {
+        easter(year) - timedelta(days=2),  # Good Friday
+        may_25 - timedelta(days=may_25.weekday() or 7),  # Victoria Day
+        nth_monday(year, 9, 1),  # Labour Day
+        nth_monday(year, 10, 2),  # Thanksgiving
+    }
+    if year >= 2008:
+        days.add(nth_monday(year, 2, 3))  # Family Day, first held 2008-02-18
+    return days
+
+
+def ontario_holidays(year: int) -> set[date]:
+    """Ontario's public holidays under the Employment Standards Act, 2000.
+
+    https://www.ontario.ca/document/your-guide-employment-standards-act-0/public-holidays
+    The Civic Holiday (August) and Easter Monday aren't public holidays. A
+    fixed-date holiday on a weekend is also observed on the next weekday that
+    isn't itself a holiday (Christmas on Saturday: Monday; Boxing Day on
+    Sunday: Tuesday), as the Ontario Public Service and most employers do.
+    """
+    fixed = [date(year, 1, 1), date(year, 7, 1), date(year, 12, 25), date(year, 12, 26)]
+    days = monday_holidays(year) | set(fixed)
+    for day in (d for d in fixed if d.weekday() >= 5):
+        observed = day
+        while observed.weekday() >= 5 or observed in days:
+            observed += timedelta(days=1)
+        days.add(observed)
+    return days
+
+
 SIGNALIZED = f"s.signal_system IS NOT NULL AND {FULL_TRAFFIC_SIGNAL}"
 """``is_signalized`` (D6 on #13): the intersection has a full traffic signal on a
 signal system. False, not null, where there's no signal."""
@@ -126,6 +199,7 @@ def examples(
     out_dir: Path,
     split_file: Path | None = None,
     continuations: Path | None = None,
+    school_calendar: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
 
@@ -139,7 +213,8 @@ def examples(
     that the refit for the test sets uses; at its location test intersections
     the last volume is null, as if never counted. Without one (the split is
     drawn from the examples) the neighbour and last-volume columns are null.
-    Raises BuildError if a table is missing.
+    ``is_school_day`` is null on dates outside every school year in
+    ``school_calendar``. Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -157,6 +232,26 @@ def examples(
         # Looked up at call time so tests can point the default at a fixture.
         known = load_continuations(continuations or CONTINUATIONS_FILE)
         network = through_routes(ends, known)  # noqa: F841 (read by DuckDB)
+        lanes = approach_lanes(con, t, RUSH_HOUR_FILE)  # noqa: F841
+        ramps = expressway_access(con, t["segments"], ends)  # noqa: F841
+        [(first, last)] = con.execute(
+            f"SELECT year(min(count_date)), year(max(count_date)) FROM {t['hourly']}"
+        ).fetchall()
+        years = range(first or 1, (last or 0) + 1)
+        holidays = sorted(day for year in years for day in ontario_holidays(year))
+        # Schools also close on Easter Monday; New Year's, Christmas and Boxing
+        # Day fall in the winter break, and observed days don't close them
+        # (TDSB resumed on 2011-01-03).
+        closed = [
+            day
+            for year in years
+            for day in monday_holidays(year) | {easter(year) + timedelta(days=1)}
+        ]
+        for name, days in [("holidays", holidays), ("school_closed", closed)]:
+            con.execute(
+                f"CREATE TEMP TABLE {name} AS SELECT unnest($1::DATE[]) AS day", [days]
+            )
+        calendar = sql_string(school_calendar or SCHOOL_CALENDAR_FILE)
         one_way = one_way_legs(ends)  # noqa: F841
         counted = {
             row[0]
@@ -183,6 +278,14 @@ def examples(
             else str(split is not None)
         )
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
+        signalled = {
+            row[0]
+            for row in con.execute(
+                f"""SELECT DISTINCT centreline_intersection_id FROM {t["signals"]}
+                WHERE centreline_intersection_id IS NOT NULL"""
+            ).fetchall()
+        }
+        signal_candidates = street_neighbours(ends, counted, signalled)  # noqa: F841
         # The area trend never reads validation intersections (issue #33).
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         nearby = road_neighbours(ends, counted, trend_allowed)  # noqa: F841
@@ -201,7 +304,8 @@ def examples(
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
                 (SELECT any_value(provenance) FROM {t["signals"]}),
-                (SELECT any_value(provenance) FROM {t["stations"]})
+                (SELECT any_value(provenance) FROM {t["stations"]}),
+                (SELECT any_value(provenance) FROM {t["segment_ways"]})
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -388,6 +492,46 @@ def examples(
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL
                 ),
+                defaults AS (
+                    SELECT * FROM read_csv({sql_string(LANE_DEFAULTS_FILE)},
+                        columns = {{'road_class': 'VARCHAR',
+                            'lanes_per_direction': 'INTEGER',
+                            'curb_parking': 'BOOLEAN', 'source': 'VARCHAR'}})
+                ),
+                -- The nearest signal up the approach's street, among signals
+                -- activated before the count date.
+                next_signal AS (
+                    SELECT k.centreline_intersection_id, k.count_date, k.approach,
+                        min(c.distance_km) AS next_signal_km,
+                        arg_min(s.activation_date, c.distance_km)
+                            AS next_signal_activated
+                    FROM (SELECT DISTINCT centreline_intersection_id, count_date,
+                            approach FROM usable) AS k
+                    JOIN signal_candidates AS c
+                        ON c.centreline_intersection_id = k.centreline_intersection_id
+                        AND c.side = k.approach
+                    JOIN {t["signals"]} AS s
+                        ON s.centreline_intersection_id = c.neighbour_id
+                        AND s.activation_date < k.count_date
+                    GROUP BY ALL
+                ),
+                -- A school year runs from September 1 to August 31; dates
+                -- outside every school year on file stay unknown.
+                school AS (
+                    SELECT d.count_date,
+                        isodow(d.count_date) <= 5
+                        AND d.count_date BETWEEN c.first_day AND c.last_day
+                        AND d.count_date NOT BETWEEN c.winter_break_start
+                            AND c.winter_break_end
+                        AND d.count_date NOT BETWEEN c.march_break_start
+                            AND c.march_break_end
+                        AND d.count_date NOT IN (SELECT day FROM school_closed)
+                            AS is_school_day
+                    FROM (SELECT DISTINCT count_date FROM usable) AS d
+                    JOIN read_csv({calendar}, header = true) AS c
+                        ON d.count_date BETWEEN make_date(year(c.first_day), 9, 1)
+                            AND make_date(year(c.last_day), 8, 31)
+                ),
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -397,6 +541,8 @@ def examples(
                     CAST(year(h.count_date) AS INTEGER) AS year,
                     {PEAK} AS is_peak,
                     {PANDEMIC} AS pandemic_period,
+                    h.count_date IN (SELECT day FROM holidays) AS is_holiday,
+                    sc.is_school_day,
                     h.approach, h.movement,
                     r.highest_road_class, r.lowest_road_class, r.leg_count,
                     {ROAD_CLASS_GROUP} AS road_class_group,
@@ -424,6 +570,27 @@ def examples(
                     rg.recent_area_trend_source_date,
                     rg.recent_area_trend_neighbour_ids,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
+                    ln.approach_lanes, ln.through_lanes, ln.left_turn_lanes,
+                    ln.right_turn_lanes,
+                    -- Parking takes a lane where allowed, except in no-stopping
+                    -- hours on weekdays other than public holidays; a lane is
+                    -- always left.
+                    CASE WHEN coalesce(ln.approach_lanes, d.lanes_per_direction) = 0
+                        THEN 0
+                        ELSE greatest(1,
+                            coalesce(ln.approach_lanes, d.lanes_per_direction)
+                            - CASE WHEN coalesce(ln.curb_parking, d.curb_parking)
+                                AND NOT (isodow(h.count_date) <= 5
+                                    AND h.count_date NOT IN (SELECT day FROM holidays)
+                                    AND (coalesce(ln.no_stopping_hours, 0)
+                                        >> hour(h.hour_start)) & 1 = 1)
+                                THEN 1 ELSE 0 END)
+                        END AS effective_lanes,
+                    CASE WHEN ln.approach_lanes IS NULL THEN 'default' ELSE 'osm' END
+                        AS lanes_source,
+                    coalesce(ln.parking_source, 'default') AS parking_source,
+                    ramp.expressway_ramp_km, ns.next_signal_km,
+                    ns.next_signal_activated,
                     -- Today's Centreline: unknown before a layout change there
                     -- (such rows are dropped by now, but the rule stays here).
                     CASE WHEN h.current_layout IS DISTINCT FROM false
@@ -461,6 +628,7 @@ def examples(
                 LEFT JOIN transit AS tr
                     ON tr.centreline_intersection_id = h.centreline_intersection_id
                     AND tr.count_date = h.count_date
+                LEFT JOIN school AS sc ON sc.count_date = h.count_date
                 LEFT JOIN trend AS g
                     ON g.centreline_intersection_id = h.centreline_intersection_id
                     AND g.count_date = h.count_date
@@ -469,6 +637,17 @@ def examples(
                     AND rg.count_date = h.count_date
                 LEFT JOIN network AS net
                     ON net.centreline_intersection_id = h.centreline_intersection_id
+                LEFT JOIN lanes AS ln
+                    ON ln.centreline_intersection_id = h.centreline_intersection_id
+                    AND ln.approach = h.approach
+                -- No leg on the approach's side: the biggest road there.
+                LEFT JOIN defaults AS d
+                    ON d.road_class = coalesce(ln.road_class, r.highest_road_class)
+                LEFT JOIN next_signal AS ns
+                    ON ns.centreline_intersection_id = h.centreline_intersection_id
+                    AND ns.count_date = h.count_date AND ns.approach = h.approach
+                LEFT JOIN ramps AS ramp
+                    ON ramp.centreline_intersection_id = h.centreline_intersection_id
                 LEFT JOIN one_way AS ow_a
                     ON ow_a.centreline_intersection_id = h.centreline_intersection_id
                     AND ow_a.side = h.approach
