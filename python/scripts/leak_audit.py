@@ -1,7 +1,8 @@
 """Issue #20's leak audit of the point-in-time features on the real examples.
 
 (a) No ``street_neighbour_volume`` or ``last_volume`` comes from a count dated
-    on or after the example's date.
+    on or after the example's date, and no ``turn_banned`` (issue #30) from a
+    turn restriction known only on or after it.
 (b) None comes from a location test intersection, and no neighbour from a
     validation or Confirmation Set intersection (the lag's source is the example's own
     intersection, so it must be null at location test intersections; at
@@ -58,6 +59,12 @@ def main(examples: Path, config_path: Path) -> int:
             last_volume IS NOT NULL AND NOT last_volume_count_date < count_date""",
         "(a) lag value without a source date": """
             last_volume IS NOT NULL AND last_volume_count_date IS NULL""",
+        # Issue #30: a turn restriction counts only once known before the count.
+        "(a) turn restriction known on or after the example date": """
+            turn_banned IS NOT NULL AND turn_restriction_id IS NOT NULL
+            AND NOT turn_restriction_known_from < count_date""",
+        "(a) banned turn without a source restriction": """
+            turn_banned AND turn_restriction_id IS NULL""",
         "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",
