@@ -305,3 +305,31 @@ def street_neighbours(
             "distance_km",
         ],
     )
+
+
+def road_neighbours(
+    ends: pd.DataFrame, starts: set[int], neighbours: set[int]
+) -> pd.DataFrame:
+    """``neighbours`` within ``NEIGHBOUR_MAX_KM`` by road of each of ``starts``,
+    any street (issue #33's area trend): one row per
+    (``centreline_intersection_id``, ``neighbour_id``), never the start itself."""
+    import networkx as nx
+
+    graph = nx.Graph()
+    graph.add_weighted_edges_from(  # shortest parallel segment added last, wins
+        (
+            (r.a, r.b, r.length_m)
+            for r in ends.sort_values("length_m", ascending=False).itertuples()
+            if r.a != r.b
+        ),
+        weight="length",
+    )
+    out = [
+        (start, node)
+        for start in sorted(starts & set(graph))
+        for node in nx.single_source_dijkstra_path_length(
+            graph, start, cutoff=NEIGHBOUR_MAX_KM * 1000, weight="length"
+        )
+        if node in neighbours and node != start
+    ]
+    return pd.DataFrame(out, columns=["centreline_intersection_id", "neighbour_id"])
