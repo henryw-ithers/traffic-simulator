@@ -6,7 +6,13 @@
 # count date, blank beyond 2 km). Same learning rate, round cap and early
 # stopping as the base.
 #
-# Validation q50 (--q50-only): RESULT
+# Validation q50 (--q50-only, 2026-12-09, MLflow run c55c7061), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 2958:
+#   overall                          54.40 / 0.678  (n 375,084)  base 56.80
+#   unseen intersections             64.58 / 0.605  (n 209,976)  base 65.94
+#   2024 rows, other intersections   41.44 / 0.771  (n 165,108)  base 45.17
+# Permutation importance (MAE increase): next_signal_km 15.5, expressway_ramp_km
+# 0.7. Leak audit on these examples: all checks pass.
 name: lightgbm_part2a_access_spacing
 model: lightgbm
 features:
