@@ -7,6 +7,9 @@ Issue #20's features are point-in-time: on a count dated D, the same-street
 neighbour volume and the last volume come from counts before D, and the
 rapid-transit distance from stations open on D. The through-route features
 come from today's Centreline (see ``network_features``).
+
+Issue #30's ``turn_banned`` comes from today's OpenStreetMap turn restrictions,
+each unknown before the date it is known from (see ``turn_restrictions``).
 """
 
 from __future__ import annotations
@@ -22,10 +25,13 @@ from traffic_sim.network_features import (
     street_neighbours,
     through_routes,
 )
+from traffic_sim import pipeline
+from traffic_sim.layout_history import load_layout_history
 from traffic_sim.pipeline import REFERENCE_DIR, connect
 from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
+from traffic_sim.turn_restrictions import TURN_BANNED, restriction_tables
 
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
@@ -36,7 +42,11 @@ TABLES = {
     "signals": "marts/signals.parquet",
     "segments": "staged/centreline_segments.parquet",
     "stations": "marts/rapid_transit_stations.parquet",
+    "osm_ways": "staged/osm_ways.parquet",
+    "osm_restrictions": "staged/osm_turn_restrictions.parquet",
 }
+FIRST_SEEN = "staged/osm_first_seen.parquet"  # optional: absent until history is
+
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to
@@ -84,6 +94,7 @@ def examples(
     out_dir: Path,
     split_file: Path | None = None,
     continuations: Path | None = None,
+    layout_history: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
 
@@ -95,7 +106,8 @@ def examples(
     its location test, validation or Confirmation Set intersections, and at its
     location test intersections the last volume is null, as if never counted.
     Without one (the split is drawn from the examples) the neighbour and
-    last-volume columns are null. Raises BuildError if a table is missing.
+    last-volume columns are null. ``layout_history`` (default: the build's)
+    dates turn restrictions. Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -108,7 +120,17 @@ def examples(
         name: f"read_parquet({sql_string(data_dir / p)})" for name, p in TABLES.items()
     }
     out = out_dir / "examples.parquet"
+    # Looked up at call time so tests can point the default at a fixture.
+    events = load_layout_history(Path(layout_history or pipeline.LAYOUT_HISTORY_FILE))
+    first_seen = data_dir / FIRST_SEEN
+    history_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet("
+        f"{sql_string(first_seen)}))"
+        if first_seen.is_file()
+        else ""
+    )
     with connect() as con:
+        restriction_tables(con, data_dir / "staged", events)
         ends = segment_ends(con, t["segments"])
         # Looked up at call time so tests can point the default at a fixture.
         known = load_continuations(continuations or CONTINUATIONS_FILE)
@@ -154,7 +176,9 @@ def examples(
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
                 (SELECT any_value(provenance) FROM {t["signals"]}),
-                (SELECT any_value(provenance) FROM {t["stations"]})
+                (SELECT any_value(provenance) FROM {t["stations"]}),
+                (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
+                {history_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -271,6 +295,7 @@ def examples(
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL
                 ),
+                {TURN_BANNED},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -297,6 +322,10 @@ def examples(
                     n.neighbour_count_date AS street_neighbour_count_date,
                     l.last_volume_count_date,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
+                    -- No restriction names the movement: allowed.
+                    CASE WHEN tb.count_date IS NULL THEN false
+                        ELSE tb.turn_banned END AS turn_banned,
+                    tb.turn_restriction_id, tb.turn_restriction_known_from,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -326,6 +355,11 @@ def examples(
                     AND tr.count_date = h.count_date
                 LEFT JOIN network AS net
                     ON net.centreline_intersection_id = h.centreline_intersection_id
+                LEFT JOIN turn_dated AS tb
+                    ON tb.centreline_intersection_id = h.centreline_intersection_id
+                    AND tb.count_date = h.count_date
+                    AND tb.hour_start = h.hour_start
+                    AND tb.approach = h.approach AND tb.movement = h.movement
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
