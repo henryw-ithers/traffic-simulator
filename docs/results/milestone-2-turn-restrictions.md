@@ -90,7 +90,15 @@ What it shows:
 
 ## Comparison run
 
-RESULT PENDING
+[`lightgbm_part2a_turn_restrictions.yaml`](../../python/configs/ablation/lightgbm_part2a_turn_restrictions.yaml) is the part 2a base plus `turn_banned`, with the base's learning rate (0.1), round cap (8,000) and early stopping. Validation only, median quantile (`--q50-only`), 2026-12-09, MLflow run 99396436, best iteration 3,344 (base 1,552). MAE is in vehicles per hour; GEH < 5 is the share of rows with a GEH statistic under 5.
+
+| Validation rows | n | MAE | Base MAE | Change | GEH < 5 | Base GEH < 5 |
+|---|---:|---:|---:|---:|---:|---:|
+| Overall | 375,084 | 55.71 | 56.80 | −1.09 | 0.670 | 0.671 |
+| Unseen intersections | 209,976 | 64.59 | 65.94 | −1.35 | 0.599 | 0.597 |
+| 2024 rows, other intersections | 165,108 | 44.41 | 45.17 | −0.76 | 0.760 | 0.766 |
+
+Under #25's single-group rule (lower validation MAE by at least 0.5, and unseen intersections no more than 0.5 worse) the group is kept. Run-to-run noise on validation MAE is about 0.6 vehicles an hour, so the 1.09 gain is less than twice the noise: real but modest. The share of rows with GEH under 5 barely moves, so the gain is mostly in larger errors on banned movements. The drop-one runs from the all-groups model (#25) are the better test of whether it adds anything beside the one-way and lane groups.
 
 ## Known limits
 
