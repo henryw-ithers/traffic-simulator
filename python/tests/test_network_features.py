@@ -28,6 +28,8 @@ import pytest
 import yaml
 
 from centreline_fixtures import intersection_row, segment_row, write_centreline
+from gtfs_fixtures import write_gtfs
+from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
@@ -116,21 +118,30 @@ LAYOUT_CHANGE = [{
 
 # Station C (about 56 m north of N2) closed before 2020; B (about 111 m) opened
 # in 2021; A (about 5 km) has always been open.
-STATIONS = f"""line,station,longitude,latitude,opened,closed
-1,A,{X0},{Y0 + 0.047},,
-1,B,{X0},{Y0 + 0.003},2021-01-01,
-3,C,{X0},{Y0 + 0.0025},1985-03-24,2020-01-01
+STOPS = [
+    ("1", "A Station - Northbound Platform", X0, Y0 + 0.047),
+    ("1", "B Station - Northbound Platform", X0, Y0 + 0.003),
+]
+STATION_DATES = f"""line,station,opened,closed,longitude,latitude,source
+1,B,2021-01-01,,,,fixture
+3,C,1985-03-24,2020-01-01,{X0},{Y0 + 0.0025},fixture
 """
 
 
 def split_file(
-    path: Path, location_test_ids: list[int], validation_ids: list[int]
+    path: Path,
+    location_test_ids: list[int],
+    validation_ids: list[int],
+    confirmation_ids: list[int] | None = None,
 ) -> Path:
+    confirmation = {"confirmation": {"seed": 2, "share": 0.1,
+        "drawn": "2026-12-08", "ids": confirmation_ids}}  # fmt: skip
     path.write_text(yaml.safe_dump({
         "seed": 1, "location_share": 0.25, "cut_off": "2025-01-01",
         "validation_share": 0.1, "validation_cut_off": "2024-01-01",
         "drawn": "2026-12-05", "provenance": [],
         "location_test_ids": location_test_ids, "validation_ids": validation_ids,
+        **(confirmation if confirmation_ids else {}),
     }))  # fmt: skip
     return path
 
@@ -138,7 +149,8 @@ def split_file(
 @pytest.fixture(scope="module")
 def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build once; run examples with N3 in the location test set (``n3_test``),
-    in validation (``n3_validation``) and in neither (``n3_free``)."""
+    in validation (``n3_validation``), in the Confirmation Set
+    (``n3_confirmation``) and in none (``n3_free``)."""
     tmp_path = tmp_path_factory.mktemp("network")
     study_area = tmp_path / "study_area.geojson"
     study_area.write_text(json.dumps(STUDY_AREA))
@@ -148,15 +160,30 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", ROWS)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, STOPS)
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(LAYOUT_CHANGE))
-    build(raw_dir, data_dir, study_area=study_area, layout_history=history)
-    stations = tmp_path / "stations.csv"
-    stations.write_text(STATIONS)
-    runs = [("n3_test", [N3], []), ("n3_validation", [], [N3]), ("n3_free", [], [])]
-    for name, test_ids, validation_ids in runs:
-        split = split_file(tmp_path / f"{name}.yaml", test_ids, validation_ids)
-        examples(data_dir, tmp_path / name, split, stations)
+    station_dates = tmp_path / "station_dates.csv"
+    station_dates.write_text(STATION_DATES)
+    build(
+        raw_dir,
+        data_dir,
+        study_area=study_area,
+        layout_history=history,
+        station_dates=station_dates,
+    )
+    runs = [
+        ("n3_test", [N3], [], []),
+        ("n3_validation", [], [N3], []),
+        ("n3_confirmation", [], [], [N3]),
+        ("n3_free", [], [], []),
+    ]
+    for name, test_ids, validation_ids, confirmation_ids in runs:
+        split = split_file(
+            tmp_path / f"{name}.yaml", test_ids, validation_ids, confirmation_ids
+        )
+        examples(data_dir, tmp_path / name, split)
     # Fork Rd forced to carry on as Main St (north) at M1.
     forced = tmp_path / "continuations.yaml"
     forced.write_text(yaml.safe_dump([{
@@ -164,7 +191,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "centreline_intersection_id": 2002, "source": "fixture",
     }]))  # fmt: skip
     split = split_file(tmp_path / "forced.yaml", [N3], [])
-    examples(data_dir, tmp_path / "forced", split, stations, forced)
+    examples(data_dir, tmp_path / "forced", split, forced)
     return tmp_path
 
 
@@ -196,12 +223,13 @@ def test_neighbour_volume_is_the_latest_earlier_count_up_the_street(
     assert feature(made, "n3_test", 3, "N", "street_neighbour_volume") is None
 
 
-def test_neighbour_never_reads_a_location_test_or_validation_intersection(
+def test_neighbour_never_reads_a_held_out_or_confirmation_intersection(
     made: Path,
 ) -> None:
     assert feature(made, "n3_free", 2, "N", "street_neighbour_volume") == 20
     assert feature(made, "n3_test", 2, "N", "street_neighbour_volume") is None
     assert feature(made, "n3_validation", 2, "N", "street_neighbour_volume") is None
+    assert feature(made, "n3_confirmation", 2, "N", "street_neighbour_volume") is None
 
 
 def test_refit_neighbour_may_read_a_validation_intersection_but_no_location_test(
@@ -290,7 +318,7 @@ def test_a_continuation_whose_streets_dont_meet_is_refused(made: Path) -> None:
         "centreline_intersection_id": 2002, "source": "fixture",
     }]))  # fmt: skip
     with pytest.raises(BuildError, match="don't both meet"):
-        examples(made / "data", made / "bad", None, made / "stations.csv", bad)
+        examples(made / "data", made / "bad", None, bad)
 
 
 def test_the_continuations_file_is_valid() -> None:

@@ -15,7 +15,7 @@ import csv
 from datetime import date
 from pathlib import Path
 
-from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
+from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     load_continuations,
     segment_ends,
@@ -27,9 +27,6 @@ from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
 
-STATIONS_FILE = REFERENCE_DIR / "rapid_transit_stations.csv"
-"""Subway and LRT stations with opening and closing dates (blank: open before
-the first TMC in 1984, or still open); see docs/data-sources.md."""
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
 
@@ -38,11 +35,8 @@ TABLES = {
     "intersections": "marts/centreline_intersections.parquet",
     "signals": "marts/signals.parquet",
     "segments": "staged/centreline_segments.parquet",
+    "stations": "marts/rapid_transit_stations.parquet",
 }
-
-ROAD_CLASS_CODES = "road_class_code BETWEEN 201100 AND 201899"
-"""Centreline feature codes that are roads (201xxx); railways, rivers, trails and
-the like don't make an intersection leg."""
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to
@@ -116,7 +110,6 @@ def examples(
     data_dir: Path,
     out_dir: Path,
     split_file: Path | None = None,
-    stations: Path = STATIONS_FILE,
     continuations: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
@@ -125,13 +118,13 @@ def examples(
     number of examples written under ``examples``.
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
-    ``split_file`` is the split file: same-street neighbours never come from its
-    location test intersections, nor from its validation intersections except
-    in the ``refit_street_neighbour_*`` columns that the refit for the test sets
-    uses; at location test intersections the last volume is null, as if never
-    counted. Without one (the split is drawn from the
-    examples) the neighbour and last-volume columns are null. Raises BuildError
-    if a table is missing.
+    ``split_file`` is the split file: same-street neighbours never come from
+    its location test or Confirmation Set intersections, nor from its
+    validation intersections except in the ``refit_street_neighbour_*`` columns
+    that the refit for the test sets uses; at its location test intersections
+    the last volume is null, as if never counted. Without one (the split is
+    drawn from the examples) the neighbour and last-volume columns are null.
+    Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -162,7 +155,10 @@ def examples(
         # counts (selection blanks the lag: quantile_lightgbm.blank_history).
         split = load_split(split_file) if split_file else None
         never_counted = set(split.location_test_ids) if split else set()
-        allowed = counted - never_counted if split else set()
+        held_out = set(never_counted)
+        if split and split.confirmation:  # never in a fit (issue #27)
+            held_out |= set(split.confirmation.ids)
+        allowed = counted - held_out if split else set()
         validation = ", ".join(map(str, split.validation_ids if split else []))
         has_history = (
             "k.centreline_intersection_id NOT IN "
@@ -185,7 +181,8 @@ def examples(
         sources_sql = f"""
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
-                (SELECT any_value(provenance) FROM {t["signals"]})
+                (SELECT any_value(provenance) FROM {t["signals"]}),
+                (SELECT any_value(provenance) FROM {t["stations"]})
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -284,7 +281,7 @@ def examples(
                         FROM usable) AS k
                     JOIN {t["intersections"]} AS i
                         ON i.centreline_intersection_id = k.centreline_intersection_id
-                    JOIN read_csv({sql_string(stations)}, header = true) AS s
+                    JOIN {t["stations"]} AS s
                         ON coalesce(s.opened <= k.count_date, true)
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL
