@@ -251,3 +251,81 @@ def test_command_prints_rows_dropped_and_examples(
     printed = capsys.readouterr().out
     assert "partial_hour: 12" in printed
     assert "examples: 72" in printed
+
+
+# Calendar (issue #35): one count a day at intersection 300, each on a date
+# whose holiday or school status is worked out by hand.
+CALENDAR_DAYS = {
+    "2007-02-19": (False, None),  # third Monday of Feb, before Family Day began
+    "2008-02-18": (True, None),  # the first Family Day; no school year on file
+    "2018-05-21": (True, None),  # Victoria Day (Monday before May 25)
+    "2018-09-04": (False, True),  # first day of the fixture school year
+    "2018-09-08": (False, False),  # a Saturday
+    "2018-10-08": (True, False),  # Thanksgiving (second Monday of October)
+    "2019-01-07": (False, True),  # first Monday after winter break
+    "2019-03-12": (False, False),  # March break
+    "2019-04-19": (True, False),  # Good Friday (Easter 2019 was April 21)
+    "2019-04-22": (False, False),  # Easter Monday: schools shut, not statutory
+    "2019-05-07": (False, True),
+    "2019-06-28": (False, False),  # after the last day
+    "2019-08-05": (False, False),  # Civic Holiday: not statutory; summer
+    # New Year's Day fell on a Saturday: observed Monday, but schools reopened.
+    "2011-01-03": (True, True),
+    "2021-12-27": (True, None),  # Christmas fell on a Saturday: observed Monday
+    "2021-12-28": (True, None),  # Boxing Day fell on a Sunday: observed Tuesday
+}
+
+SCHOOL_CALENDAR = [
+    "school_year,first_day,last_day,winter_break_start,winter_break_end,"
+    "march_break_start,march_break_end,source",
+    "2018-2019,2018-09-04,2019-06-27,2018-12-24,2019-01-04,2019-03-11,2019-03-15,"
+    "https://www.tdsb.on.ca/example",
+    "2010-2011,2010-09-07,2011-06-29,2010-12-20,2010-12-31,2011-03-14,2011-03-18,"
+    "https://www.tdsb.on.ca/example",
+]
+
+
+@pytest.fixture(scope="module")
+def calendar_rows(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
+    """Examples for ``CALENDAR_DAYS``, keyed by count date (north through)."""
+    tmp_path = tmp_path_factory.mktemp("calendar")
+    study_area = tmp_path / "study_area.geojson"
+    study_area.write_text(json.dumps(STUDY_AREA))
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    write_signals(raw_dir, [signal_row("0002", -79.37, 43.65, "TransSuite", "SA1")])
+    write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
+    counts = [count(str(i), day, "300", -79.36) for i, day in enumerate(CALENDAR_DAYS)]
+    write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21",
+              [row for c in counts for row in full_hour(c)])  # fmt: skip
+    write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, [("1", "Union Station - Subway Platform", -79.38, 43.645)])
+    history = tmp_path / "layout_history.yaml"
+    history.write_text("[]")
+    build(raw_dir, data_dir, study_area=study_area, layout_history=history)
+    calendar = tmp_path / "school_calendar.csv"
+    calendar.write_text("\n".join(SCHOOL_CALENDAR) + "\n")
+    examples(data_dir, tmp_path / "examples", school_calendar=calendar)
+    rows = read_examples(tmp_path / "examples")
+    return {
+        str(r["count_date"]): r
+        for r in rows
+        if (r["approach"], r["movement"]) == ("N", "through")
+    }
+
+
+def test_is_holiday_follows_ontario_statutory_holidays(
+    calendar_rows: dict[str, dict],
+) -> None:
+    assert {day: r["is_holiday"] for day, r in calendar_rows.items()} == {
+        day: holiday for day, (holiday, _) in CALENDAR_DAYS.items()
+    }
+
+
+def test_is_school_day_from_the_school_calendar_file(
+    calendar_rows: dict[str, dict],
+) -> None:
+    assert {day: r["is_school_day"] for day, r in calendar_rows.items()} == {
+        day: school for day, (_, school) in CALENDAR_DAYS.items()
+    }
