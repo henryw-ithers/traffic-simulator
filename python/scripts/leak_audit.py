@@ -19,7 +19,7 @@ with issue #33's area trends.
 
 Prints each check and exits 1 if any fails. Run from ``python/`` after
 ``traffic-sim examples``:
-``uv run python scripts/leak_audit.py ../data/examples/examples.parquet
+``uv run python scripts/leak_audit.py ../data/marts/examples.parquet
 configs/lightgbm.yaml``.
 """
 
