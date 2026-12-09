@@ -56,8 +56,10 @@ NODES = {
 N1, N2, N3, F = 1001, 1002, 1003, 2004
 
 
-def road(segment_id: str, name: str, a: str, b: str, code: str, desc: str) -> dict:
-    return segment_row(segment_id, name, a, b, "", "", code, desc,
+def road(
+    segment_id: str, name: str, a: str, b: str, code: str, desc: str, oneway=""
+) -> dict:
+    return segment_row(segment_id, name, a, b, oneway, "", code, desc,
                        [list(NODES[a]), list(NODES[b])])  # fmt: skip
 
 
@@ -66,9 +68,11 @@ SEGMENTS = [
     road("12", "Long St", "1002", "1003", "201300", "Minor Arterial"),
     road("13", "Cross Rd", "1006", "1003", "201400", "Collector"),
     road("14", "Cross Rd", "1003", "1004", "201400", "Collector"),
-    road("15", "Cross Rd", "1004", "1007", "201400", "Collector"),
+    # One-way against its digitized direction: westbound, E to N4.
+    road("15", "Cross Rd", "1004", "1007", "201400", "Collector", "-1"),
     road("16", "Other Ave", "1004", "1005", "201300", "Minor Arterial"),
-    road("17", "Side St", "1002", "1008", "201500", "Local"),
+    # One-way along its digitized direction: eastbound, away from N2.
+    road("17", "Side St", "1002", "1008", "201500", "Local", "1"),
     road("21", "Main St", "2001", "2002", "201300", "Minor Arterial"),
     road("22", "Main St", "2002", "2003", "201300", "Minor Arterial"),
     road("23", "Fork Rd", "2002", "2004", "201400", "Collector"),
@@ -331,3 +335,36 @@ def test_the_continuations_file_is_valid() -> None:
 def test_last_volume_comes_only_from_the_same_layout_period(made: Path) -> None:
     assert feature(made, "n3_free", 13, "N", "last_volume") == 12  # W, 2019
     assert feature(made, "n3_free", 11, "N", "last_volume") is None  # E rebuilt
+
+
+def one_way(made: Path, count_id: int, approach: str, movement: str):
+    [row] = duckdb.connect().execute(f"""
+        SELECT approach_one_way, exit_one_way
+        FROM '{made / "n3_free" / "examples.parquet"}'
+        WHERE count_id = {count_id} AND approach = '{approach}'
+            AND movement = '{movement}'
+        """).fetchall()
+    return row
+
+
+def test_one_way_says_which_way_the_approach_and_exit_legs_run(made: Path) -> None:
+    # N2: Long St two-way north and south, Side St one-way eastbound to the
+    # east (away from N2), nothing to the west.
+    assert one_way(made, 1, "S", "through") == ("two_way", "two_way")
+    assert one_way(made, 1, "S", "right") == ("two_way", "away")  # onto Side St
+    assert one_way(made, 1, "S", "left") == ("two_way", None)  # no west leg
+    # Into N2 from Side St would be the wrong way.
+    assert one_way(made, 1, "E", "through")[0] == "away"
+    # E: Cross Rd one-way westbound, away from E; drawn the other way round.
+    assert one_way(made, 11, "N", "right") == (None, "away")
+
+
+def test_one_way_is_never_set_before_a_layout_change(made: Path) -> None:
+    # E's 2019 count came before its 2021 rebuild: today's Centreline may not
+    # describe it, so no example carries a one-way value from it.
+    [(rows,)] = duckdb.connect().execute(f"""
+        SELECT count(*) FROM '{made / "n3_free" / "examples.parquet"}'
+        WHERE count_id = 10
+            AND (approach_one_way IS NOT NULL OR exit_one_way IS NOT NULL)
+        """).fetchall()
+    assert rows == 0
