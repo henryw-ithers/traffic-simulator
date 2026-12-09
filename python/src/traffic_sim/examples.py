@@ -7,6 +7,19 @@ Issue #20's features are point-in-time: on a count dated D, the same-street
 neighbour volume and the last volume come from counts before D, and the
 rapid-transit distance from stations open on D. The through-route features
 come from today's Centreline (see ``network_features``).
+
+Issue #33's area trend is too. A neighbour's change is its count volume over
+an earlier count's, summed over the (hour, approach, movement) cells both
+counted, full hours outside construction; neighbours are counted intersections
+within 2 km by road (``road_neighbours``), never held out. With at least 3
+neighbours, the median change:
+
+- ``area_trend``: from each neighbour's latest count before D, back to its count
+  nearest this intersection's last count before D and within a year of it.
+  ``growth_adjusted_last_volume`` is ``last_volume`` times it. Both are history,
+  null where the last volume is (location test intersections).
+- ``recent_area_trend``: from the same latest count back to the neighbour's
+  count before it, so never-counted intersections have it too.
 """
 
 from __future__ import annotations
@@ -18,6 +31,8 @@ from pathlib import Path
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     load_continuations,
+    one_way_legs,
+    road_neighbours,
     segment_ends,
     street_neighbours,
     through_routes,
@@ -192,6 +207,7 @@ def examples(
                 f"CREATE TEMP TABLE {name} AS SELECT unnest($1::DATE[]) AS day", [days]
             )
         calendar = sql_string(school_calendar or SCHOOL_CALENDAR_FILE)
+        one_way = one_way_legs(ends)  # noqa: F841
         counted = {
             row[0]
             for row in con.execute(
@@ -218,6 +234,7 @@ def examples(
             else str(split is not None)
         )
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
+        nearby = road_neighbours(ends, counted, allowed)  # noqa: F841
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -244,7 +261,8 @@ def examples(
         con.execute(f"""
             COPY (
                 WITH usable AS (
-                    SELECT * FROM {t["hourly"]} WHERE NOT ({" OR ".join(failed)})
+                    SELECT *, {EXIT_SIDE} AS exit_side
+                    FROM {t["hourly"]} WHERE NOT ({" OR ".join(failed)})
                 ),
                 legs AS (
                     SELECT unnest([from_intersection_id, to_intersection_id])
@@ -336,6 +354,88 @@ def examples(
                             k.clock, k.approach, k.movement
                         ORDER BY f.count_date DESC, f.count_id DESC) = 1
                 ),
+                -- Issue #33. Each count's cells (hour, approach, movement), and
+                -- for each pair of counts at one intersection the later's
+                -- volume over the earlier's in the cells both counted.
+                cells AS (
+                    SELECT centreline_intersection_id AS id, count_date,
+                        hour_start::TIME AS clock, approach, movement,
+                        avg(volume) AS volume
+                    FROM {t["hourly"]}
+                    WHERE is_full_hour AND NOT coalesce(during_construction, false)
+                        AND centreline_intersection_id IN
+                            (SELECT neighbour_id FROM nearby)
+                    GROUP BY ALL
+                ),
+                change AS (
+                    SELECT e.id, e.count_date AS earlier_date,
+                        l.count_date AS later_date,
+                        sum(l.volume) / sum(e.volume) AS ratio
+                    FROM cells AS e JOIN cells AS l
+                        ON l.id = e.id AND l.count_date > e.count_date
+                        AND l.clock = e.clock AND l.approach = e.approach
+                        AND l.movement = e.movement
+                    GROUP BY ALL HAVING sum(e.volume) > 0
+                ),
+                -- Each neighbour's latest count dated before the example.
+                latest AS (
+                    SELECT k.centreline_intersection_id, k.count_date,
+                        n.neighbour_id, max(d.count_date) AS later_date
+                    FROM (SELECT DISTINCT centreline_intersection_id, count_date
+                        FROM usable) AS k
+                    JOIN nearby AS n
+                        ON n.centreline_intersection_id = k.centreline_intersection_id
+                    JOIN (SELECT DISTINCT id, count_date FROM cells) AS d
+                        ON d.id = n.neighbour_id AND d.count_date < k.count_date
+                    GROUP BY ALL
+                ),
+                -- Its change since its count nearest this intersection's last
+                -- count, within a year of it.
+                since_last AS (
+                    SELECT k.*, c.ratio
+                    FROM latest AS k
+                    JOIN previous AS p
+                        ON p.centreline_intersection_id = k.centreline_intersection_id
+                        AND p.count_date = k.count_date
+                    JOIN change AS c
+                        ON c.id = k.neighbour_id AND c.later_date = k.later_date
+                        AND abs(date_diff('day', c.earlier_date,
+                            p.previous_count_date)) <= 365
+                    WHERE {has_history}
+                    QUALIFY row_number() OVER (
+                        PARTITION BY k.centreline_intersection_id, k.count_date,
+                            k.neighbour_id
+                        ORDER BY abs(date_diff('day', c.earlier_date,
+                            p.previous_count_date)), c.earlier_date) = 1
+                ),
+                -- History-free, so never-counted intersections have it too:
+                -- the neighbour's change since its count before that one.
+                recent AS (
+                    SELECT k.*, c.ratio
+                    FROM latest AS k
+                    JOIN change AS c
+                        ON c.id = k.neighbour_id AND c.later_date = k.later_date
+                    QUALIFY row_number() OVER (
+                        PARTITION BY k.centreline_intersection_id, k.count_date,
+                            k.neighbour_id
+                        ORDER BY c.earlier_date DESC) = 1
+                ),
+                recent_trend AS (
+                    SELECT centreline_intersection_id, count_date,
+                        median(ratio) AS recent_area_trend,
+                        max(later_date) AS recent_area_trend_source_date,
+                        list(neighbour_id ORDER BY neighbour_id)
+                            AS recent_area_trend_neighbour_ids
+                    FROM recent GROUP BY ALL HAVING count(*) >= 3
+                ),
+                trend AS (
+                    SELECT centreline_intersection_id, count_date,
+                        median(ratio) AS area_trend,
+                        max(later_date) AS area_trend_source_date,
+                        list(neighbour_id ORDER BY neighbour_id)
+                            AS area_trend_neighbour_ids
+                    FROM since_last GROUP BY ALL HAVING count(*) >= 3
+                ),
                 transit AS (
                     SELECT k.centreline_intersection_id, k.count_date,
                         min(ST_Distance({projected("i.location")},
@@ -390,11 +490,23 @@ def examples(
                     n.distance_km AS street_neighbour_km,
                     tr.rapid_transit_km,
                     l.last_volume, l.years_since_last_volume,
+                    g.area_trend, l.last_volume * g.area_trend
+                        AS growth_adjusted_last_volume,
+                    rg.recent_area_trend,
                     -- Sources of the point-in-time features, for the leak audit.
                     n.neighbour_id AS street_neighbour_id,
                     n.neighbour_count_date AS street_neighbour_count_date,
                     l.last_volume_count_date,
+                    g.area_trend_source_date, g.area_trend_neighbour_ids,
+                    rg.recent_area_trend_source_date,
+                    rg.recent_area_trend_neighbour_ids,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
+                    -- Today's Centreline: unknown before a layout change there
+                    -- (such rows are dropped by now, but the rule stays here).
+                    CASE WHEN h.current_layout IS DISTINCT FROM false
+                        THEN ow_a.one_way END AS approach_one_way,
+                    CASE WHEN h.current_layout IS DISTINCT FROM false
+                        THEN ow_x.one_way END AS exit_one_way,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -423,8 +535,20 @@ def examples(
                     ON tr.centreline_intersection_id = h.centreline_intersection_id
                     AND tr.count_date = h.count_date
                 LEFT JOIN school AS sc ON sc.count_date = h.count_date
+                LEFT JOIN trend AS g
+                    ON g.centreline_intersection_id = h.centreline_intersection_id
+                    AND g.count_date = h.count_date
+                LEFT JOIN recent_trend AS rg
+                    ON rg.centreline_intersection_id = h.centreline_intersection_id
+                    AND rg.count_date = h.count_date
                 LEFT JOIN network AS net
                     ON net.centreline_intersection_id = h.centreline_intersection_id
+                LEFT JOIN one_way AS ow_a
+                    ON ow_a.centreline_intersection_id = h.centreline_intersection_id
+                    AND ow_a.side = h.approach
+                LEFT JOIN one_way AS ow_x
+                    ON ow_x.centreline_intersection_id = h.centreline_intersection_id
+                    AND ow_x.side = h.exit_side
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
