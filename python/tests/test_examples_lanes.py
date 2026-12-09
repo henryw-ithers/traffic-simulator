@@ -7,7 +7,8 @@ A four-way intersection, 100 at (-79.37, 43.65):
 - Side St (Local) runs north to 103 and south to 104. An OSM way runs north
   from 100 with 4 lanes; the south leg has no OSM road.
 
-Counts on Tuesday 2023-05-02 (08:00 and 11:00) and Saturday 2023-05-06 (08:00).
+Counts on Tuesday 2023-05-02 (08:00 and 11:00), Saturday 2023-05-06 (08:00) and
+Victoria Day, Monday 2023-05-22 (08:00).
 """
 
 import json
@@ -88,8 +89,10 @@ def rows(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
                                        node_id="100")])  # fmt: skip
     write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
     tuesday, saturday = count("1", "2023-05-02"), count("2", "2023-05-06")
+    victoria_day = count("3", "2023-05-22")
     write_tmc(raw_dir, "tmc_raw_data_2020_2029.csv", "2026-11-21",
-              hour(tuesday, 8) + hour(tuesday, 11) + hour(saturday, 8))  # fmt: skip
+              hour(tuesday, 8) + hour(tuesday, 11) + hour(saturday, 8)
+              + hour(victoria_day, 8))  # fmt: skip
     write_timing_fixture(raw_dir)
     write_extract(raw_dir, NODES, WAYS)
     write_gtfs(raw_dir, [("1", "Union Station - Subway Platform", -79.38, 43.645)])
@@ -125,8 +128,10 @@ def test_effective_lanes_differ_between_8_am_and_11_am_on_a_rush_hour_route(
     assert at(rows, 1, 8, "W")["effective_lanes"] == 3
     assert at(rows, 1, 11, "W")["effective_lanes"] == 2
     assert at(rows, 1, 8, "W")["parking_source"] == "bylaw"
-    # The rule is weekdays only: Saturday at 08:00 has parking.
+    # The rule is weekdays except public holidays: Saturday and Victoria Day
+    # at 08:00 have parking.
     assert at(rows, 2, 8, "W")["effective_lanes"] == 2
+    assert at(rows, 3, 8, "W")["effective_lanes"] == 2
 
 
 def test_osm_parking_tags_on_the_curb_side_come_first(rows: list[dict]) -> None:

@@ -9,7 +9,9 @@
 #   2024 rows, other intersections   43.54 / 0.769  (n 165,108)  base 45.17 / 0.766
 # Alone it lowers validation MAE by 1.61 and unseen intersections by 1.59:
 # kept under #25's single-group rule (at least 0.5, and unseen not 0.5 worse).
-# Examples built after merging #29 and #33 (their columns aren't features here).
+# Examples built after merging #29 and #33 (their columns aren't features here),
+# before the no-stopping hours skipped public holidays (merged with #35's
+# is_holiday): holiday counts are rare, so the result isn't rerun.
 name: lightgbm_part2a_lanes
 model: lightgbm
 features:

@@ -4,6 +4,7 @@ with issue #33's area trends.
 (a) No ``street_neighbour_volume``, ``last_volume``, ``area_trend`` or
     ``recent_area_trend`` comes from a count dated on or after the example's
     date.
+    No ``next_signal_km`` comes from a signal activated on or after it (#34).
 (b) None comes from a location test intersection, and no neighbour from a
     validation or Confirmation Set intersection, nor any area trend
     neighbour; ``area_trend`` and ``growth_adjusted_last_volume`` are null at
@@ -68,6 +69,11 @@ def main(examples: Path, config_path: Path) -> int:
             last_volume IS NOT NULL AND NOT last_volume_count_date < count_date""",
         "(a) lag value without a source date": """
             last_volume IS NOT NULL AND last_volume_count_date IS NULL""",
+        "(a) next signal activated on or after the example date": """
+            next_signal_km IS NOT NULL
+            AND NOT next_signal_activated < count_date""",
+        "(a) next signal without an activation date": """
+            next_signal_km IS NOT NULL AND next_signal_activated IS NULL""",
         "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",
