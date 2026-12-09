@@ -28,6 +28,9 @@ NOT_FEATURES = {
     "street_neighbour_id",
     "street_neighbour_count_date",
     "last_volume_count_date",
+    # Which source filled the lane features (issue #31).
+    "lanes_source",
+    "parking_source",
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 

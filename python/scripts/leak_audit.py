@@ -12,6 +12,8 @@
     location test intersections do. Validation's time half and time test rows
     (validation intersections included, which the refit learns from) keep
     history; they are reported only.
+(d) Issue #31's lane features come from today's OpenStreetMap: no lane value
+    on a count dated before a recorded layout change at its intersection.
 
 Prints each check and exits 1 if any fails. Run from ``python/`` after
 ``traffic-sim examples``:
@@ -24,7 +26,9 @@ from pathlib import Path
 
 import duckdb
 
+from traffic_sim.layout_history import load_layout_history
 from traffic_sim.model_config import HISTORY_COLUMNS, load_model_config
+from traffic_sim.pipeline import LAYOUT_HISTORY_FILE
 from traffic_sim.quantile_lightgbm import blank_history
 from traffic_sim.split import (
     CONFIRMATION,
@@ -122,6 +126,17 @@ def main(examples: Path, config_path: Path) -> int:
             f"  {stage}: fit rows blanked by the mask: {int(masked.sum())} of "
             f"{int(fit_rows.sum())}"
         )
+    changes = [
+        f"(centreline_intersection_id IN ({id_list(e.centreline_intersection_ids)})"
+        f" AND count_date < DATE '{e.start}')"
+        for e in load_layout_history(LAYOUT_HISTORY_FILE)
+        if e.kind == "layout_change"
+    ]
+    lanes = "coalesce(approach_lanes, through_lanes, left_turn_lanes, right_turn_lanes)"
+    [(n,)] = con.sql(f"""SELECT count(*) FROM examples
+        WHERE {lanes} IS NOT NULL AND ({" OR ".join(changes) or "false"})""").fetchall()
+    failed |= n > 0
+    print(f"{'FAIL' if n else 'pass'} (d) lanes before a layout change: {n} rows")
     print("FAILED" if failed else "all checks pass")
     return int(failed)
 
