@@ -54,6 +54,10 @@ NETWORK_CODES = (
 """Surface roads: arterials to locals, less laneways, and no expressways or
 ramps (a ramp would join a street's stroke to an expressway's)."""
 
+EXPRESSWAY_CODES = "road_class_code IN (201100, 201101)"
+"""Expressways and expressway ramps. Arterial ramps (201201 and the like) join
+surface roads to each other, so they aren't expressway access."""
+
 LOOK_AHEAD_M = 20.0  # a segment's direction at an end: towards the point this far in
 JOG_M = 80.0
 MAX_DEFLECTION_DEG = 45.0
@@ -210,6 +214,48 @@ def strokes(
     return stroke, length, dict(merges)
 
 
+def road_graph(ends: pd.DataFrame):
+    """The network as an undirected graph of intersections, edges weighted by
+    ``length`` in metres."""
+    import networkx as nx  # the data extra; only examples needs it
+
+    graph = nx.Graph()
+    for r in ends.sort_values("length_m", ascending=False).itertuples(index=False):
+        if r.a != r.b:  # shortest parallel segment wins
+            graph.add_edge(r.a, r.b, length=r.length_m)
+    return graph
+
+
+def expressway_access(
+    con: duckdb.DuckDBPyConnection, segments: str, ends: pd.DataFrame
+) -> pd.DataFrame:
+    """``centreline_intersection_id`` and ``expressway_ramp_km`` for every
+    network intersection that can reach an expressway access point by road.
+
+    An access point is a network intersection where an expressway ramp or an
+    expressway itself meets a surface road (Allen Rd meets Eglinton Ave without a
+    ramp). The distance is the shortest path along surface roads, never along an
+    expressway.
+    """
+    import networkx as nx
+
+    access = {node for (node,) in con.execute(f"""
+            SELECT DISTINCT unnest([from_intersection_id, to_intersection_id])
+            FROM {segments} WHERE {EXPRESSWAY_CODES}
+            """).fetchall()}
+    graph = road_graph(ends)
+    sources = access & set(graph.nodes)
+    metres = (
+        nx.multi_source_dijkstra_path_length(graph, sources, weight="length")
+        if sources
+        else {}
+    )
+    return pd.DataFrame(
+        [(node, m / 1000) for node, m in metres.items()],
+        columns=["centreline_intersection_id", "expressway_ramp_km"],
+    )
+
+
 def through_routes(
     ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
 ) -> pd.DataFrame:
@@ -222,10 +268,7 @@ def through_routes(
     for r in ends.itertuples(index=False):
         at[r.a].add(stroke[r.segment])
         at[r.b].add(stroke[r.segment])
-    graph = nx.Graph()
-    for r in ends.sort_values("length_m", ascending=False).itertuples(index=False):
-        if r.a != r.b:  # shortest parallel segment wins
-            graph.add_edge(r.a, r.b, length=r.length_m)
+    graph = road_graph(ends)
     betweenness = nx.betweenness_centrality(
         graph,
         k=min(BETWEENNESS_SOURCES, graph.number_of_nodes()),

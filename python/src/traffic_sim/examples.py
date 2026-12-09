@@ -20,6 +20,13 @@ neighbours, the median change:
   null where the last volume is (location test intersections).
 - ``recent_area_trend``: from the same latest count back to the neighbour's
   count before it, so never-counted intersections have it too.
+
+Issue #34's features: ``expressway_ramp_km``, the road distance to the nearest
+expressway access point on today's Centreline (``expressway_access``), and
+``next_signal_km``, the distance up the approach's street (as for same-street
+neighbours, within ``NEIGHBOUR_MAX_KM``) to the nearest signal activated before
+D. The signals file lists only today's signals, so one removed before 2026 is
+never seen.
 """
 
 from __future__ import annotations
@@ -30,6 +37,7 @@ from pathlib import Path
 
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
+    expressway_access,
     load_continuations,
     one_way_legs,
     road_neighbours,
@@ -189,6 +197,7 @@ def examples(
         # Looked up at call time so tests can point the default at a fixture.
         known = load_continuations(continuations or CONTINUATIONS_FILE)
         network = through_routes(ends, known)  # noqa: F841 (read by DuckDB)
+        ramps = expressway_access(con, t["segments"], ends)  # noqa: F841
         [(first, last)] = con.execute(
             f"SELECT year(min(count_date)), year(max(count_date)) FROM {t['hourly']}"
         ).fetchall()
@@ -234,6 +243,14 @@ def examples(
             else str(split is not None)
         )
         candidates = street_neighbours(ends, counted, allowed)  # noqa: F841
+        signalled = {
+            row[0]
+            for row in con.execute(
+                f"""SELECT DISTINCT centreline_intersection_id FROM {t["signals"]}
+                WHERE centreline_intersection_id IS NOT NULL"""
+            ).fetchall()
+        }
+        signal_candidates = street_neighbours(ends, counted, signalled)  # noqa: F841
         nearby = road_neighbours(ends, counted, allowed)  # noqa: F841
         dropped = []
         failed: list[str] = []
@@ -450,6 +467,23 @@ def examples(
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL
                 ),
+                -- The nearest signal up the approach's street, among signals
+                -- activated before the count date.
+                next_signal AS (
+                    SELECT k.centreline_intersection_id, k.count_date, k.approach,
+                        min(c.distance_km) AS next_signal_km,
+                        arg_min(s.activation_date, c.distance_km)
+                            AS next_signal_activated
+                    FROM (SELECT DISTINCT centreline_intersection_id, count_date,
+                            approach FROM usable) AS k
+                    JOIN signal_candidates AS c
+                        ON c.centreline_intersection_id = k.centreline_intersection_id
+                        AND c.side = k.approach
+                    JOIN {t["signals"]} AS s
+                        ON s.centreline_intersection_id = c.neighbour_id
+                        AND s.activation_date < k.count_date
+                    GROUP BY ALL
+                ),
                 -- A school year runs from September 1 to August 31; dates
                 -- outside every school year on file stay unknown.
                 school AS (
@@ -501,6 +535,8 @@ def examples(
                     rg.recent_area_trend_source_date,
                     rg.recent_area_trend_neighbour_ids,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
+                    ramp.expressway_ramp_km, ns.next_signal_km,
+                    ns.next_signal_activated,
                     -- Today's Centreline: unknown before a layout change there
                     -- (such rows are dropped by now, but the rule stays here).
                     CASE WHEN h.current_layout IS DISTINCT FROM false
@@ -543,6 +579,11 @@ def examples(
                     AND rg.count_date = h.count_date
                 LEFT JOIN network AS net
                     ON net.centreline_intersection_id = h.centreline_intersection_id
+                LEFT JOIN next_signal AS ns
+                    ON ns.centreline_intersection_id = h.centreline_intersection_id
+                    AND ns.count_date = h.count_date AND ns.approach = h.approach
+                LEFT JOIN ramps AS ramp
+                    ON ramp.centreline_intersection_id = h.centreline_intersection_id
                 LEFT JOIN one_way AS ow_a
                     ON ow_a.centreline_intersection_id = h.centreline_intersection_id
                     AND ow_a.side = h.approach

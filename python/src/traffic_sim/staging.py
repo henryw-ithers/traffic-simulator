@@ -75,6 +75,7 @@ SIGNALS_COLUMNS = [
     "MIDBLOCK_ROUTE",
     "SIDE1_STREET",
     "SIDE2_STREET",
+    "ACTIVATIONDATE",
     "SIGNALSYSTEM",
     "CONTROL_MODE",
     "GEO_ID",
@@ -99,6 +100,8 @@ def stage_signals(
                 {none_text_as_null("SIDE1_STREET")} AS side1_street,
                 {none_text_as_null("SIDE2_STREET")} AS side2_street,
                 {none_text_as_null("MIDBLOCK_ROUTE")} AS midblock_route,
+                CAST({none_text_as_null("ACTIVATIONDATE")} AS DATE)
+                    AS activation_date,
                 CAST(NODE_ID AS BIGINT) AS centreline_intersection_id,
                 CAST(GEO_ID AS BIGINT) AS centreline_segment_id,
                 {none_text_as_null("SIGNALSYSTEM")} AS signal_system,
