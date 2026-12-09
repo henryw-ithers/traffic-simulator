@@ -10,8 +10,8 @@ turn-restriction relations that use them, and writes:
 - ``staged/osm_segment_ways.parquet``: each Centreline road segment's matching
   OSM road, where one is found.
 
-``stage_osm_history`` stages the full-history extract (ADR-0016 amendment 1)
-as ``staged/osm_first_seen.parquet``.
+``stage_osm_history`` stages the January 1 snapshots (ADR-0016 amendment 2),
+with today's extract, as ``staged/osm_first_seen.parquet``.
 
 Every table records the extract's download date in ``provenance`` and
 Geofabrik's data timestamp (the extract header's replication timestamp, UTC)
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -33,11 +34,13 @@ from traffic_sim.marts import (
     projected,
 )
 from traffic_sim.raw import (
+    FIRST_SNAPSHOT_YEAR,
     GEOFABRIK,
-    GEOFABRIK_HISTORY,
     ONTARIO_PBF,
+    SNAPSHOTS,
+    downloads,
     latest,
-    latest_matching,
+    snapshot,
 )
 from traffic_sim.staging import provenance_sql, sql_string
 
@@ -287,58 +290,56 @@ TRACKED_TAGS = {
 on a map entry ``e``) whose change counts as a change."""
 
 
-def read_history(path: Path, way_ids: set[int], relation_ids: set[int], out: Path):
-    """Write every version of the given ways and relations as JSON lines: type,
-    ID, timestamp and tags (none for a deleted version). Never the user fields."""
-    processor = osmium.FileProcessor(str(path)).with_filter(
-        osmium.filter.EntityFilter(osmium.osm.WAY | osmium.osm.RELATION)
-    )
-    with out.open("w", encoding="utf-8") as lines:
-        for obj in processor:
-            if obj.is_way():
-                history, kept = "oneway", obj.id in way_ids
-            else:
-                history, kept = "turn_restrictions", obj.id in relation_ids
-            if kept:
-                record = {
-                    "history": history,
-                    "osm_type": "way" if obj.is_way() else "relation",
-                    "osm_id": obj.id,
-                    "valid_from": obj.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
-                    "tags": dict(obj.tags) if obj.visible else {},
-                }
-                lines.write(json.dumps(record) + "\n")
-
-
 def stage_osm_history(
-    con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path
+    con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path, study_area: Path
 ) -> Path | None:
-    """``staged/osm_first_seen.parquet`` from the latest full-history extract:
-    for each turn restriction and each way ever tagged ``oneway`` in today's
-    staged map, when its tracked tags first appeared (an upper bound on when the
-    rule took effect), when they last changed, and its latest value.
+    """``staged/osm_first_seen.parquet``: for each turn-restriction relation and
+    each way tagged ``oneway`` in any January 1 snapshot or in today's extract
+    (all clipped alike), the first and last date it is seen with those tags,
+    ``tags_since`` (the first date of its latest unbroken run of snapshots with
+    unchanged tracked tags) and its latest ``value``. Dates are each snapshot's
+    January 1, and today's extract's data date.
 
-    Skipped, returning None, when no history extract is on disk (Henry downloads
-    it by hand); turn restrictions then stay undated.
+    Skipped, returning None, when no snapshot is downloaded.
     """
-    if not list((raw_dir / GEOFABRIK_HISTORY.name).glob("*/*.osh.pbf")):
-        print(
-            "no full-history extract in "
-            f"{raw_dir / GEOFABRIK_HISTORY.name}: skipping staged/osm_first_seen"
-        )
+    found = [
+        raw
+        for year in range(FIRST_SNAPSHOT_YEAR, date.today().year + 1)
+        for raw in downloads(raw_dir, SNAPSHOTS, snapshot(year))[-1:]
+    ]
+    if not found:
+        print("no OpenStreetMap snapshots downloaded: skipping staged/osm_first_seen")
         return None
-    raw = max(
-        latest_matching(raw_dir, GEOFABRIK_HISTORY), key=lambda r: r.download_date
-    )
-    ways = {row[0] for row in con.execute(f"""SELECT osm_way_id FROM read_parquet(
-        {sql_string(staged_dir / "osm_ways.parquet")})""").fetchall()}
-    relations = {row[0] for row in con.execute(f"""SELECT osm_relation_id FROM
-        read_parquet({sql_string(staged_dir / "osm_turn_restrictions.parquet")})
-        """).fetchall()}
+    aoi = study_area_aoi(study_area)
     out = staged_dir / "osm_first_seen.parquet"
+    observed = []
     with tempfile.TemporaryDirectory() as tmp:
-        versions_json = Path(tmp) / "versions.json"
-        read_history(raw.path, ways, relations, versions_json)
+        for raw in found:
+            ways_json = Path(tmp) / f"{raw.path.stem}.ways.json"
+            restrictions_json = Path(tmp) / f"{raw.path.stem}.r.json"
+            print(f"reading {raw.path} ...")
+            read_extract(raw.path, aoi, ways_json, restrictions_json)
+            year = 2000 + int(raw.path.name.removeprefix("ontario-")[:2])
+            for history, path, key in [
+                ("oneway", ways_json, "osm_way_id"),
+                ("turn_restrictions", restrictions_json, "osm_relation_id"),
+            ]:
+                observed.append(f"""
+                    SELECT '{history}' AS history, {key} AS osm_id,
+                        DATE '{year}-01-01' AS seen, tags
+                    FROM read_json({sql_string(path)}, format = 'newline_delimited',
+                        columns = {{'{key}': 'BIGINT',
+                            'tags': 'MAP(VARCHAR, VARCHAR)'}})
+                    """)
+        for history, table, key in [
+            ("oneway", "osm_ways", "osm_way_id"),
+            ("turn_restrictions", "osm_turn_restrictions", "osm_relation_id"),
+        ]:
+            observed.append(f"""
+                SELECT '{history}' AS history, {key} AS osm_id,
+                    CAST(osm_timestamp AS DATE) AS seen, tags
+                FROM read_parquet({sql_string(staged_dir / f"{table}.parquet")})
+                """)
         tracked = " ".join(
             f"WHEN {sql_string(name)} "
             f"THEN list_filter(map_entries(tags), lambda e: {cond})"
@@ -348,36 +349,38 @@ def stage_osm_history(
             f"WHEN {sql_string(name)} THEN tags[{sql_string(key)}]"
             for name, (key, _) in TRACKED_TAGS.items()
         )
+        extract = latest(raw_dir, GEOFABRIK, ONTARIO_PBF)
+        dates = {raw.download_date: raw for raw in found}  # one entry per download
         con.execute(f"""
             COPY (
-                WITH versions AS (
-                    SELECT history, osm_type, osm_id,
-                        CAST(valid_from AS TIMESTAMP) AS valid_from,
+                WITH observed AS ({" UNION ALL ".join(observed)}),
+                versions AS (
+                    SELECT history, osm_id, seen,
                         CASE history {value} END AS value,
                         CAST(map_from_entries(list_sort(CASE history {tracked} END))
-                            AS VARCHAR) AS tracked
-                    FROM read_json({sql_string(versions_json)},
-                        format = 'newline_delimited',
-                        columns = {{'history': 'VARCHAR', 'osm_type': 'VARCHAR',
-                            'osm_id': 'BIGINT', 'valid_from': 'VARCHAR',
-                            'tags': 'MAP(VARCHAR, VARCHAR)'}})
+                            AS VARCHAR) AS tracked,
+                        dense_rank() OVER (ORDER BY seen) AS snapshot_number
+                    FROM observed
                 ),
                 marked AS (
-                    SELECT *, tracked IS DISTINCT FROM lag(tracked) OVER (
-                        PARTITION BY history, osm_type, osm_id ORDER BY valid_from)
-                        AS changed
+                    SELECT *,
+                        tracked IS DISTINCT FROM lag(tracked) OVER w
+                        OR snapshot_number - lag(snapshot_number) OVER w > 1
+                            AS changed
                     FROM versions
+                    WHERE tracked <> '{{}}'
+                    WINDOW w AS (PARTITION BY history, osm_id ORDER BY seen)
                 )
-                SELECT history, osm_type, osm_id,
-                    min(valid_from) FILTER (tracked <> '{{}}') AS first_seen,
-                    max(valid_from) FILTER (changed) AS last_changed,
-                    arg_max(value, valid_from) AS value,
-                    {provenance_sql(raw)} AS provenance
+                SELECT history,
+                    CASE history WHEN 'oneway' THEN 'way' ELSE 'relation' END
+                        AS osm_type,
+                    osm_id, min(seen) AS first_seen, max(seen) AS last_seen,
+                    max(seen) FILTER (changed) AS tags_since,
+                    arg_max(value, seen) AS value,
+                    {provenance_sql(extract, *dates.values())} AS provenance
                 FROM marked
-                GROUP BY history, osm_type, osm_id
-                -- ways never tagged oneway aren't in the oneway history
-                HAVING first_seen IS NOT NULL
-                ORDER BY history, osm_type, osm_id
+                GROUP BY ALL
+                ORDER BY history, osm_id
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
     return out

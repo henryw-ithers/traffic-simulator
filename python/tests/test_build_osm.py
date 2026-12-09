@@ -6,14 +6,14 @@ St (segment 1001) runs from intersection 100 at (-79.37, 43.65) to 200 at
 """
 
 import csv
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from centreline_fixtures import write_centreline
 from gtfs_fixtures import write_gtfs
-from osm_fixtures import EXTRACT_TIMESTAMP, write_extract, write_history
+from osm_fixtures import EXTRACT_TIMESTAMP, write_extract, write_snapshot
 from test_build_signals import query, signal_row, study_area, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import write_tmc_fixture
@@ -109,7 +109,7 @@ def test_turn_restrictions_are_joined_to_the_intersection_at_their_via_node(
     assert rows == [(20, "no_left_turn", 10, 1, 11, 100)]
 
 
-def test_first_seen_dates_come_from_the_full_history_extract(
+def test_snapshots_date_each_restriction_and_oneway_tag_to_the_year(
     tmp_path: Path, study_area: Path
 ) -> None:
     raw_dir = tmp_path / "raw"
@@ -119,45 +119,43 @@ def test_first_seen_dates_come_from_the_full_history_extract(
     write_timing_fixture(raw_dir)
     write_extract(raw_dir, NODES, WAYS, RELATIONS)
     write_gtfs(raw_dir)
-    ban = {"type": "restriction", "restriction": "no_left_turn"}
-    road = {"highway": "primary"}
-    write_history(raw_dir, ways=[
-        (10, 1, "2012-05-05", True, road),
-        (10, 2, "2014-06-01", True, {**road, "oneway": "yes"}),
-        (10, 3, "2020-02-02", True, {**road, "oneway": "no"}),
-        (10, 4, "2021-01-01", True, {**road, "oneway": "no", "lanes": "2"}),
-        # Outside the Study Area: the current extract doesn't keep it.
-        (12, 1, "2013-01-01", True, {**road, "oneway": "yes"}),
-    ], relations=[
-        (20, 1, "2015-03-01T10:00:00", True, ban),
-        (20, 2, "2019-06-01", True, {**ban, "note": "x"}),
-        # Deleted before today's map: not a current restriction.
-        (99, 1, "2016-01-01", True, ban),
-        (99, 2, "2018-01-01", False, {}),
+    jarvis, front, outside = WAYS[0], WAYS[1], WAYS[2]
+    one_way = {**jarvis[2], "oneway": "yes"}
+    members = RELATIONS[0][1]
+    right = {"type": "restriction", "restriction": "no_right_turn"}
+    write_snapshot(raw_dir, 2014, NODES, [
+        (10, jarvis[1], one_way), front,
+        (12, outside[1], {"highway": "primary", "oneway": "yes"}),
     ])  # fmt: skip
+    # Jarvis loses its oneway tag in 2016; restriction 20 appears as a right-turn
+    # ban, then becomes today's left-turn ban by 2018.
+    write_snapshot(raw_dir, 2016, NODES, [jarvis, front], [(20, members, right)])
+    write_snapshot(raw_dir, 2018, NODES, [(10, jarvis[1], one_way), front],
+                   RELATIONS[:1])  # fmt: skip
     build(raw_dir, tmp_path / "out", study_area=study_area)
     table = tmp_path / "out" / "staged" / "osm_first_seen.parquet"
     rows = query(f"""
-        SELECT history, osm_type, osm_id, first_seen, last_changed, value, provenance
+        SELECT history, osm_type, osm_id, first_seen, last_seen, tags_since, value,
+            provenance
         FROM '{table}' ORDER BY history
         """)
-    history = [
-        {"dataset": "geofabrik-ontario-history", "download_date": date(2026, 12, 8)}
+    provenance = [
+        {"dataset": "geofabrik-ontario", "download_date": date(2026, 12, 8)},
+        {"dataset": "geofabrik-ontario-snapshots", "download_date": date(2026, 12, 8)},
     ]
     assert rows == [
-        # oneway first tagged in 2014, changed to no in 2020; lanes isn't a change.
-        ("oneway", "way", 10, datetime(2014, 6, 1), datetime(2020, 2, 2), "no",
-         history),
-        # A restriction's change is a change to its restriction tags only.
-        ("turn_restrictions", "relation", 20, datetime(2015, 3, 1, 10),
-         datetime(2015, 3, 1, 10), "no_left_turn", history),
+        # Today's extract has Jarvis two-way; oneway=yes last seen in 2018, and
+        # since 2018 after the gap in 2016.
+        ("oneway", "way", 10, date(2014, 1, 1), date(2018, 1, 1), date(2018, 1, 1),
+         "yes", provenance),
+        # In every snapshot from 2016 and in today's extract (2026-12-07), with
+        # today's tags since 2018.
+        ("turn_restrictions", "relation", 20, date(2016, 1, 1), date(2026, 12, 7),
+         date(2018, 1, 1), "no_left_turn", provenance),
     ]  # fmt: skip
-    # Internal extracts name their contributors; none of that is staged.
-    columns = query(f"SELECT name FROM parquet_schema('{table}')")
-    assert not {"user", "uid", "changeset"} & {name for (name,) in columns}
 
 
-def test_without_the_history_extract_the_build_skips_first_seen_dates(
+def test_without_snapshots_the_build_skips_first_seen_dates(
     built: Path,
 ) -> None:
     assert not (built / "osm_first_seen.parquet").exists()

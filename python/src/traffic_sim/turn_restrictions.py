@@ -15,9 +15,11 @@ from the restriction's type: ``no_left_turn`` bans the left turn, and
 ``only_right_turn`` bans the left turn and straight on. U-turns and
 ``no_right_turn_on_red`` aren't TMC movements, so they're left out.
 
-A relation's dates: today's rule was mapped no later than ``last_changed`` in
-``staged/osm_first_seen`` (the latest change to its restriction tags), or the
-extract's own date when the history isn't staged. If the intersection's layout
+A relation's dates: today's rule was mapped no later than ``tags_since`` in
+``staged/osm_first_seen``, the January 1 snapshot from which its restriction
+tags have been as they are today (ADR-0016 amendment 2), or the extract's own
+date when no snapshots are staged. A rule already in the 2014 snapshot dates
+from 2014-01-01: "before 2014". If the intersection's layout
 history has a layout change on or before that date, the latest such change is
 taken as when the rule came in. ``known_from`` is that date.
 
@@ -63,7 +65,9 @@ RULE = re.compile(
 
 def _span(names: list[str], text: str) -> set[int]:
     """1-based positions covered by ``Mo-Fr``, ``Sep-Jun`` or ``Sa``; wraps round."""
-    first, _, last = (name[:2] if names is DAYS else name for name in text.partition("-"))
+    first, _, last = (
+        name[:2] if names is DAYS else name for name in text.partition("-")
+    )
     a = names.index(first)
     b = names.index(last) if last else a
     return {(a + i) % len(names) + 1 for i in range((b - a) % len(names) + 1)}
@@ -82,7 +86,9 @@ def rule_cover(rule: str) -> set[tuple[int, int, int]] | None:
         match = RULE.match(part.strip())
         if not match or not part.strip():
             return None
-        months = _span(MONTHS, match["months"]) if match["months"] else set(range(1, 13))
+        months = (
+            _span(MONTHS, match["months"]) if match["months"] else set(range(1, 13))
+        )
         days = (
             set().union(*(_span(DAYS, d) for d in match["days"].split(",")))
             if match["days"]
@@ -122,10 +128,10 @@ def restriction_tables(
     load_layout_events(con, staged_dir, events)
     first_seen = staged_dir / "osm_first_seen.parquet"
     history = (
-        f"""SELECT osm_id, last_changed FROM read_parquet({sql_string(first_seen)})
+        f"""SELECT osm_id, tags_since FROM read_parquet({sql_string(first_seen)})
             WHERE history = 'turn_restrictions' AND osm_type = 'relation'"""
         if first_seen.is_file()
-        else "SELECT NULL::BIGINT AS osm_id, NULL::TIMESTAMP AS last_changed"
+        else "SELECT NULL::BIGINT AS osm_id, NULL::DATE AS tags_since"
     )
     banned = ", ".join(
         f"{sql_string(kind)}: {list(movements)}" for kind, movements in BANNED.items()
@@ -166,7 +172,8 @@ def locate_restrictions(
             SELECT osm_relation_id, centreline_intersection_id, from_way_id,
                 via_location, osm_timestamp,
                 coalesce(restriction, tags['restriction:conditional']) AS value
-            FROM read_parquet({sql_string(staged_dir / "osm_turn_restrictions.parquet")})
+            FROM read_parquet(
+                {sql_string(staged_dir / "osm_turn_restrictions.parquet")})
             WHERE centreline_intersection_id IS NOT NULL
         ),
         typed AS (
@@ -198,7 +205,7 @@ def locate_restrictions(
                 OR (1 - f) * length_m <= {VIA_END_M})
         ),
         dated AS (
-            SELECT b.*, CAST(coalesce(h.last_changed, b.osm_timestamp) AS DATE)
+            SELECT b.*, CAST(coalesce(h.tags_since, b.osm_timestamp) AS DATE)
                 AS mapped_by
             FROM bearing AS b
             LEFT JOIN ({history}) AS h ON h.osm_id = b.osm_relation_id

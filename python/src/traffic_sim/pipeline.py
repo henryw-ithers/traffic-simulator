@@ -83,7 +83,7 @@ def build(
         add_screening_fields(con, marts_dir)
         stage_phase_events(con, raw_dir, staged_dir)
         stage_osm(con, raw_dir, staged_dir, study_area)
-        stage_osm_history(con, raw_dir, staged_dir)
+        stage_osm_history(con, raw_dir, staged_dir, study_area)
         build_rapid_transit_stations_mart(
             con, raw_dir, marts_dir, Path(station_dates or STATION_DATES_FILE)
         )

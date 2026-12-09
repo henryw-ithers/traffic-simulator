@@ -94,11 +94,16 @@ ONTARIO_PBF = Resource("ontario-latest.osm.pbf", "")
 GEOFABRIK = Source("geofabrik-ontario", (ONTARIO_PBF,))
 
 
-# The full-history extract (ADR-0016 amendment 1), downloaded by hand from
-# Geofabrik's internal server (it needs an OpenStreetMap login), so never fetched.
-GEOFABRIK_HISTORY = Source(
-    "geofabrik-ontario-history", (), resource_pattern=r".+\.osh\.pbf"
-)
+# Geofabrik's January 1 snapshots of Ontario (ADR-0016 amendment 2), which date
+# OSM tags to the year. Published from 2014; a snapshot never changes.
+GEOFABRIK_SNAPSHOT_URL = "https://download.geofabrik.de/north-america/canada/ontario/"
+FIRST_SNAPSHOT_YEAR = 2014
+SNAPSHOTS = Source("geofabrik-ontario-snapshots", ())
+
+
+def snapshot(year: int) -> Resource:
+    """The January 1 snapshot of ``year``: ``ontario-YY0101.osm.pbf``."""
+    return Resource(f"ontario-{year % 100:02}0101.osm.pbf", "")
 
 
 @dataclass(frozen=True)

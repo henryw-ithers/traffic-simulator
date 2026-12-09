@@ -10,7 +10,8 @@ new dated snapshot is saved only when its content hash differs from the latest
 one on disk. Every check is appended to ``<raw_dir>/<source>/checks.csv``.
 
 OpenStreetMap (ADR-0016) follows the skip-unless-forced rule: Geofabrik's
-Ontario extract. Its full-history extract is downloaded by hand (amendment 1).
+Ontario extract. Its January 1 snapshots (amendment 2), from 2014 to this year,
+never change, so each is downloaded once, even with ``force``.
 """
 
 from __future__ import annotations
@@ -26,17 +27,21 @@ from datetime import date
 from pathlib import Path
 
 from traffic_sim.raw import (
+    FIRST_SNAPSHOT_YEAR,
     GEOFABRIK,
+    GEOFABRIK_SNAPSHOT_URL,
     GEOFABRIK_URL,
     ONTARIO_PBF,
     SIGNAL_TIMING,
     SIGNAL_TIMING_CHECKS,
+    SNAPSHOTS,
     SOURCES,
     TIMING_ZIP,
     Resource,
     Source,
     download_folder,
     downloads,
+    snapshot,
 )
 
 CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
@@ -153,6 +158,21 @@ def fetch_extract(
     print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
 
 
+def fetch_snapshots(raw_dir: Path, today: date, download: HttpDownload) -> None:
+    for year in range(FIRST_SNAPSHOT_YEAR, today.year + 1):
+        resource = snapshot(year)
+        if downloads(raw_dir, SNAPSHOTS, resource):
+            continue
+        dest = download_folder(raw_dir, SNAPSHOTS, today) / resource.filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        partial = dest.with_name(dest.name + ".partial")
+        url = GEOFABRIK_SNAPSHOT_URL + resource.filename
+        print(f"fetching {url} ...")
+        download(url, partial)
+        partial.replace(dest)
+        print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
+
+
 def fetch(
     raw_dir: Path,
     force: bool = False,
@@ -168,3 +188,4 @@ def fetch(
             fetch_resource(raw_dir, source, resource, today, force, get)
     archive_signal_timing(raw_dir, today, get)
     fetch_extract(raw_dir, today, force, download)
+    fetch_snapshots(raw_dir, today, download)

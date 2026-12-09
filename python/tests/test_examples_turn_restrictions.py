@@ -5,18 +5,17 @@ running north, south, east and west from each via node:
 
 - Intersection 100 at (-79.37, 43.65), no layout history.
   - Relation 20: no left turn from the south leg onto the west leg
-    (northbound turning left), first seen in the history on 2021-06-01.
+    (northbound turning left), first in the 2022 snapshot.
   - Relation 21: no right turn from the west leg onto the south leg
     (eastbound turning right), weekdays 07:00 to 09:00 only, first seen 2015.
   - Counts on Tuesday 2020-05-05 and Tuesday 2022-05-03, 08:00 and 11:00.
 - Intersection 300 at (-79.33, 43.65), a layout change on 2021-01-01.
-  - Relation 22: no straight on from the north leg onto the south leg, not in
-    the history, so first seen no later than the extract (2026-12-07).
+  - Relation 22: no straight on from the north leg onto the south leg, in no
+    snapshot, so mapped since the 2026-12-07 extract.
   - A count on Tuesday 2022-05-03 at 08:00.
 """
 
 import json
-from pathlib import Path
 
 import duckdb
 import pytest
@@ -24,7 +23,7 @@ import yaml
 
 from centreline_fixtures import intersection_row, segment_row, write_centreline
 from gtfs_fixtures import write_gtfs
-from osm_fixtures import write_extract, write_history
+from osm_fixtures import write_extract, write_snapshot
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from test_examples import SOURCE, count
 from timing_fixtures import write_timing_fixture
@@ -68,8 +67,6 @@ RELATIONS = [
         "restriction:conditional": "no_right_turn @ (Mo-Fr 07:00-09:00)"}),
     restriction(22, 30, 3, 31, restriction="no_straight_on"),
 ]  # fmt: skip
-BAN = {"type": "restriction", "restriction": "no_left_turn"}
-PEAK = {"type": "restriction", "restriction:conditional": "x"}
 EVENTS = [
     {
         "id": "rebuild",
@@ -89,7 +86,9 @@ COUNTS = [
 
 def hour(c: dict, start: int) -> list[dict]:
     return [
-        tmc_row(c, f"{start:02}:{m:02}", f"{start + (m + 15) // 60:02}:{(m + 15) % 60:02}")
+        tmc_row(
+            c, f"{start:02}:{m:02}", f"{start + (m + 15) // 60:02}:{(m + 15) % 60:02}"
+        )
         for m in (0, 15, 30, 45)
     ]
 
@@ -108,10 +107,9 @@ def rows(tmp_path_factory: pytest.TempPathFactory) -> dict:
     write_tmc(raw_dir, "tmc_raw_data_2020_2029.csv", "2026-11-21", tmc)
     write_timing_fixture(raw_dir)
     write_extract(raw_dir, NODES_100 + NODES_300, WAYS_100 + WAYS_300, RELATIONS)
-    write_history(raw_dir, relations=[
-        (20, 1, "2021-06-01", True, BAN),
-        (21, 1, "2015-01-01", True, PEAK),
-    ])  # fmt: skip
+    nodes, ways = NODES_100 + NODES_300, WAYS_100 + WAYS_300
+    write_snapshot(raw_dir, 2015, nodes, ways, RELATIONS[1:2])
+    write_snapshot(raw_dir, 2022, nodes, ways, RELATIONS[:2])
     write_gtfs(raw_dir)
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(EVENTS))
@@ -141,7 +139,7 @@ def test_a_peak_only_ban_applies_only_in_its_hours(rows: dict) -> None:
 def test_a_recorded_layout_change_dates_a_restriction_mapped_later(
     rows: dict,
 ) -> None:
-    # Not in the history, so mapped by the extract's date at the latest; the
+    # In no snapshot, so mapped by the extract's date at the latest; the
     # layout change on 2021-01-01 is the earliest it can be dated from.
     banned, relation, known_from = rows[(3, 8, "N", "through")]
     assert (banned, relation, str(known_from)) == (True, 22, "2021-01-01")

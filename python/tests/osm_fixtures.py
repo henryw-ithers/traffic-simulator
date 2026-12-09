@@ -1,7 +1,6 @@
 """Fakes for ``fetch``'s OpenStreetMap downloads, and hand-made raw OSM files."""
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -40,11 +39,11 @@ def write_extract(
     ways: list[Way] = (),
     relations: list[Relation] = (),
     day: str = EXTRACT_DATE,
+    path: Path | None = None,
 ) -> Path:
     """A hand-made Geofabrik extract, as an ``.osm.pbf`` with its header timestamp."""
-    folder = raw_dir / "geofabrik-ontario" / day
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "ontario-latest.osm.pbf"
+    path = path or raw_dir / "geofabrik-ontario" / day / "ontario-latest.osm.pbf"
+    path.parent.mkdir(parents=True, exist_ok=True)
     header = osmium.io.Header()
     header.set("osmosis_replication_timestamp", EXTRACT_TIMESTAMP)
     writer = osmium.SimpleWriter(str(path), header=header, overwrite=True)
@@ -62,45 +61,15 @@ def write_extract(
     return path
 
 
-# A version in the full history: (id, version, timestamp, visible, tags).
-Version = tuple[int, int, str, bool, dict[str, str]]
-
-
-def write_history(
+def write_snapshot(
     raw_dir: Path,
-    ways: list[Version] = (),
-    relations: list[Version] = (),
+    year: int,
+    nodes: list[Node] = (),
+    ways: list[Way] = (),
+    relations: list[Relation] = (),
     day: str = EXTRACT_DATE,
 ) -> Path:
-    """A hand-made Geofabrik full-history extract (``.osh.pbf``). Every version
-    carries a user name and ID, as internal extracts do, so tests can check
-    they're never staged."""
-    folder = raw_dir / "geofabrik-ontario-history" / day
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "ontario-internal.osh.pbf"
-    writer = osmium.SimpleWriter(str(path), overwrite=True)
-
-    def common(osm_id: int, version: int, stamp: str, visible: bool) -> dict:
-        when = datetime.fromisoformat(stamp).replace(tzinfo=UTC)
-        return {
-            "id": osm_id,
-            "version": version,
-            "timestamp": when,
-            "visible": visible,
-            "user": "mapper",
-            "uid": 4242,
-            "changeset": 1,
-        }
-
-    try:
-        for osm_id, version, stamp, visible, tags in ways:
-            stamped = common(osm_id, version, stamp, visible)
-            writer.add_way(osmium.osm.mutable.Way(**stamped, nodes=[1, 2], tags=tags))
-        for osm_id, version, stamp, visible, tags in relations:
-            stamped = common(osm_id, version, stamp, visible)
-            writer.add_relation(
-                osmium.osm.mutable.Relation(**stamped, members=[], tags=tags)
-            )
-    finally:
-        writer.close()
-    return path
+    """A hand-made January 1 snapshot, ``ontario-YY0101.osm.pbf``."""
+    name = f"ontario-{year % 100:02}0101.osm.pbf"
+    path = raw_dir / "geofabrik-ontario-snapshots" / day / name
+    return write_extract(raw_dir, nodes, ways, relations, path=path)

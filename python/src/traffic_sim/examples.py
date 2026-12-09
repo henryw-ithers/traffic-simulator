@@ -18,6 +18,8 @@ import csv
 from datetime import date
 from pathlib import Path
 
+from traffic_sim import pipeline
+from traffic_sim.layout_history import load_layout_history
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     load_continuations,
@@ -25,8 +27,6 @@ from traffic_sim.network_features import (
     street_neighbours,
     through_routes,
 )
-from traffic_sim import pipeline
-from traffic_sim.layout_history import load_layout_history
 from traffic_sim.pipeline import REFERENCE_DIR, connect
 from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
