@@ -2,10 +2,13 @@
 names, score it with ``evaluate`` and log the run to MLflow.
 
 Writes ``predictions.parquet``, ``metrics.parquet`` and, for LightGBM,
-``importance.parquet`` to the output folder. The MLflow store is local:
+``importance.parquet`` to the output folder, each with the examples' source
+datasets and download dates in a ``provenance`` column. The MLflow store is local:
 ``mlflow.db`` (SQLite) and ``artifacts/`` in the MLflow folder. Each run records
 the config file's SHA-256 (tag ``config_sha256``), its parameters, the
-whole-test-set metrics, and the config, split file and tables as artifacts.
+whole-test-set metrics, the examples' provenance (parameter ``provenance``),
+and the config, split file and tables as artifacts. If the Model Config pins a
+provenance, examples from any other sources are refused.
 """
 
 from __future__ import annotations
@@ -19,13 +22,19 @@ import mlflow
 
 from traffic_sim.evaluate import GEH_UNDER_5, evaluate
 from traffic_sim.historical_average import historical_average
-from traffic_sim.model_config import ModelConfig, load_model_config
+from traffic_sim.model_config import load_model_config
 from traffic_sim.quantile_lightgbm import quantile_lightgbm
 from traffic_sim.raw import BuildError
-from traffic_sim.split import load_split
+from traffic_sim.split import (
+    VALIDATION,
+    examples_provenance,
+    examples_provenance_sql,
+    id_list,
+    load_split,
+    provenance_text,
+    require_examples,
+)
 from traffic_sim.staging import sql_string
-
-__all__ = ["ModelConfig", "load_model_config", "train"]
 
 EXPERIMENT = "volume-model"  # MLflow's word; not a GLOSSARY Experiment
 METRICS = ["n", "mae", "geh_under_5_share", "band_coverage"]
@@ -42,11 +51,10 @@ def validation_halves(predictions: Path, validation_ids: list[int]) -> dict:
     (``validation_unseen_*``) and on its next-year rows elsewhere
     (``validation_next_year_*``); empty if there are no validation rows."""
     rows = duckdb.sql(f"""
-        SELECT centreline_intersection_id IN ({", ".join(map(str, validation_ids))
-                                               or "NULL"}) AS unseen,
+        SELECT centreline_intersection_id IN ({id_list(validation_ids)}) AS unseen,
             count(*), avg(abs(q50 - volume)), avg(({GEH_UNDER_5})::INTEGER)
         FROM read_parquet({sql_string(predictions)})
-        WHERE test_set = 'validation' GROUP BY ALL""").fetchall()
+        WHERE test_set = '{VALIDATION}' GROUP BY ALL""").fetchall()
     return {
         f"validation_{'unseen' if unseen else 'next_year'}_{name}": value
         for unseen, *values in rows
@@ -73,6 +81,21 @@ def train(
     digest = hashlib.sha256(config_path.read_bytes()).hexdigest()
     if q50_only and config.model != "lightgbm":
         raise BuildError("--q50-only is for lightgbm Model Configs")
+    require_examples(examples)
+    provenance = provenance_text(examples_provenance(examples))
+    if config.provenance is not None and (
+        provenance_text(config.provenance) != provenance
+    ):
+        raise BuildError(
+            f"{config_path} pins provenance {provenance_text(config.provenance)!r}"
+            f" but the examples at {examples} have {provenance!r}"
+        )
+    con = duckdb.connect()
+
+    def write_with_provenance(relation: str, out: Path) -> None:
+        con.execute(f"""COPY (SELECT *, {examples_provenance_sql(examples)}
+            AS provenance FROM {relation}) TO {sql_string(out)} (FORMAT parquet)""")
+
     out_dir.mkdir(parents=True, exist_ok=True)
     predictions = out_dir / "predictions.parquet"
     artifacts = [config_path, config.split, predictions]
@@ -92,13 +115,17 @@ def train(
     else:
         importance, best = quantile_lightgbm(examples, config, predictions, q50_only)
         importance_file = out_dir / "importance.parquet"
-        duckdb.from_df(importance).write_parquet(str(importance_file))
+        con.register("importance", importance)
+        write_with_provenance("importance", importance_file)
         artifacts.append(importance_file)
         params |= {f"best_iteration_{k}": v for k, v in best.items()}
     seconds = time.perf_counter() - started
 
     metrics_file = out_dir / "metrics.parquet"
     evaluate(predictions, metrics_file)
+    con.execute(f"""CREATE TABLE metrics AS
+        SELECT * FROM read_parquet({sql_string(metrics_file)})""")
+    write_with_provenance("metrics", metrics_file)
     artifacts.append(metrics_file)
     rows = duckdb.sql(f"""SELECT test_set, {", ".join(METRICS)}
         FROM read_parquet({sql_string(metrics_file)}) WHERE slice = 'all'""")
@@ -121,8 +148,14 @@ def train(
         "pandemic_weight": config.pandemic_weight,
         "pandemic_end": config.pandemic_end.isoformat(),
         "history_mask_share": config.history_mask_share,
+        "provenance": provenance,
         **{f"hp_{k}": v for k, v in config.hyperparameters.items()},
     }
+    if config.model == "lightgbm":  # logged as before they were typed fields
+        params |= {
+            "hp_num_boost_round": config.num_boost_round,
+            "hp_early_stopping_rounds": config.early_stopping_rounds,
+        }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)
     mlflow.set_tracking_uri(f"sqlite:///{(mlflow_dir / 'mlflow.db').as_posix()}")
