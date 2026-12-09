@@ -45,7 +45,7 @@ The old corridor scripts used the Overpass API through osmnx. Overpass answers l
 
 ## Amendment 1: history from a Geofabrik full-history extract, not ohsome
 
-**Status:** Proposed (2026-12-08). Henry chose the option on 2026-12-08; he accepts the wording.
+**Status:** Accepted (Henry, 2026-12-08).
 
 **Context.** The ohsome API's v1, which needed no key, shut down on 2026-11-30. v2 refuses requests without an API key (found while building #26). Decision 3 can't be carried out as written.
 
@@ -60,6 +60,6 @@ The old corridor scripts used the Overpass API through osmnx. Overpass answers l
 - Options considered: an ohsome key (needs registration with HeiGIT, whose terms weren't checked) and dropping history (loses Henry's requirement). Henry chose this option.
 
 **Action items.**
-1. [ ] Henry: accept this amendment.
+1. [x] Henry: accept this amendment. Accepted 2026-12-08.
 2. [ ] Henry: log in at osm-internal.download.geofabrik.de with an OpenStreetMap account and download the Ontario `.osh.pbf`.
 3. [ ] #30: replace the ohsome fetch and staging with the history-file reader; update data-sources.md.
