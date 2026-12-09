@@ -1,0 +1,70 @@
+# Model Config (ADR-0015): part 2a group 3, one-way streets (issue #29). The
+# part 2a base (lightgbm_part2a_base.yaml) plus approach_one_way and
+# exit_one_way: each leg two_way, or one-way towards or away from the
+# intersection, from today's Centreline, blank before a recorded layout change.
+# Same learning rate, round cap and early stopping as the base.
+#
+# Validation q50 (--q50-only, 2026-12-09, MLflow run de99d319), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 2262:
+#   overall                          53.02 / 0.711  (n 375,084)  base 56.80 / 0.671
+#   unseen intersections             61.72 / 0.652  (n 209,976)  base 65.94 / 0.597
+#   2024 rows, other intersections   41.95 / 0.786  (n 165,108)  base 45.17 / 0.766
+# Alone it lowers validation MAE by 3.78 and unseen intersections by 4.22:
+# kept under #25's single-group rule (at least 0.5, and unseen not 0.5 worse).
+name: lightgbm_part2a_one_way
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+  # group 3 (#29)
+  - approach_one_way
+  - exit_one_way
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 8000
+early_stopping_rounds: 100
+seed: 20261204
+split: ../../src/traffic_sim/reference/split.yaml
+# the examples part 1 used (2026-12-04 downloads); train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  # Added with #26: examples now read the stations from this GTFS. The base result above was
+  # run before it, on the hand-made station file; the base doesn't use rapid_transit_km.
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

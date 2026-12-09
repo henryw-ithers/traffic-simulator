@@ -28,6 +28,10 @@ NOT_FEATURES = {
     "street_neighbour_id",
     "street_neighbour_count_date",
     "last_volume_count_date",
+    "area_trend_source_date",
+    "area_trend_neighbour_ids",
+    "recent_area_trend_source_date",
+    "recent_area_trend_neighbour_ids",
     # Which source filled the lane features (issue #31).
     "lanes_source",
     "parking_source",
@@ -39,7 +43,14 @@ NOT_FEATURES = {
 # pandemic_period column still ends 2021-12-31.
 PANDEMIC_END = date(2022, 12, 31)
 
-HISTORY_COLUMNS = ["years_since_last_count", "last_volume", "years_since_last_volume"]
+HISTORY_COLUMNS = [
+    "years_since_last_count",
+    "last_volume",
+    "years_since_last_volume",
+    # anchored on this intersection's last count (issue #33)
+    "area_trend",
+    "growth_adjusted_last_volume",
+]
 
 SET_BY_CONFIG = {
     "objective",

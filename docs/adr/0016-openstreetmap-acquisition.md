@@ -66,7 +66,7 @@ The old corridor scripts used the Overpass API through osmnx. Overpass answers l
 
 ## Amendment 2: history from Geofabrik's yearly public snapshots
 
-**Status:** Proposed (2026-12-09). Henry chose this option on 2026-12-08 after the full-history download didn't work for him; he accepts the wording. It replaces Amendment 1's decision.
+**Status:** Accepted (Henry, 2026-12-09). Henry chose this option on 2026-12-08 after the full-history download didn't work for him. It replaces Amendment 1's decision.
 
 **Context.** The full-history file sits behind an OpenStreetMap login, and every refresh would need Henry. Geofabrik's public Ontario page (moved to `north-america/canada/ontario/index.html`) also lists a snapshot of the map on January 1 of each year from 2014 to 2026 (`ontario-YYMMDD.osm.pbf`, about 280 MB to 1 GB each), with no login.
 
@@ -81,5 +81,5 @@ The old corridor scripts used the Overpass API through osmnx. Overpass answers l
 - Amendment 1 is superseded; its full-history reader isn't built.
 
 **Action items.**
-1. [ ] Henry: accept this amendment.
+1. [x] Henry: accept this amendment. Accepted 2026-12-09.
 2. [ ] #30: build the snapshot fetch and staging in place of ohsome; update data-sources.md.
