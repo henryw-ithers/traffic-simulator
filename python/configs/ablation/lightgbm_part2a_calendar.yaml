@@ -2,7 +2,21 @@
 # base (lightgbm_part2a_base.yaml) plus is_holiday and is_school_day; nothing
 # else changes.
 #
-# Validation q50 (--q50-only): RESULT_PENDING
+# Same learning rate, round cap and early stopping as the base.
+#
+# Validation q50 (--q50-only, 2026-12-09, MLflow run 821d2a1f), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 3434:
+#   overall                          55.81 / 0.670  (n 375,084)  base 56.80 / 0.671
+#   unseen intersections             64.69 / 0.598  (n 209,976)  base 65.94 / 0.597
+#   2024 rows, other intersections   44.51 / 0.762  (n 165,108)  base 45.17 / 0.766
+# Alone it lowers validation MAE by 0.99 and unseen intersections by 1.25,
+# which passes #25's single-group rule (at least 0.5, unseen not 0.5 worse).
+# But the gain doesn't look like the features' doing: validation has no
+# holiday rows, permutation importance is negative for both (is_holiday
+# -0.37, is_school_day -0.18), and MAE drops about as much on school days
+# (53.03 to 52.13), other days (48.83 to 48.23) and dates before 2000 with
+# no school year on file (81.21 to 79.38). Early stopping ran to 3434 rounds
+# against the base's 1552, so the gain is likely the longer fit.
 name: lightgbm_part2a_calendar
 model: lightgbm
 features:
