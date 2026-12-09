@@ -1,0 +1,128 @@
+"""Issue #20's leak audit of the point-in-time features on the real examples.
+
+(a) No ``street_neighbour_volume`` or ``last_volume`` comes from a count dated
+    on or after the example's date.
+(b) None comes from a location test intersection, and no neighbour from a
+    validation intersection (the lag's source is the example's own
+    intersection, so it must be null at location test intersections; at
+    validation intersections selection blanks it, checked in (c)).
+(c) At predict time, through ``quantile_lightgbm.blank_history``: in
+    selection, rows at location test and validation intersections have every
+    history column blank; in the refit that predicts the test sets, rows at
+    location test intersections do. Validation's time half and time test rows
+    (validation intersections included, which the refit learns from) keep
+    history; they are reported only.
+
+Prints each check and exits 1 if any fails. Run from ``python/`` after
+``traffic-sim examples``:
+``uv run python scripts/leak_audit.py ../data/examples/examples.parquet
+configs/lightgbm.yaml``.
+"""
+
+import sys
+from pathlib import Path
+
+import duckdb
+
+from traffic_sim.model_config import HISTORY_COLUMNS, load_model_config
+from traffic_sim.quantile_lightgbm import blank_history
+from traffic_sim.split import (
+    LOCATION_TEST,
+    TIME_TEST,
+    TRAINING,
+    UNUSED,
+    VALIDATION,
+    id_list,
+    label_examples,
+    load_split,
+)
+
+
+def main(examples: Path, config_path: Path) -> int:
+    config = load_model_config(config_path)
+    split = load_split(config.split)
+    con = duckdb.connect()
+    label_examples(con, examples, split).create_view("examples")
+    held_out = id_list(split.location_test_ids + split.validation_ids)
+    location_test = id_list(split.location_test_ids)
+    counts = {
+        "(a) neighbour source on or after the example date": """
+            street_neighbour_volume IS NOT NULL
+            AND NOT street_neighbour_count_date < count_date""",
+        "(a) neighbour value without a source date": """
+            street_neighbour_volume IS NOT NULL
+            AND street_neighbour_count_date IS NULL""",
+        "(a) lag source on or after the example date": """
+            last_volume IS NOT NULL AND NOT last_volume_count_date < count_date""",
+        "(a) lag value without a source date": """
+            last_volume IS NOT NULL AND last_volume_count_date IS NULL""",
+        "(b) neighbour at a location test or validation intersection": f"""
+            street_neighbour_volume IS NOT NULL
+            AND street_neighbour_id IN ({held_out})""",
+        "(b) lag at a location test intersection": f"""
+            last_volume IS NOT NULL
+            AND centreline_intersection_id IN ({location_test})""",
+        "(b) lag at a location test intersection (by split_set)": f"""
+            last_volume IS NOT NULL AND split_set = '{LOCATION_TEST}'""",
+    }
+    failed = False
+    [(rows, neighbours, lags)] = con.sql("""SELECT count(*),
+        count(street_neighbour_volume), count(last_volume) FROM examples""").fetchall()
+    print(f"{rows} examples; {neighbours} with a neighbour, {lags} with a lag")
+    for name, where in counts.items():
+        [(n,)] = con.sql(f"SELECT count(*) FROM examples WHERE {where}").fetchall()
+        failed |= n > 0
+        print(f"{'FAIL' if n else 'pass'} {name}: {n} rows")
+    [(n,)] = con.sql(f"""SELECT count(*) FROM examples
+        WHERE street_neighbour_id IN ({location_test})""").fetchall()
+    print(f"  of which a location test neighbour: {n} rows")
+
+    history = [c for c in HISTORY_COLUMNS if c in config.features]
+    frame = con.sql(f"""SELECT split_set, never_counted,
+            centreline_intersection_id AS intersection, {", ".join(history)}
+        FROM examples WHERE split_set <> '{UNUSED}'""").df()
+    at_validation = frame.intersection.isin(split.validation_ids)
+    location_test = frame.split_set == LOCATION_TEST
+    train = frame.split_set == TRAINING
+    fit_sets = train | (frame.split_set == VALIDATION)
+    stages = {
+        # Selection predicts validation: its intersections must look unseen.
+        "selection": (set(split.validation_ids), train, {
+            "location test": (location_test, True),
+            "validation intersection": (at_validation, True),
+            # Rehearses the time test, which keeps history.
+            "validation time half": (
+                (frame.split_set == VALIDATION) & ~at_validation, False),
+        }),
+        # The refit on training and validation predicts the test sets.
+        "refit": (set(), fit_sets, {
+            "location test": (location_test, True),
+            "time test at a validation intersection": (
+                (frame.split_set == TIME_TEST) & at_validation, False),
+            "time test": (frame.split_set == TIME_TEST, False),
+        }),
+    }  # fmt: skip
+    for stage, (unseen_ids, fit_rows, groups) in stages.items():
+        x = blank_history(frame[history].copy(), frame, config, unseen_ids, fit_rows)
+        for name, (rows, checked) in groups.items():
+            before = int(frame.loc[rows, history].notna().any(axis=1).sum())
+            left = int(x.loc[rows, history].notna().any(axis=1).sum())
+            failed |= checked and left > 0
+            verdict = ("FAIL" if left else "pass") if checked else "info"
+            print(
+                f"{verdict} (c) {stage}: {name} rows with history at predict time: "
+                f"{left} of {int(rows.sum())} (before blanking: {before})"
+            )
+        masked = x.loc[fit_rows, history].isna().all(axis=1) & frame.loc[
+            fit_rows, history
+        ].notna().any(axis=1)
+        print(
+            f"  {stage}: fit rows blanked by the mask: {int(masked.sum())} of "
+            f"{int(fit_rows.sum())}"
+        )
+    print("FAILED" if failed else "all checks pass")
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1]), Path(sys.argv[2])))

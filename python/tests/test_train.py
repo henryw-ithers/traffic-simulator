@@ -1,0 +1,400 @@
+"""``traffic-sim train CONFIG`` seam tests (issue #18): Model Config validation,
+the baseline through its config, and the LightGBM quantile model on a small
+synthetic examples table.
+
+The LightGBM fixture: twelve intersections counted once a year from 2018 to
+2025 at 08:00, 12:00 and 17:00 on two approaches and two movements. The split
+holds intersections 1 and 2 out as the location test set and 3 as a validation
+intersection; 2024 is validation by date and 2025 is the time test set, except
+at intersections 11 and 12, outside the Study Area, where it is unused.
+"""
+
+import hashlib
+from datetime import date
+from pathlib import Path
+
+import duckdb
+import mlflow
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from traffic_sim.cli import main
+from traffic_sim.model_config import ModelConfig, load_model_config
+from traffic_sim.raw import BuildError
+from traffic_sim.split import Split
+from traffic_sim.train import train
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+FEATURES = [
+    "hour", "day_of_week", "month", "year", "is_peak", "approach", "movement",
+    "highest_road_class", "lowest_road_class", "leg_count", "road_class_group",
+    "signal_system", "control_mode", "longitude", "latitude",
+    "years_since_last_count", "layout_history_known", "pandemic_period",
+]  # fmt: skip
+SPLIT = Split(
+    seed=1,
+    location_share=0.25,
+    cut_off=date(2025, 1, 1),
+    validation_share=0.1,
+    validation_cut_off=date(2024, 1, 1),
+    drawn=date(2026, 12, 4),
+    provenance=[],
+    location_test_ids=[1, 2],
+    validation_ids=[3],
+)
+PROVENANCE = [{"dataset": "tmc", "download_date": "2026-12-04"}]  # the examples'
+# labels a leak could see: location test, time test and unused rows
+HELD_OUT = "centreline_intersection_id IN (1, 2) OR count_date >= DATE '2025-01-01'"
+
+
+def write_config(path: Path, **fields) -> Path:
+    config = {
+        "name": "lgbm",
+        "model": "lightgbm",
+        "features": FEATURES,
+        "hyperparameters": {
+            "num_leaves": 7,
+            "min_data_in_leaf": 5,
+            "learning_rate": 0.1,
+        },
+        "num_boost_round": 60,
+        "early_stopping_rounds": 10,
+        "seed": 7,
+        "split": "split.yaml",
+        **fields,
+    }
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    return path
+
+
+def examples_frame() -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    classes = ["Major Arterial", "Minor Arterial", "Collector", "Local"]
+    rows = []
+    for cid in range(1, 13):
+        high, low = classes[cid % 2], classes[2 + cid % 2]
+        for year in range(2018, 2026):
+            day = date(year, 5, 8 + cid % 5)
+            for hour in (8, 12, 17):
+                for approach in ("N", "E"):
+                    for movement in ("thru", "left"):
+                        volume = (400 if cid % 2 else 150) * (
+                            1.5 if hour != 12 else 1.0
+                        ) * (1.0 if movement == "thru" else 0.2) * (
+                            0.6 if year in (2020, 2021) else 1.0
+                        ) + rng.normal(
+                            0, 10
+                        )
+                        rows.append({
+                            "count_id": cid * 100 + year - 2000,
+                            "count_date": day,
+                            "centreline_intersection_id": cid,
+                            "in_study_area": cid <= 10,
+                            "hour": hour,
+                            "day_of_week": day.isoweekday(),
+                            "month": 5,
+                            "year": year,
+                            "is_peak": hour != 12 and day.isoweekday() <= 5,
+                            "approach": approach,
+                            "movement": movement,
+                            "highest_road_class": high,
+                            "lowest_road_class": low,
+                            "leg_count": 3 + cid % 2,
+                            "road_class_group": "arterial",
+                            "is_signalized": cid % 3 != 0,
+                            "signal_system": "TransSuite" if cid % 3 else None,
+                            "control_mode": "SA1" if cid % 3 else None,
+                            "longitude": -79.4 + cid / 100,
+                            "latitude": 43.65,
+                            "years_since_last_count": None if year == 2018 else 1.0,
+                            "layout_history_known": cid % 4 != 0,
+                            "pandemic_period": year in (2020, 2021),
+                            "last_volume": None if year == 2018 else round(volume),
+                            "volume": max(0, round(volume)),
+                        })  # fmt: skip
+    return pd.DataFrame(rows)
+
+
+def write_examples(path: Path, held_out_volume: int | None = None) -> Path:
+    frame = examples_frame()  # noqa: F841 (read by DuckDB below)
+    volume = (
+        "volume"
+        if held_out_volume is None
+        else f"CASE WHEN {HELD_OUT} THEN {held_out_volume} ELSE volume END"
+    )
+    duckdb.connect().execute(f"""COPY (
+        SELECT * REPLACE (CAST({volume} AS BIGINT) AS volume),
+            [{{'dataset': 'tmc', 'download_date': DATE '2026-12-04'}}] AS provenance
+        FROM frame) TO '{path}' (FORMAT parquet)""")
+    return path
+
+
+@pytest.fixture()
+def run_dir(tmp_path: Path) -> Path:
+    (tmp_path / "split.yaml").write_text(SPLIT.model_dump_json())  # JSON is YAML
+    write_examples(tmp_path / "examples.parquet")
+    return tmp_path
+
+
+def run_lightgbm(run_dir: Path, name: str = "run", **fields) -> pd.DataFrame:
+    config = write_config(run_dir / f"{name}.yaml", **fields)
+    train(config, run_dir / "examples.parquet", run_dir / name, run_dir / "mlflow")
+    return read(run_dir / name / "predictions.parquet")
+
+
+def read(path: Path) -> pd.DataFrame:
+    return duckdb.connect().execute(f"""SELECT * EXCLUDE (provenance) FROM '{path}'
+        ORDER BY count_id, hour, approach, movement""").df()
+
+
+# --- Model Config ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"model": "random_forest"}, "model"),
+        ({"colour": "red"}, "colour"),
+        ({"quantiles": [0.05, 0.5, 0.95]}, "quantiles"),
+        ({"features": []}, "features"),
+        ({"features": ["hour", "volume"]}, "volume"),
+        ({"hyperparameters": {"objective": "l2"}}, "objective"),
+        ({"hyperparameters": {"num_boost_round": 5}}, "num_boost_round"),
+        ({"num_boost_round": 0}, "num_boost_round"),
+        ({"pandemic_weight": 0}, "pandemic_weight"),
+        ({"exclude_pandemic_period": True}, "exclude_pandemic_period"),
+        ({"pandemic_end": "2019-12-31"}, "pandemic_end"),
+        ({"history_mask_share": 1}, "history_mask_share"),
+        ({"model": "historical_average"}, "features"),
+    ],
+)
+def test_a_bad_model_config_is_refused_naming_the_problem(
+    tmp_path: Path, fields: dict, message: str
+) -> None:
+    config = write_config(tmp_path / "bad.yaml", **fields)
+    with pytest.raises(BuildError, match=message) as error:
+        load_model_config(config)
+    assert "bad.yaml" in str(error.value)
+
+
+def test_cli_reports_a_bad_config_and_exits_1(tmp_path, capsys) -> None:
+    config = write_config(tmp_path / "bad.yaml", model="random_forest")
+    assert main(["train", str(config)]) == 1
+    assert "bad.yaml" in capsys.readouterr().err
+
+
+def test_the_split_path_is_relative_to_the_config_file(tmp_path: Path) -> None:
+    config = load_model_config(write_config(tmp_path / "c.yaml"))
+    assert config.split == tmp_path / "split.yaml"
+    assert config.quantiles == [0.1, 0.5, 0.9]
+
+
+@pytest.mark.parametrize("name", ["baseline", "lightgbm"])
+def test_committed_configs_are_valid(name: str) -> None:
+    config = load_model_config(CONFIGS / f"{name}.yaml")
+    assert config.name == name
+    assert config.split.is_file()
+    assert config.provenance  # pinned to the final runs' examples
+
+
+def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
+    config = load_model_config(CONFIGS / "lightgbm.yaml")
+    assert (config.num_boost_round, config.early_stopping_rounds) == (8000, 100)
+    for ablation in (CONFIGS / "ablation").glob("*.yaml"):
+        assert load_model_config(ablation).num_boost_round in (3000, 6000, 8000)
+    with pytest.raises(ValidationError, match="early_stopping_rounds"):
+        ModelConfig(
+            name="b", model="historical_average", seed=0, split="s.yaml",
+            early_stopping_rounds=10,
+        )  # fmt: skip
+
+
+# --- LightGBM -------------------------------------------------------------
+
+
+def test_predicts_every_validation_and_test_row_in_order(run_dir: Path) -> None:
+    got = run_lightgbm(run_dir)
+    sets = got.groupby("test_set").size().to_dict()
+    # validation: intersection 3 before 2025 (7 counts) and 2024 at the 9 others
+    # outside the location test set; time test: 2025 at intersections 3 to 10
+    assert sets == {
+        "validation": (7 + 9) * 12,
+        "location_test": 2 * 8 * 12,
+        "time_test": 8 * 12,
+    }
+    assert set(got["model"]) == {"lgbm"}
+    assert got[["q10", "q50", "q90"]].notna().all().all()
+    assert ((got.q10 <= got.q50) & (got.q50 <= got.q90)).all()
+    assert main(["evaluate", str(run_dir / "run" / "predictions.parquet")]) == 0
+
+
+def test_two_runs_with_the_same_config_and_seed_are_identical(run_dir: Path) -> None:
+    pd.testing.assert_frame_equal(
+        run_lightgbm(run_dir, "a"), run_lightgbm(run_dir, "b")
+    )
+
+
+def test_no_held_out_or_post_cut_off_label_reaches_training(run_dir: Path) -> None:
+    # Same features, wildly different held-out labels: predictions must not move.
+    write_examples(run_dir / "examples.parquet", held_out_volume=0)
+    zeros = run_lightgbm(run_dir, "zeros")
+    write_examples(run_dir / "examples.parquet", held_out_volume=100_000)
+    huge = run_lightgbm(run_dir, "huge")
+    pd.testing.assert_frame_equal(
+        zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
+    )
+
+
+def test_pandemic_weight_changes_the_model(run_dir: Path) -> None:
+    plain = run_lightgbm(run_dir, "plain", features=FEATURES[:-1])
+    weighted = run_lightgbm(
+        run_dir, "weighted", features=FEATURES[:-1], pandemic_weight=0.1
+    )
+    assert not plain["q50"].equals(weighted["q50"])
+
+
+def test_pandemic_end_moves_the_weighted_window(run_dir: Path) -> None:
+    default = run_lightgbm(
+        run_dir, "default", features=FEATURES[:-1], pandemic_weight=0.1
+    )
+    longer = run_lightgbm(
+        run_dir, "longer", features=FEATURES[:-1], pandemic_weight=0.1,
+        pandemic_end="2023-12-31",
+    )  # fmt: skip
+    assert not default["q50"].equals(longer["q50"])
+
+
+LAG_FEATURES = [*FEATURES[:-1], "last_volume"]
+
+
+def change_last_volume(run_dir: Path, where: str, value: str) -> None:
+    duckdb.connect().execute(f"""COPY (
+        SELECT * REPLACE (CASE WHEN {where} THEN {value}
+            ELSE last_volume END AS last_volume)
+        FROM '{run_dir / "examples.parquet"}') TO '{run_dir / "changed.parquet"}'
+        (FORMAT parquet)""")
+    (run_dir / "changed.parquet").replace(run_dir / "examples.parquet")
+
+
+def test_selection_blanks_history_at_validation_intersections(run_dir: Path) -> None:
+    before = run_lightgbm(run_dir, "before", features=LAG_FEATURES)
+    # Intersection 3 is a validation intersection: in selection its history
+    # can't matter (the refit learns from it, so test rows may move).
+    change_last_volume(run_dir, "centreline_intersection_id = 3", "0")
+    after = run_lightgbm(run_dir, "after", features=LAG_FEATURES)
+    valid = before.test_set == "validation"
+    pd.testing.assert_frame_equal(
+        before[valid].drop(columns="last_volume"),
+        after[valid].drop(columns="last_volume"),
+    )
+
+
+def test_time_test_rows_at_validation_intersections_keep_history(
+    run_dir: Path,
+) -> None:
+    before = run_lightgbm(run_dir, "before", features=LAG_FEATURES)
+    # Only intersection 3's time test rows change, so no fit does.
+    at_3 = "centreline_intersection_id = 3 AND count_date >= DATE '2025-01-01'"
+    change_last_volume(run_dir, at_3, "NULL")
+    after = run_lightgbm(run_dir, "after", features=LAG_FEATURES)
+    rows = (before.centreline_intersection_id == 3) & (before.test_set == "time_test")
+    assert rows.any()
+    assert not np.allclose(before.q50[rows], after.q50[rows])
+    pd.testing.assert_frame_equal(
+        before[~rows].drop(columns="last_volume"),
+        after[~rows].drop(columns="last_volume"),
+    )
+
+
+def test_history_is_blank_at_location_test_intersections(run_dir: Path) -> None:
+    before = run_lightgbm(run_dir, "before", features=LAG_FEATURES)
+    change_last_volume(run_dir, "centreline_intersection_id IN (1, 2)", "0")
+    pd.testing.assert_frame_equal(
+        before.drop(columns="last_volume"),
+        run_lightgbm(run_dir, "after", features=LAG_FEATURES).drop(
+            columns="last_volume"
+        ),
+    )
+
+
+def test_history_mask_covers_years_since_last_count(run_dir: Path) -> None:
+    plain = run_lightgbm(run_dir, "plain", features=FEATURES[:-1])
+    masked = run_lightgbm(run_dir, "masked", features=FEATURES[:-1],
+                          history_mask_share=0.5)  # fmt: skip
+    assert not plain["q50"].equals(masked["q50"])
+
+
+def test_history_mask_blanks_whole_training_intersections(run_dir: Path) -> None:
+    features = [*FEATURES[:-1], "last_volume"]
+    plain = run_lightgbm(run_dir, "plain", features=features)
+    masked = run_lightgbm(run_dir, "masked", features=features,
+                          history_mask_share=0.5)  # fmt: skip
+    again = run_lightgbm(run_dir, "again", features=features,
+                         history_mask_share=0.5)  # fmt: skip
+    assert not plain["q50"].equals(masked["q50"])
+    pd.testing.assert_frame_equal(masked, again)  # the draw is seeded
+
+
+def test_run_is_logged_to_mlflow_with_config_metrics_predictions_importance(
+    run_dir: Path,
+) -> None:
+    config = write_config(run_dir / "logged.yaml", provenance=PROVENANCE)
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / "out", run_dir / "mlflow"
+    )
+    importance = pd.read_parquet(run_dir / "out" / "importance.parquet")
+    assert sorted(importance["feature"]) == sorted(FEATURES)
+    for table in ("importance", "metrics"):
+        sources = duckdb.sql(f"""SELECT DISTINCT provenance
+            FROM '{run_dir / "out" / table}.parquet'""").fetchall()
+        assert sources == [([{"dataset": "tmc", "download_date": date(2026, 12, 4)}],)]
+    run = mlflow.get_run(run_id)
+    assert run.data.params["provenance"] == "tmc 2026-12-04"
+    assert run.data.tags["config_sha256"] == (
+        hashlib.sha256(config.read_bytes()).hexdigest()
+    )
+    assert "validation_mae" in run.data.metrics
+    assert "location_test_mae" in run.data.metrics
+    logged = {a.path for a in mlflow.MlflowClient().list_artifacts(run_id)}
+    assert {
+        "logged.yaml",
+        "predictions.parquet",
+        "metrics.parquet",
+        "importance.parquet",
+    } <= logged
+
+
+def test_examples_from_other_sources_than_the_pinned_ones_are_refused(
+    run_dir: Path,
+) -> None:
+    config = write_config(
+        run_dir / "pinned.yaml",
+        provenance=[{"dataset": "tmc", "download_date": "2026-11-01"}],
+    )
+    with pytest.raises(BuildError, match="pinned.yaml pins provenance"):
+        train(config, run_dir / "examples.parquet", run_dir / "out", run_dir / "ml")
+    assert not (run_dir / "out").exists()
+
+
+def test_q50_only_scores_validation_alone_and_logs_its_mae(run_dir: Path) -> None:
+    config = write_config(run_dir / "q50.yaml")
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / "q50", run_dir / "mlflow",
+        q50_only=True,
+    )  # fmt: skip
+    preds = read(run_dir / "q50" / "predictions.parquet")
+    assert set(preds.test_set) == {"validation"}
+    assert (preds.q10 == preds.q50).all() and (preds.q90 == preds.q50).all()
+    full = run_lightgbm(run_dir, "full")
+    full = full[full.test_set == "validation"].reset_index(drop=True)
+    # The same q50 model as a full run, whose q50 column differs only where its
+    # sort (q10 <= q50 <= q90) swapped in a crossed quantile.
+    assert np.isclose(preds.q50, full.q50).mean() > 0.8
+    run = mlflow.get_run(run_id)
+    assert run.data.tags["q50_only"] == "true"
+    assert set(run.data.metrics) == {
+        "validation_n", "validation_mae", "training_seconds",
+    }  # fmt: skip

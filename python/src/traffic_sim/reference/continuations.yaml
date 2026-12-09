@@ -1,0 +1,28 @@
+# Known through movements that the stroke geometry gets wrong (issue #20).
+#
+# Strokes pair road ends at each intersection by the smallest deflection from
+# straight on (traffic_sim/network_features.py). Each entry here forces
+# from_street to carry on as to_street at the intersection, after that
+# geometric pairing, releasing whatever the two ends were paired with. Where a
+# street has two ends at the intersection, the straighter pair is used.
+#
+# Street names are the Centreline's (staged centreline_segments.street_name);
+# intersection IDs come from the staged Intersection File
+# (intersection-file-city-of-toronto, downloaded 2026-12-04).
+
+# Dupont St / Annette St / Dundas St W: Dupont's end is straightest against
+# Annette (27 degrees) and Dundas St W runs straight through (3 degrees), so
+# the geometry pairs Dupont with Annette. Westbound Dupont carries straight on
+# to Dundas St W; Annette is a left turn at the signal.
+- from_street: Dupont St
+  to_street: Dundas St W
+  centreline_intersection_id: 13464592
+  source: "Henry, 2026-12-06, local knowledge: through movement on the signal"
+
+# Jarvis St / Charles St E / Mount Pleasant Rd / Ted Rogers Way: Jarvis runs
+# straight on into Ted Rogers Way (1 degree); Mount Pleasant Rd leaves 46
+# degrees off straight, just over the 45-degree limit.
+- from_street: Jarvis St
+  to_street: Mount Pleasant Rd
+  centreline_intersection_id: 13463463
+  source: "Henry, 2026-12-06, local knowledge: Jarvis continues as Mount Pleasant"

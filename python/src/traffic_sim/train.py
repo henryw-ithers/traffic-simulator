@@ -1,0 +1,154 @@
+"""``traffic-sim train CONFIG`` (issue #18): train the Volume Model a Model Config
+names, score it with ``evaluate`` and log the run to MLflow.
+
+Writes ``predictions.parquet``, ``metrics.parquet`` and, for LightGBM,
+``importance.parquet`` to the output folder, each with the examples' source
+datasets and download dates in a ``provenance`` column. The MLflow store is local:
+``mlflow.db`` (SQLite) and ``artifacts/`` in the MLflow folder. Each run records
+the config file's SHA-256 (tag ``config_sha256``), its parameters, the
+whole-test-set metrics, the examples' provenance (parameter ``provenance``),
+and the config, split file and tables as artifacts. If the Model Config pins a
+provenance, examples from any other sources are refused.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from pathlib import Path
+
+import duckdb
+import mlflow
+
+from traffic_sim.evaluate import evaluate
+from traffic_sim.historical_average import historical_average
+from traffic_sim.model_config import load_model_config
+from traffic_sim.quantile_lightgbm import quantile_lightgbm
+from traffic_sim.raw import BuildError
+from traffic_sim.split import (
+    examples_provenance,
+    examples_provenance_sql,
+    provenance_text,
+    require_examples,
+)
+from traffic_sim.staging import sql_string
+
+EXPERIMENT = "volume-model"  # MLflow's word; not a GLOSSARY Experiment
+METRICS = ["n", "mae", "geh_under_5_share", "band_coverage"]
+Q50_ONLY_METRICS = {"validation_n", "validation_mae"}
+
+
+def train(
+    config_path: Path,
+    examples: Path,
+    out_dir: Path,
+    mlflow_dir: Path,
+    q50_only: bool = False,
+) -> str:
+    """Train, evaluate and log the Model Config at ``config_path``.
+
+    ``q50_only`` (LightGBM, for feature selection) scores the q50 model on the
+    validation set alone and logs only ``validation_n`` and ``validation_mae``,
+    with tag ``q50_only``. Returns the MLflow run ID. Raises BuildError on a bad
+    config or input.
+    """
+    config_path, out_dir = Path(config_path), Path(out_dir)
+    config = load_model_config(config_path)
+    digest = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    if q50_only and config.model != "lightgbm":
+        raise BuildError("--q50-only is for lightgbm Model Configs")
+    require_examples(examples)
+    provenance = provenance_text(examples_provenance(examples))
+    if config.provenance is not None and (
+        provenance_text(config.provenance) != provenance
+    ):
+        raise BuildError(
+            f"{config_path} pins provenance {provenance_text(config.provenance)!r}"
+            f" but the examples at {examples} have {provenance!r}"
+        )
+    con = duckdb.connect()
+
+    def write_with_provenance(relation: str, out: Path) -> None:
+        con.execute(f"""COPY (SELECT *, {examples_provenance_sql(examples)}
+            AS provenance FROM {relation}) TO {sql_string(out)} (FORMAT parquet)""")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    predictions = out_dir / "predictions.parquet"
+    artifacts = [config_path, config.split, predictions]
+    params: dict[str, object] = {}
+
+    started = time.perf_counter()
+    if config.model == "historical_average":
+        fallbacks = historical_average(
+            examples,
+            config.split,
+            predictions,
+            name=config.name,
+            exclude_pandemic_period=config.exclude_pandemic_period,
+            pandemic_end=config.pandemic_end,
+        )
+        params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
+    else:
+        importance, best = quantile_lightgbm(examples, config, predictions, q50_only)
+        importance_file = out_dir / "importance.parquet"
+        con.register("importance", importance)
+        write_with_provenance("importance", importance_file)
+        artifacts.append(importance_file)
+        params |= {f"best_iteration_{k}": v for k, v in best.items()}
+    seconds = time.perf_counter() - started
+
+    metrics_file = out_dir / "metrics.parquet"
+    evaluate(predictions, metrics_file)
+    con.execute(f"""CREATE TABLE metrics AS
+        SELECT * FROM read_parquet({sql_string(metrics_file)})""")
+    write_with_provenance("metrics", metrics_file)
+    artifacts.append(metrics_file)
+    rows = duckdb.sql(f"""SELECT test_set, {", ".join(METRICS)}
+        FROM read_parquet({sql_string(metrics_file)}) WHERE slice = 'all'""")
+    metrics = {
+        f"{test_set}_{name}": value
+        for test_set, *values in rows.fetchall()
+        for name, value in zip(METRICS, values, strict=True)
+    }
+
+    if q50_only:
+        metrics = {k: v for k, v in metrics.items() if k in Q50_ONLY_METRICS}
+    params |= {
+        "model": config.model,
+        "seed": config.seed,
+        "features": ",".join(config.features),
+        "quantiles": ",".join(map(str, config.quantiles)),
+        "split": config.split.name,
+        "exclude_pandemic_period": config.exclude_pandemic_period,
+        "pandemic_weight": config.pandemic_weight,
+        "pandemic_end": config.pandemic_end.isoformat(),
+        "history_mask_share": config.history_mask_share,
+        "provenance": provenance,
+        **{f"hp_{k}": v for k, v in config.hyperparameters.items()},
+    }
+    if config.model == "lightgbm":  # logged as before they were typed fields
+        params |= {
+            "hp_num_boost_round": config.num_boost_round,
+            "hp_early_stopping_rounds": config.early_stopping_rounds,
+        }
+    mlflow_dir = Path(mlflow_dir).resolve()
+    mlflow_dir.mkdir(parents=True, exist_ok=True)
+    mlflow.set_tracking_uri(f"sqlite:///{(mlflow_dir / 'mlflow.db').as_posix()}")
+    experiment = mlflow.get_experiment_by_name(EXPERIMENT)
+    experiment_id = (
+        experiment.experiment_id
+        if experiment
+        else mlflow.create_experiment(
+            EXPERIMENT, artifact_location=(mlflow_dir / "artifacts").as_uri()
+        )
+    )
+    with mlflow.start_run(experiment_id=experiment_id, run_name=config.name) as run:
+        mlflow.set_tags(
+            {"config_sha256": digest, "config_name": config.name}
+            | ({"q50_only": "true"} if q50_only else {})
+        )
+        mlflow.log_params(params)
+        mlflow.log_metrics(metrics | {"training_seconds": seconds})
+        for path in artifacts:
+            mlflow.log_artifact(str(path))
+    return run.info.run_id

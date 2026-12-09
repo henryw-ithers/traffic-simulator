@@ -8,6 +8,7 @@ from collections.abc import Iterator
 
 import pytest
 
+import traffic_sim.examples
 import traffic_sim.pipeline
 
 
@@ -17,4 +18,6 @@ def empty_layout_history(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
     path.write_text("[]\n")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(traffic_sim.pipeline, "LAYOUT_HISTORY_FILE", path)
+        # The real continuations name real intersections the fixtures lack.
+        patch.setattr(traffic_sim.examples, "CONTINUATIONS_FILE", path)
         yield

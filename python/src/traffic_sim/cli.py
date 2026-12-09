@@ -1,4 +1,5 @@
-"""Command line: ``traffic-sim fetch``, ``build`` and ``coverage``."""
+"""Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples``,
+``split``, ``train`` and ``evaluate``."""
 
 from __future__ import annotations
 
@@ -7,9 +8,14 @@ import sys
 from pathlib import Path
 
 from traffic_sim.coverage import coverage
+from traffic_sim.evaluate import evaluate
+from traffic_sim.examples import examples
 from traffic_sim.fetch import fetch
-from traffic_sim.pipeline import STUDY_AREA_FILE, build
+from traffic_sim.model_config import load_model_config
+from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
+from traffic_sim.split import split
+from traffic_sim.train import train
 
 # /data at the repo root (gitignored). The package lives at python/src/traffic_sim.
 # shortcut: resolves only from a repo checkout (editable install); pass
@@ -48,6 +54,61 @@ def main(argv: list[str] | None = None) -> int:
     coverage_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "coverage")
     coverage_parser.add_argument("--study-area", type=Path, default=STUDY_AREA_FILE)
 
+    examples_parser = commands.add_parser(
+        "examples",
+        help="write the Volume Model's examples, one row per usable hourly movement",
+    )
+    examples_parser.add_argument(
+        "--data-dir", type=Path, default=DATA_DIR, help="holds staged/ and marts/"
+    )
+    examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "examples")
+    examples_parser.add_argument(
+        "--split",
+        type=Path,
+        default=REFERENCE_DIR / "split.yaml",
+        help="its location test intersections are never neighbours; "
+        "if the file is missing, the neighbour columns are null",
+    )
+
+    split_parser = commands.add_parser(
+        "split", help="draw the frozen location and time test sets (written once)"
+    )
+    split_parser.add_argument(
+        "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
+    )
+    split_parser.add_argument("--out", type=Path, default=REFERENCE_DIR / "split.yaml")
+    split_parser.add_argument("--seed", type=int, required=True)
+    split_parser.add_argument(
+        "--force", action="store_true", help="overwrite an existing split file"
+    )
+
+    train_parser = commands.add_parser(
+        "train",
+        help="train the Volume Model a Model Config names, evaluate it, log to MLflow",
+    )
+    train_parser.add_argument("config", type=Path, help="a Model Config (YAML)")
+    train_parser.add_argument(
+        "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
+    )
+    train_parser.add_argument(
+        "--out-dir", type=Path, help="default: data/<the config's name>"
+    )
+    train_parser.add_argument("--mlflow-dir", type=Path, default=DATA_DIR / "mlflow")
+    train_parser.add_argument(
+        "--q50-only",
+        action="store_true",
+        help="feature selection: fit q50 alone and score validation only",
+    )
+
+    evaluate_parser = commands.add_parser(
+        "evaluate",
+        help="score a predictions table: MAE, GEH share, band coverage by slice",
+    )
+    evaluate_parser.add_argument("predictions", type=Path)
+    evaluate_parser.add_argument(
+        "--out", type=Path, help="default: metrics.parquet next to the predictions"
+    )
+
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args.raw_dir, force=args.force)
@@ -56,6 +117,32 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "coverage":
             coverage(args.data_dir, args.out_dir, study_area=args.study_area)
             print(f"wrote {args.out_dir}")
+            return 0
+        if args.command == "examples":
+            split_file = args.split if args.split.is_file() else None
+            if split_file is None:
+                print(f"no split file at {args.split}: neighbour columns are null")
+            for name, rows in examples(args.data_dir, args.out_dir, split_file).items():
+                print(f"{name}: {rows:,}")
+            print(f"wrote {args.out_dir}")
+            return 0
+        if args.command == "split":
+            new_split = split(args.examples, args.out, seed=args.seed, force=args.force)
+            print(f"location test intersections: {len(new_split.location_test_ids):,}")
+            print(f"validation intersections: {len(new_split.validation_ids):,}")
+            print(f"wrote {args.out}")
+            return 0
+        if args.command == "train":
+            out_dir = args.out_dir or DATA_DIR / load_model_config(args.config).name
+            run_id = train(
+                args.config, args.examples, out_dir, args.mlflow_dir, args.q50_only
+            )
+            print(f"wrote {out_dir}; MLflow run {run_id}")
+            return 0
+        if args.command == "evaluate":
+            out = args.out or args.predictions.with_name("metrics.parquet")
+            evaluate(args.predictions, out)
+            print(f"wrote {out}")
             return 0
         build(args.raw_dir, args.out_dir, study_area=args.study_area)
     except BuildError as error:
