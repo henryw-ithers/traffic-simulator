@@ -28,6 +28,8 @@ import pytest
 import yaml
 
 from centreline_fixtures import intersection_row, segment_row, write_centreline
+from gtfs_fixtures import write_gtfs
+from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
@@ -116,10 +118,13 @@ LAYOUT_CHANGE = [{
 
 # Station C (about 56 m north of N2) closed before 2020; B (about 111 m) opened
 # in 2021; A (about 5 km) has always been open.
-STATIONS = f"""line,station,longitude,latitude,opened,closed
-1,A,{X0},{Y0 + 0.047},,
-1,B,{X0},{Y0 + 0.003},2021-01-01,
-3,C,{X0},{Y0 + 0.0025},1985-03-24,2020-01-01
+STOPS = [
+    ("1", "A Station - Northbound Platform", X0, Y0 + 0.047),
+    ("1", "B Station - Northbound Platform", X0, Y0 + 0.003),
+]
+STATION_DATES = f"""line,station,opened,closed,longitude,latitude,source
+1,B,2021-01-01,,,,fixture
+3,C,1985-03-24,2020-01-01,{X0},{Y0 + 0.0025},fixture
 """
 
 
@@ -155,11 +160,19 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", ROWS)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, STOPS)
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(LAYOUT_CHANGE))
-    build(raw_dir, data_dir, study_area=study_area, layout_history=history)
-    stations = tmp_path / "stations.csv"
-    stations.write_text(STATIONS)
+    station_dates = tmp_path / "station_dates.csv"
+    station_dates.write_text(STATION_DATES)
+    build(
+        raw_dir,
+        data_dir,
+        study_area=study_area,
+        layout_history=history,
+        station_dates=station_dates,
+    )
     runs = [
         ("n3_test", [N3], [], []),
         ("n3_validation", [], [N3], []),
@@ -170,7 +183,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
         split = split_file(
             tmp_path / f"{name}.yaml", test_ids, validation_ids, confirmation_ids
         )
-        examples(data_dir, tmp_path / name, split, stations)
+        examples(data_dir, tmp_path / name, split)
     # Fork Rd forced to carry on as Main St (north) at M1.
     forced = tmp_path / "continuations.yaml"
     forced.write_text(yaml.safe_dump([{
@@ -178,7 +191,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "centreline_intersection_id": 2002, "source": "fixture",
     }]))  # fmt: skip
     split = split_file(tmp_path / "forced.yaml", [N3], [])
-    examples(data_dir, tmp_path / "forced", split, stations, forced)
+    examples(data_dir, tmp_path / "forced", split, forced)
     return tmp_path
 
 
@@ -287,7 +300,7 @@ def test_a_continuation_whose_streets_dont_meet_is_refused(made: Path) -> None:
         "centreline_intersection_id": 2002, "source": "fixture",
     }]))  # fmt: skip
     with pytest.raises(BuildError, match="don't both meet"):
-        examples(made / "data", made / "bad", None, made / "stations.csv", bad)
+        examples(made / "data", made / "bad", None, bad)
 
 
 def test_the_continuations_file_is_valid() -> None:
