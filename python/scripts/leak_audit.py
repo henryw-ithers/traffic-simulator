@@ -16,6 +16,8 @@ with issue #33's area trends.
     location test intersections do. Validation's time half and time test rows
     (validation intersections included, which the refit learns from) keep
     history; they are reported only.
+(d) No one-way value (issue #29), which comes from today's Centreline, on an
+    example counted before a recorded layout change at its intersection.
 
 Prints each check and exits 1 if any fails. Run from ``python/`` after
 ``traffic-sim examples``:
@@ -44,6 +46,8 @@ from traffic_sim.split import (
 
 
 def main(examples: Path, config_path: Path) -> int:
+    # The hourly mart beside the examples records each count's layout tags.
+    hourly = examples.parent / "turning_volumes_hourly.parquet"
     config = load_model_config(config_path)
     split = load_split(config.split)
     con = duckdb.connect()
@@ -70,6 +74,10 @@ def main(examples: Path, config_path: Path) -> int:
             AND centreline_intersection_id IN ({location_test})""",
         "(b) lag at a location test intersection (by split_set)": f"""
             last_volume IS NOT NULL AND split_set = '{LOCATION_TEST}'""",
+        "(d) one-way value before a layout change": f"""
+            (approach_one_way IS NOT NULL OR exit_one_way IS NOT NULL)
+            AND count_id IN (SELECT count_id FROM read_parquet('{hourly.as_posix()}')
+                WHERE current_layout IS NOT DISTINCT FROM false)""",
     }
     for trend in ("area_trend", "recent_area_trend"):
         counts |= {

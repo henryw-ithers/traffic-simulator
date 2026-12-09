@@ -31,6 +31,7 @@ from pathlib import Path
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     load_continuations,
+    one_way_legs,
     road_neighbours,
     segment_ends,
     street_neighbours,
@@ -127,6 +128,7 @@ def examples(
         # Looked up at call time so tests can point the default at a fixture.
         known = load_continuations(continuations or CONTINUATIONS_FILE)
         network = through_routes(ends, known)  # noqa: F841 (read by DuckDB)
+        one_way = one_way_legs(ends)  # noqa: F841
         counted = {
             row[0]
             for row in con.execute(
@@ -180,7 +182,8 @@ def examples(
         con.execute(f"""
             COPY (
                 WITH usable AS (
-                    SELECT * FROM {t["hourly"]} WHERE NOT ({" OR ".join(failed)})
+                    SELECT *, {EXIT_SIDE} AS exit_side
+                    FROM {t["hourly"]} WHERE NOT ({" OR ".join(failed)})
                 ),
                 legs AS (
                     SELECT unnest([from_intersection_id, to_intersection_id])
@@ -400,6 +403,12 @@ def examples(
                     rg.recent_area_trend_source_date,
                     rg.recent_area_trend_neighbour_ids,
                     net.through_route_km, net.crossing_route_km, net.betweenness,
+                    -- Today's Centreline: unknown before a layout change there
+                    -- (such rows are dropped by now, but the rule stays here).
+                    CASE WHEN h.current_layout IS DISTINCT FROM false
+                        THEN ow_a.one_way END AS approach_one_way,
+                    CASE WHEN h.current_layout IS DISTINCT FROM false
+                        THEN ow_x.one_way END AS exit_one_way,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -435,6 +444,12 @@ def examples(
                     AND rg.count_date = h.count_date
                 LEFT JOIN network AS net
                     ON net.centreline_intersection_id = h.centreline_intersection_id
+                LEFT JOIN one_way AS ow_a
+                    ON ow_a.centreline_intersection_id = h.centreline_intersection_id
+                    AND ow_a.side = h.approach
+                LEFT JOIN one_way AS ow_x
+                    ON ow_x.centreline_intersection_id = h.centreline_intersection_id
+                    AND ow_x.side = h.exit_side
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
