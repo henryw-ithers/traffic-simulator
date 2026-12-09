@@ -153,7 +153,8 @@ def examples(
         sources_sql = f"""
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
-                (SELECT any_value(provenance) FROM {t["signals"]})
+                (SELECT any_value(provenance) FROM {t["signals"]}),
+                (SELECT any_value(provenance) FROM {t["stations"]})
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()

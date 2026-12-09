@@ -127,7 +127,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", rows)
     write_timing_fixture(raw_dir)
     write_extract(raw_dir)
-    write_gtfs(raw_dir)
+    write_gtfs(raw_dir, [("1", "Union Station - Subway Platform", -79.38, 43.645)])
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(EVENTS))
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
@@ -231,7 +231,12 @@ def test_provenance_names_every_source(made: Path) -> None:
         SELECT list_sort(list_distinct([p.dataset FOR p IN provenance]))
         FROM '{made / "examples.parquet"}' WHERE count_id = 3 LIMIT 1
         """).fetchall()
-    assert {"toronto-centreline-tcl", "traffic-signals-tabular"} <= set(datasets)
+    expected = {
+        "toronto-centreline-tcl",
+        "traffic-signals-tabular",
+        "ttc-routes-and-schedules",
+    }
+    assert expected <= set(datasets)
     with (made / "examples_dropped.csv").open(newline="", encoding="utf-8") as f:
         assert all(
             "toronto-centreline-tcl" in r["provenance"] for r in csv.DictReader(f)
