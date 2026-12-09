@@ -99,14 +99,14 @@ uv run traffic-sim build    # build /data/staged/*.parquet and /data/marts/*.par
 uv run traffic-sim coverage # write the coverage summary, findings and map to /data/coverage/
 ```
 
-`fetch` skips files already downloaded; `--force` downloads them again under today's date. `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. `coverage` reads the marts and writes the Study Area coverage summary, the data-quality findings and the coverage map. Each command takes `--help`. The datasets, and the OSM scripts used for milestone 3, are described in [docs/data-sources.md](docs/data-sources.md).
+`fetch` skips files already downloaded; `--force` downloads them again under today's date. It also downloads OpenStreetMap (Geofabrik's Ontario extract, about 1 GB) and, with an `OHSOME_API_KEY`, OSM tag history from the ohsome API ([ADR-0016](docs/adr/0016-openstreetmap-acquisition.md)). `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. `coverage` reads the marts and writes the Study Area coverage summary, the data-quality findings and the coverage map. Each command takes `--help`. The datasets, and the OSM scripts used for milestone 3, are described in [docs/data-sources.md](docs/data-sources.md).
 
 The Volume Model adds four:
 
 ```bash
-uv run traffic-sim examples                  # one training example per count, approach, movement and hour
+uv run traffic-sim examples                  # one training example per count, approach, movement and hour, in /data/marts/
 uv run traffic-sim split --seed 20261204     # done once; the split is frozen in reference/split.yaml
-uv run traffic-sim train configs/lightgbm.yaml   # train, score the test sets, log to data/mlflow/
+uv run traffic-sim train configs/lightgbm.yaml   # train, score the test sets into data/models/<config>/, log to data/mlflow/
 uv run traffic-sim evaluate PREDICTIONS      # metrics for any predictions table
 ```
 

@@ -62,7 +62,19 @@ TMC = Source(
     resource_pattern=r"tmc_raw_data_\d{4}_\d{4}\.csv",
 )
 
-SOURCES: tuple[Source, ...] = (TRAFFIC_SIGNALS, CENTRELINE, INTERSECTIONS, TMC)
+# TTC Routes and Schedules (GTFS); its subway and LRT stops give the station list.
+TTC_GTFS_ZIP = Resource(
+    "opendata_ttc_schedules.zip", "cfb6b2b8-6191-41e3-bda1-b175c51148cb"
+)
+TTC_GTFS = Source("ttc-routes-and-schedules", (TTC_GTFS_ZIP,))
+
+SOURCES: tuple[Source, ...] = (
+    TRAFFIC_SIGNALS,
+    CENTRELINE,
+    INTERSECTIONS,
+    TMC,
+    TTC_GTFS,
+)
 
 # Archived by content hash rather than skipped once downloaded, so it isn't in
 # SOURCES (ADR-0014). Each check is logged to SIGNAL_TIMING_CHECKS.
@@ -71,6 +83,42 @@ TIMING_ZIP = Resource(
 )
 SIGNAL_TIMING = Source("traffic-signal-timing", (TIMING_ZIP,))
 SIGNAL_TIMING_CHECKS = "checks.csv"
+
+
+# OpenStreetMap (ADR-0016), outside Toronto Open Data, so not in SOURCES. The
+# resource IDs are unused: Geofabrik has a fixed URL, ohsome answers queries.
+GEOFABRIK_URL = (
+    "https://download.geofabrik.de/north-america/canada/ontario/ontario-latest.osm.pbf"
+)
+ONTARIO_PBF = Resource("ontario-latest.osm.pbf", "")
+GEOFABRIK = Source("geofabrik-ontario", (ONTARIO_PBF,))
+
+
+@dataclass(frozen=True)
+class OhsomeQuery:
+    """One ohsome extraction, saved as ``<name>.parquet`` with ``<name>.query.json``."""
+
+    name: str
+    endpoint: str
+    filter: str
+
+    @property
+    def resource(self) -> Resource:
+        return Resource(f"{self.name}.parquet", "")
+
+
+OHSOME_QUERIES = (
+    # Restriction relations are collections, not features, in ohsome's v2 API.
+    OhsomeQuery(
+        "turn_restrictions",
+        "extraction/collections.parquet",
+        "type:relation and type=restriction",
+    ),
+    OhsomeQuery(
+        "oneway", "extraction/features.parquet", "type:way and highway=* and oneway=*"
+    ),
+)
+OHSOME = Source("ohsome", tuple(query.resource for query in OHSOME_QUERIES))
 
 
 @dataclass(frozen=True)

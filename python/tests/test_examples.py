@@ -23,6 +23,8 @@ import pytest
 import yaml
 
 from centreline_fixtures import intersection_row, segment_row, write_centreline
+from gtfs_fixtures import write_gtfs
+from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
@@ -124,6 +126,8 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     rows.append(tmc_row(COUNTS[2], "09:00", "09:15", n_appr_cars_t=5))  # partial
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", rows)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, [("1", "Union Station - Subway Platform", -79.38, 43.645)])
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(EVENTS))
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
@@ -227,7 +231,12 @@ def test_provenance_names_every_source(made: Path) -> None:
         SELECT list_sort(list_distinct([p.dataset FOR p IN provenance]))
         FROM '{made / "examples.parquet"}' WHERE count_id = 3 LIMIT 1
         """).fetchall()
-    assert {"toronto-centreline-tcl", "traffic-signals-tabular"} <= set(datasets)
+    expected = {
+        "toronto-centreline-tcl",
+        "traffic-signals-tabular",
+        "ttc-routes-and-schedules",
+    }
+    assert expected <= set(datasets)
     with (made / "examples_dropped.csv").open(newline="", encoding="utf-8") as f:
         assert all(
             "toronto-centreline-tcl" in r["provenance"] for r in csv.DictReader(f)

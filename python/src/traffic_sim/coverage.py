@@ -19,7 +19,7 @@ matplotlib.use("Agg")  # files only, no display
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 
-from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, study_area_sql
+from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, study_area_sql
 from traffic_sim.pipeline import STUDY_AREA_FILE, connect
 from traffic_sim.raw import SIGNAL_TIMING, SIGNAL_TIMING_CHECKS, BuildError
 from traffic_sim.staging import sql_string
@@ -44,7 +44,21 @@ TABLES = {
     "staged_signals": "staged/signals.parquet",
     "phase_events": "staged/phase_events.parquet",
     "centreline_segments": "staged/centreline_segments.parquet",
+    "osm_ways": "staged/osm_ways.parquet",
+    "osm_segment_ways": "staged/osm_segment_ways.parquet",
+    "osm_turn_restrictions": "staged/osm_turn_restrictions.parquet",
 }
+
+OSM_TAGS = {
+    # measure prefix: condition on a tag key ``k``
+    "lanes": "k = 'lanes' OR k LIKE 'lanes:%'",
+    "turn_lanes": "k LIKE 'turn:lanes%'",
+    "parking": "k LIKE 'parking:%'",
+    "maxspeed": "k LIKE 'maxspeed%'",
+    "oneway": "k = 'oneway'",
+}
+"""The OpenStreetMap tags whose coverage is reported (#26): an approach has one
+if its matched way has any key meeting the condition."""
 
 FINDINGS_COLUMNS = [
     "finding",
@@ -60,7 +74,8 @@ FINDINGS_COLUMNS = [
 
 def coverage(data_dir: Path, out_dir: Path, study_area: Path = STUDY_AREA_FILE) -> None:
     """Write ``coverage_summary.csv``, ``layout_flags_by_location.csv``,
-    ``data_quality_findings.csv`` and ``coverage_map.png`` to ``out_dir``.
+    ``data_quality_findings.csv``, ``osm_coverage.csv`` and ``coverage_map.png``
+    to ``out_dir``.
 
     ``data_dir`` holds ``raw/``, ``staged/`` and ``marts/`` as ``fetch`` and
     ``build`` leave them. Raises BuildError if a table is missing.
@@ -102,6 +117,20 @@ def coverage(data_dir: Path, out_dir: Path, study_area: Path = STUDY_AREA_FILE) 
             out_dir / "data_quality_findings.csv",
             [*FINDINGS_COLUMNS, "provenance"],
             [(*row, provenance) for row in findings],
+        )
+        [(osm_provenance,)] = con.execute(f"""
+            SELECT any_value(provenance) FROM {tables["osm_ways"]}
+            """).fetchall()
+        osm_provenance = "; ".join(
+            f"{e['dataset']} {e['download_date']}" for e in osm_provenance or []
+        )
+        write_csv(
+            out_dir / "osm_coverage.csv",
+            ["measure", "group", "value", "provenance"],
+            [
+                (*row, f"{provenance}; {osm_provenance}")
+                for row in osm_rows(con, tables)
+            ],
         )
         draw_map(con, tables, study_area, out_dir / "coverage_map.png")
 
@@ -247,6 +276,69 @@ def summary_rows(
     rows.append(
         ("timing_feed_event_dates", "", date_range(first, last)),
     )
+    return rows
+
+
+def osm_rows(
+    con: duckdb.DuckDBPyConnection, tables: dict[str, str]
+) -> list[tuple[str, str, object]]:
+    """OpenStreetMap coverage of Study Area approaches (#26), by group: ``all``,
+    ``signalized`` (the intersection has a full traffic signal) and the
+    approach segment's Centreline road class. An approach is a road segment's
+    end at a Study Area intersection; one with no matched way has no tags.
+    Then the turn-restriction relations staged (inside the buffered bounding
+    box) and those joined to a Study Area intersection."""
+    shares = ",\n".join(
+        f"100.0 * count(*) FILTER (list_any_value(list_filter("
+        f"map_keys(tags), lambda k: {condition})) IS NOT NULL) / count(*) "
+        f"AS {name}_percent"
+        for name, condition in OSM_TAGS.items()
+    )
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE approaches AS
+        WITH ends AS (
+            SELECT centreline_segment_id, road_class,
+                unnest([from_intersection_id, to_intersection_id])
+                    AS centreline_intersection_id
+            FROM {tables["centreline_segments"]} WHERE {ROAD_CLASS_CODES}
+        )
+        SELECT e.*, m.osm_way_id, coalesce(w.tags, MAP {{}}) AS tags,
+            e.centreline_intersection_id IN (
+                SELECT centreline_intersection_id FROM {tables["signals"]}
+                WHERE {FULL_TRAFFIC_SIGNAL}) AS signalized
+        FROM ends AS e
+        JOIN {tables["centreline_intersections"]} AS i
+            USING (centreline_intersection_id)
+        LEFT JOIN {tables["osm_segment_ways"]} AS m USING (centreline_segment_id)
+        LEFT JOIN {tables["osm_ways"]} AS w USING (osm_way_id)
+        WHERE i.in_study_area
+        """)
+    groups = [
+        ("'all'", "true"),
+        ("'signalized'", "signalized"),
+        ("road_class", "true"),
+    ]
+    rows: list[tuple[str, str, object]] = []
+    for group, condition in groups:
+        result = con.execute(f"""
+            SELECT {group} AS grp, count(*) AS approaches,
+                100.0 * count(osm_way_id) / count(*) AS matched_percent,
+                {shares}
+            FROM approaches WHERE {condition}
+            GROUP BY grp ORDER BY approaches DESC, grp
+            """)
+        names = [column[0] for column in result.description]
+        for values in result.fetchall():
+            for name, value in zip(names[1:], values[1:], strict=True):
+                rows.append((name, str(values[0]), value))
+    [(within, joined)] = con.execute(f"""
+        SELECT count(*), count(*) FILTER (i.in_study_area)
+        FROM {tables["osm_turn_restrictions"]} AS r
+        LEFT JOIN {tables["centreline_intersections"]} AS i
+            USING (centreline_intersection_id)
+        """).fetchall()
+    rows.append(("turn_restriction_relations", "within_buffer", within))
+    rows.append(("turn_restriction_relations", "at_study_area_intersection", joined))
     return rows
 
 
