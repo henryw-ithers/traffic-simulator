@@ -1,0 +1,7 @@
+road_class,speed_kmh,source
+Major Arterial,50,"Assumed for Henry to check: the Highway Traffic Act's 50 km/h default in a built-up area (R.S.O. 1990, c. H.8, s. 128(1)(a)); Vision Zero lowered most of Toronto's 60 km/h arterials to 50, though some outside the core are still 60"
+Minor Arterial,50,"Assumed for Henry to check: the Highway Traffic Act's 50 km/h default in a built-up area (R.S.O. 1990, c. H.8, s. 128(1)(a))"
+Collector,40,"Assumed for Henry to check: many Toronto collectors were posted at 40 km/h under Vision Zero"
+Local,30,"Assumed for Henry to check: Toronto has posted local residential streets at 30 km/h, neighbourhood by neighbourhood, since 2015"
+Other,30,"Assumed for Henry to check: private and other minor roads, as Local"
+Pending,50,"Assumed for Henry to check: road class not yet assigned; the Highway Traffic Act's built-up default"

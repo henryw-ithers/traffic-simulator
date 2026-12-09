@@ -133,11 +133,14 @@ def _deflection(b1: float, b2: float) -> float:
     return 180 - min(turn, 360 - turn)
 
 
-def strokes(
+Ends = tuple[int, int]  # (segment, intersection): a segment's end
+
+
+def pair_ends(
     ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
-) -> tuple[dict[int, int], pd.Series, dict[int, set[int]]]:
-    """Join segments into strokes: each segment's stroke ID, each stroke's
-    length in km (merges included), and the strokes each stroke merges into.
+) -> tuple[dict[Ends, Ends], dict[int, list[tuple[int, float]]]]:
+    """Strokes' pairing: each paired end's partner (at the same intersection,
+    or across a jog), and each intersection's ``(segment, bearing)`` ends.
 
     Each of ``continuations`` forces its pair after the geometric pairing,
     releasing whatever its two ends were paired with. Raises BuildError if a
@@ -197,6 +200,17 @@ def strokes(
         and (s2, r.b) not in partner
         and (d := _deflection(b1, b2)) <= MAX_DEFLECTION_DEG
     ])  # fmt: skip
+    return partner, leaving
+
+
+def strokes(
+    ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
+) -> tuple[dict[int, int], pd.Series, dict[int, set[int]]]:
+    """Join segments into strokes (``pair_ends``): each segment's stroke ID,
+    each stroke's length in km (merges included), and the strokes each stroke
+    merges into."""
+    rows = list(ends.itertuples(index=False))
+    partner, leaving = pair_ends(ends, continuations)
     joined = _UnionFind()
     for (s1, _), (s2, _) in partner.items():
         joined.union(s1, s2)
