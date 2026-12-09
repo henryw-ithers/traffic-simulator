@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import tempfile
+import zipfile
 from pathlib import Path
 
 import duckdb
 
 from traffic_sim.layout_history import LayoutEvent
-from traffic_sim.raw import BuildError
-from traffic_sim.staging import sql_string
+from traffic_sim.raw import TTC_GTFS, TTC_GTFS_ZIP, BuildError, latest
+from traffic_sim.staging import provenance_sql, sql_string
 
 
 def study_area_sql(study_area: Path) -> str:
@@ -35,6 +37,10 @@ pedestrian-actuated (PA) crossing. docs/queries/screening.sql repeats it."""
 NEAREST_INTERSECTION_TOLERANCE_M = 30.0
 """How far a count location or signal without a usable Centreline ID may sit
 from the Centreline intersection it is matched to."""
+
+ROAD_CLASS_CODES = "road_class_code BETWEEN 201100 AND 201899"
+"""Centreline feature codes that are roads (201xxx); railways, rivers, trails and
+the like don't make an intersection leg."""
 
 PROJECTED_CRS = "EPSG:2952"  # NAD83(CSRS) / MTM zone 10, metres, covers Toronto
 
@@ -518,3 +524,84 @@ def add_screening_fields(con: duckdb.DuckDBPyConnection, marts_dir: Path) -> Pat
         """)
     con.execute(f"COPY screened_signals TO {sql_string(signals)} (FORMAT parquet)")
     return signals
+
+
+STATION_NAME = (
+    "regexp_replace(stop_name, "
+    "'( Station)?( -)? ((North|South|East|West)bound|Subway|LRT) Platform.*$', '')"
+)
+"""A station's name from a platform stop's: ``Bloor Station - Northbound
+Platform`` and ``Kennedy Station LRT Platform`` become ``Bloor`` and ``Kennedy``."""
+
+
+def build_rapid_transit_stations_mart(
+    con: duckdb.DuckDBPyConnection, raw_dir: Path, marts_dir: Path, dates_file: Path
+) -> Path:
+    """Subway and LRT stations: the stops the GTFS's Line routes call at, one
+    row per line and station with its platforms averaged, plus the stations in
+    the dates file that the GTFS no longer has (Line 3), which the file
+    locates. Opening and closing dates come from the file; blank means open
+    before the first TMC (1984) or still open.
+
+    Raises BuildError if the file dates a station the GTFS doesn't have and
+    gives no location for, since its dates would otherwise be lost.
+    """
+    raw = latest(raw_dir, TTC_GTFS, TTC_GTFS_ZIP)
+    out = marts_dir / "rapid_transit_stations.parquet"
+    with tempfile.TemporaryDirectory() as tmp:
+        with zipfile.ZipFile(raw.path) as archive:
+            for name in ("routes.txt", "trips.txt", "stop_times.txt", "stops.txt"):
+                (Path(tmp) / name).write_bytes(archive.read(name))
+        gtfs = {
+            name: f"read_csv({sql_string(Path(tmp) / f'{name}.txt')}, "
+            "header = true, all_varchar = true)"
+            for name in ("routes", "trips", "stop_times", "stops")
+        }
+        dates = (
+            f"read_csv({sql_string(dates_file)}, header = true, "
+            "columns = {'line': 'INTEGER', 'station': 'VARCHAR', 'opened': 'DATE', "
+            "'closed': 'DATE', 'longitude': 'DOUBLE', 'latitude': 'DOUBLE', "
+            "'source': 'VARCHAR'})"
+        )
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE gtfs_stations AS
+            WITH lines AS (
+                SELECT route_id, CAST(route_short_name AS INTEGER) AS line
+                FROM {gtfs["routes"]} WHERE route_long_name LIKE 'Line %'
+            ),
+            called AS (
+                SELECT DISTINCT l.line, st.stop_id
+                FROM {gtfs["trips"]} AS t
+                JOIN lines AS l USING (route_id)
+                JOIN {gtfs["stop_times"]} AS st USING (trip_id)
+            )
+            SELECT c.line, {STATION_NAME} AS station,
+                avg(CAST(s.stop_lon AS DOUBLE)) AS longitude,
+                avg(CAST(s.stop_lat AS DOUBLE)) AS latitude
+            FROM called AS c JOIN {gtfs["stops"]} AS s USING (stop_id)
+            GROUP BY ALL
+            """)
+        unknown = con.execute(f"""
+            SELECT d.line, d.station FROM {dates} AS d
+            ANTI JOIN gtfs_stations AS g USING (line, station)
+            WHERE d.longitude IS NULL OR d.latitude IS NULL
+            """).fetchall()
+        if unknown:
+            names = ", ".join(f"Line {line} {station}" for line, station in unknown)
+            raise BuildError(
+                f"{dates_file} dates station(s) the TTC GTFS ({raw.path}) doesn't "
+                f"have and gives no location for: {names}. Check for a rename."
+            )
+        con.execute(f"""
+            COPY (
+                SELECT line, station,
+                    coalesce(g.longitude, d.longitude) AS longitude,
+                    coalesce(g.latitude, d.latitude) AS latitude,
+                    d.opened, d.closed,
+                    {provenance_sql(raw)} AS provenance
+                FROM gtfs_stations AS g
+                FULL JOIN {dates} AS d USING (line, station)
+                ORDER BY line, station
+            ) TO {sql_string(out)} (FORMAT parquet)
+            """)
+    return out
