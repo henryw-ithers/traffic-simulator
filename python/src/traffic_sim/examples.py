@@ -91,11 +91,11 @@ def examples(
     number of examples written under ``examples``.
 
     ``data_dir`` holds ``staged/`` and ``marts/`` as ``build`` leaves them.
-    ``split_file`` is the split file: same-street neighbours never come from its
-    location test or validation intersections, and there the last volume is
-    null, as if never counted. Without one (the split is drawn from the
-    examples) the neighbour and last-volume columns are null. Raises BuildError
-    if a table is missing.
+    ``split_file`` is the split file: same-street neighbours never come from
+    its location test, validation or Confirmation Set intersections, and at its
+    location test intersections the last volume is null, as if never counted.
+    Without one (the split is drawn from the examples) the neighbour and
+    last-volume columns are null. Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -128,6 +128,8 @@ def examples(
         held_out = (
             set(split.location_test_ids + split.validation_ids) if split else set()
         )
+        if split and split.confirmation:  # never in a fit (issue #27)
+            held_out |= set(split.confirmation.ids)
         allowed = counted - held_out if split else set()
         never_counted = set(split.location_test_ids) if split else set()
         has_history = (

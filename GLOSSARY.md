@@ -46,6 +46,10 @@ _Avoid_: construction era, closure (unless the road was fully closed)
 The supervised model that predicts turning volumes, with uncertainty, for intersections, movements and times that have no Turning Movement Count.
 _Avoid_: demand model (demand is what the simulator consumes, built from volumes), traffic predictor
 
+**Confirmation Set**:
+A seeded random 10% of the Volume Model's training intersections, citywide, recorded in the split file with its own seed and draw date. Its counts before the test cut-off never reach a fit, early stopping or a comparison, so a feature set chosen on validation is confirmed on it once.
+_Avoid_: holdout set, second validation set, test set (the location and time test sets are separate)
+
 ### Signal control
 
 **Baseline Controller**:
