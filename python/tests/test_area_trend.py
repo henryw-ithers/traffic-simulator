@@ -22,6 +22,8 @@ import duckdb
 import pytest
 
 from centreline_fixtures import intersection_row, segment_row, write_centreline
+from gtfs_fixtures import write_gtfs
+from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from test_network_features import split_file
 from timing_fixtures import write_timing_fixture
@@ -101,6 +103,8 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", ROWS)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, [("1", "A Station - Northbound Platform", X0, Y0 + 0.047)])
     history = tmp_path / "layout_history.yaml"
     history.write_text("[]")
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
