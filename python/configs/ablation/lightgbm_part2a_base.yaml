@@ -63,6 +63,10 @@ provenance:
     download_date: 2026-12-04
   - dataset: traffic-volumes-at-intersections-for-all-modes
     download_date: 2026-12-04
+  # Added with #26: examples now read the stations from this GTFS. The base result above was
+  # run before it, on the hand-made station file; the base doesn't use rapid_transit_km.
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
 pandemic_weight: 0.5  # pandemic-period training examples count half
 pandemic_end: 2022-12-31
 history_mask_share: 0.25

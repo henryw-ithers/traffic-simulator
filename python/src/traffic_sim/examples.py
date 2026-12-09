@@ -15,7 +15,7 @@ import csv
 from datetime import date, timedelta
 from pathlib import Path
 
-from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, projected
+from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
 from traffic_sim.network_features import (
     load_continuations,
     segment_ends,
@@ -27,9 +27,6 @@ from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
 
-STATIONS_FILE = REFERENCE_DIR / "rapid_transit_stations.csv"
-"""Subway and LRT stations with opening and closing dates (blank: open before
-the first TMC in 1984, or still open); see docs/data-sources.md."""
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
 SCHOOL_CALENDAR_FILE = REFERENCE_DIR / "school_calendar.csv"
@@ -41,11 +38,8 @@ TABLES = {
     "intersections": "marts/centreline_intersections.parquet",
     "signals": "marts/signals.parquet",
     "segments": "staged/centreline_segments.parquet",
+    "stations": "marts/rapid_transit_stations.parquet",
 }
-
-ROAD_CLASS_CODES = "road_class_code BETWEEN 201100 AND 201899"
-"""Centreline feature codes that are roads (201xxx); railways, rivers, trails and
-the like don't make an intersection leg."""
 
 PEAK = "isodow(h.count_date) <= 5 AND hour(h.hour_start) IN (7, 8, 9, 16, 17, 18)"
 """``is_peak``: a weekday hour starting 07:00 to 09:00 (AM peak) or 16:00 to
@@ -142,7 +136,6 @@ def examples(
     data_dir: Path,
     out_dir: Path,
     split_file: Path | None = None,
-    stations: Path = STATIONS_FILE,
     continuations: Path | None = None,
     school_calendar: Path | None = None,
 ) -> dict[str, int]:
@@ -232,7 +225,8 @@ def examples(
         sources_sql = f"""
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
-                (SELECT any_value(provenance) FROM {t["signals"]})
+                (SELECT any_value(provenance) FROM {t["signals"]}),
+                (SELECT any_value(provenance) FROM {t["stations"]})
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -344,7 +338,7 @@ def examples(
                         FROM usable) AS k
                     JOIN {t["intersections"]} AS i
                         ON i.centreline_intersection_id = k.centreline_intersection_id
-                    JOIN read_csv({sql_string(stations)}, header = true) AS s
+                    JOIN {t["stations"]} AS s
                         ON coalesce(s.opened <= k.count_date, true)
                         AND coalesce(s.closed > k.count_date, true)
                     GROUP BY ALL
