@@ -14,7 +14,7 @@ from traffic_sim.fetch import fetch
 from traffic_sim.model_config import load_model_config
 from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
-from traffic_sim.split import split
+from traffic_sim.split import add_confirmation_set, split
 from traffic_sim.train import train
 
 # /data at the repo root (gitignored). The package lives at python/src/traffic_sim.
@@ -77,7 +77,13 @@ def main(argv: list[str] | None = None) -> int:
         "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
     )
     split_parser.add_argument("--out", type=Path, default=REFERENCE_DIR / "split.yaml")
-    split_parser.add_argument("--seed", type=int, required=True)
+    seeds = split_parser.add_mutually_exclusive_group(required=True)
+    seeds.add_argument("--seed", type=int, help="draw the split file")
+    seeds.add_argument(
+        "--confirmation-seed",
+        type=int,
+        help="add the Confirmation Set to the existing split file at --out",
+    )
     split_parser.add_argument(
         "--force", action="store_true", help="overwrite an existing split file"
     )
@@ -125,6 +131,13 @@ def main(argv: list[str] | None = None) -> int:
             for name, rows in examples(args.data_dir, args.out_dir, split_file).items():
                 print(f"{name}: {rows:,}")
             print(f"wrote {args.out_dir}")
+            return 0
+        if args.command == "split" and args.confirmation_seed is not None:
+            drawn = add_confirmation_set(
+                args.examples, args.out, seed=args.confirmation_seed
+            )
+            print(f"Confirmation Set intersections: {len(drawn.confirmation.ids):,}")
+            print(f"wrote {args.out}")
             return 0
         if args.command == "split":
             new_split = split(args.examples, args.out, seed=args.seed, force=args.force)
