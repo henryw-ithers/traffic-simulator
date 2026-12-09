@@ -130,4 +130,6 @@ Contains information licensed under the Open Government Licence - Toronto. Map d
 
 ## License
 
-[MIT](LICENSE)
+[PolyForm Noncommercial 1.0.0](LICENSE), from 2026-12-08: free for personal, research, educational and other noncommercial use; commercial use needs written permission from Henry. Commits before this change were released under MIT, and copies made from them keep that licence.
+
+The data sources keep their own licences (above); the licence here covers the code only.
