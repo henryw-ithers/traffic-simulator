@@ -22,7 +22,9 @@ validation set when one feature is shuffled (seeded).
 
 ``q50_only`` is for feature selection: it fits the q50 model alone, writes
 validation rows only (q10 and q90 set to q50), and never refits or predicts
-the test sets.
+the test sets. With ``confirm`` (issue #36) it also predicts the Confirmation
+Set's rows with that q50 model, history blanked as at validation's unseen
+intersections; they still never reach a fit or early stopping.
 """
 
 from __future__ import annotations
@@ -84,16 +86,25 @@ def blank_history(
 
 
 def quantile_lightgbm(
-    examples: Path, config: ModelConfig, out: Path, q50_only: bool = False
+    examples: Path,
+    config: ModelConfig,
+    out: Path,
+    q50_only: bool = False,
+    confirm: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Write the predictions table to ``out``.
 
     Returns the permutation importance table and each quantile's best
-    iteration count. Raises BuildError if an input or feature is missing.
+    iteration count. Raises BuildError if an input or feature is missing, or
+    if ``confirm`` is set without ``q50_only`` or a Confirmation Set.
     """
     require_examples(examples)
     split = load_split(config.split)
+    if confirm and not (q50_only and split.confirmation):
+        raise BuildError("--confirm needs --q50-only and a Confirmation Set")
     validation_ids = set(split.validation_ids)
+    confirmation_ids = set(split.confirmation.ids) if confirm else set()
+    left_out = [UNUSED] + ([] if confirm else [CONFIRMATION])
     con = duckdb.connect()
     label_examples(con, examples, split).create_view("examples")
     con.execute("""CREATE TABLE labelled AS
@@ -106,7 +117,7 @@ def quantile_lightgbm(
     columns = ", ".join(dict.fromkeys(needed))
     frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
             centreline_intersection_id AS intersection, {columns}
-        FROM labelled WHERE split_set NOT IN ('{UNUSED}', '{CONFIRMATION}')
+        FROM labelled WHERE split_set NOT IN ({", ".join(map(sql_string, left_out))})
         ORDER BY row_id""").df()
 
     fit_sets = frame.split_set.isin([TRAINING, VALIDATION])
@@ -114,6 +125,7 @@ def quantile_lightgbm(
         raise BuildError("a training or validation example is on or after the cut-off")
     train, valid = frame.split_set == TRAINING, frame.split_set == VALIDATION
     test = ~fit_sets & (not q50_only)
+    confirmation = frame.split_set == CONFIRMATION
 
     def matrix(unseen_ids: set, fit_rows: pd.Series, refit: bool) -> pd.DataFrame:
         x = frame[config.features].copy()
@@ -128,7 +140,8 @@ def quantile_lightgbm(
                 x[column] = pd.Categorical(x[column], categories=known)
         return x
 
-    x = matrix(validation_ids, train, False)  # selection: validation looks unseen
+    # selection: validation (and the Confirmation Set) look unseen
+    x = matrix(validation_ids | confirmation_ids, train, False)
     x_refit = matrix(set(), fit_sets, True) if test.any() else x
     y = frame.volume.to_numpy(dtype=float)
     weight = np.ones(len(frame))
@@ -175,13 +188,17 @@ def quantile_lightgbm(
             predicted[test, i] = refit.predict(x_refit[test])
         if name == "q50":
             median_model = selected
+            if confirmation.any():
+                predicted[confirmation, i] = selected.predict(x[confirmation])
     if q50_only:
         predicted[:, [0, 2]] = predicted[:, [1]]
     predicted.sort(axis=1)
 
     preds = pd.DataFrame(predicted, columns=QUANTILE_COLUMNS)
     preds.insert(0, "row_id", frame.row_id.to_numpy())
-    preds = preds[valid.to_numpy() | test.to_numpy()]  # noqa: F841 (read by DuckDB)
+    preds = preds[
+        (valid | test | confirmation).to_numpy()
+    ]  # noqa: F841 (read by DuckDB)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     con.execute(f"""
         COPY (

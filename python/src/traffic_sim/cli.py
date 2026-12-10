@@ -105,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="feature selection: fit q50 alone and score validation only",
     )
+    train_parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="with --q50-only: also score the Confirmation Set, once (issue #36)",
+    )
 
     evaluate_parser = commands.add_parser(
         "evaluate",
@@ -150,7 +155,12 @@ def main(argv: list[str] | None = None) -> int:
                 DATA_DIR / "models" / load_model_config(args.config).name
             )
             run_id = train(
-                args.config, args.examples, out_dir, args.mlflow_dir, args.q50_only
+                args.config,
+                args.examples,
+                out_dir,
+                args.mlflow_dir,
+                args.q50_only,
+                args.confirm,
             )
             print(f"wrote {out_dir}; MLflow run {run_id}")
             return 0

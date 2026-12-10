@@ -488,6 +488,98 @@ def test_no_confirmation_set_row_reaches_any_fit_or_early_stopping(
     )
 
 
+def with_confirmation_set(run_dir: Path) -> None:
+    drawn = SPLIT.model_copy(
+        update={"confirmation": {"seed": 5, "share": 0.1,
+                                 "drawn": date(2026, 12, 8), "ids": [4]}}
+    )  # fmt: skip
+    (run_dir / "split.yaml").write_text(drawn.model_dump_json())
+
+
+def test_confirm_scores_the_confirmation_set_with_the_selection_model(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    config = write_config(run_dir / "c.yaml", features=LAG_FEATURES)
+    examples, mlflow_dir = run_dir / "examples.parquet", run_dir / "mlflow"
+    plain = train(config, examples, run_dir / "plain", mlflow_dir, q50_only=True)
+    confirmed = train(
+        config, examples, run_dir / "confirmed", mlflow_dir, q50_only=True,
+        confirm=True,
+    )  # fmt: skip
+    preds = read(run_dir / "confirmed" / "predictions.parquet")
+    rows = preds.test_set == "confirmation"
+    # Intersection 4 before the cut-off: 2018 to 2024, 12 rows per count.
+    assert set(preds.centreline_intersection_id[rows]) == {4}
+    assert rows.sum() == 7 * 12
+    # Validation is scored as without --confirm.
+    pd.testing.assert_frame_equal(
+        read(run_dir / "plain" / "predictions.parquet"),
+        preds[~rows].reset_index(drop=True),
+    )
+    metrics = mlflow.get_run(confirmed).data.metrics
+    assert {k: v for k, v in metrics.items() if not k.startswith("confirmation")
+            and k != "training_seconds"} == {
+        k: v for k, v in mlflow.get_run(plain).data.metrics.items()
+        if k != "training_seconds"
+    }  # fmt: skip
+    error = (preds.q50 - preds.volume).abs()[rows]
+    assert metrics["confirmation_n"] == 7 * 12
+    assert np.isclose(metrics["confirmation_mae"], error.mean())
+    assert "confirmation_geh_under_5_share" in metrics
+
+
+def confirm_run(run_dir: Path, name: str) -> pd.DataFrame:
+    config = write_config(run_dir / "c.yaml", features=LAG_FEATURES)
+    train(config, run_dir / "examples.parquet", run_dir / name, run_dir / "mlflow",
+          q50_only=True, confirm=True)  # fmt: skip
+    return read(run_dir / name / "predictions.parquet")
+
+
+def test_confirmation_set_rows_look_never_counted(run_dir: Path) -> None:
+    with_confirmation_set(run_dir)
+    before = confirm_run(run_dir, "before")
+    change_last_volume(run_dir, "centreline_intersection_id = 4", "0")
+    after = confirm_run(run_dir, "after")
+    pd.testing.assert_frame_equal(
+        before.drop(columns="last_volume"), after.drop(columns="last_volume")
+    )
+
+
+def test_confirm_keeps_confirmation_set_labels_out_of_every_fit(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    set_confirmation_volume(run_dir, 0)
+    zeros = confirm_run(run_dir, "zeros")
+    set_confirmation_volume(run_dir, 100_000)
+    huge = confirm_run(run_dir, "huge")
+    assert (zeros.test_set == "confirmation").any()
+    pd.testing.assert_frame_equal(zeros[["q50"]], huge[["q50"]])
+
+
+@pytest.mark.parametrize("q50_only", [False, True])
+def test_confirm_is_refused_outside_q50_only_or_without_a_confirmation_set(
+    run_dir: Path, q50_only: bool
+) -> None:
+    if not q50_only:
+        with_confirmation_set(run_dir)
+    config = write_config(run_dir / "c.yaml")
+    with pytest.raises(BuildError, match="--confirm"):
+        train(config, run_dir / "examples.parquet", run_dir / "out",
+              run_dir / "mlflow", q50_only=q50_only, confirm=True)  # fmt: skip
+
+
+def test_cli_confirm_flag(run_dir: Path, capsys) -> None:
+    with_confirmation_set(run_dir)
+    config = write_config(run_dir / "c.yaml")
+    assert main(["train", str(config), "--examples", str(run_dir / "examples.parquet"),
+                 "--out-dir", str(run_dir / "cli"), "--mlflow-dir",
+                 str(run_dir / "mlflow"), "--q50-only", "--confirm"]) == 0  # fmt: skip
+    preds = read(run_dir / "cli" / "predictions.parquet")
+    assert (preds.test_set == "confirmation").any()
+
+
 class _UsesOnlyA:
     """A fitted model stand-in whose predictions read column ``a`` alone."""
 
