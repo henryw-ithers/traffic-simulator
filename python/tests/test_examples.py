@@ -279,6 +279,10 @@ CALENDAR_DAYS = {
     "2011-01-03": (True, True),
     "2021-12-27": (True, None),  # Christmas fell on a Saturday: observed Monday
     "2021-12-28": (True, None),  # Boxing Day fell on a Sunday: observed Tuesday
+    # COVID-19 closures to in-person classes (reference/school_closures.csv).
+    "2021-01-05": (False, False),  # remote learning after the winter break
+    "2021-02-16": (False, True),  # Toronto schools back in person
+    "2021-04-07": (False, False),  # Toronto Public Health's Section 22 order
 }
 
 SCHOOL_CALENDAR = [
@@ -287,6 +291,8 @@ SCHOOL_CALENDAR = [
     "2018-2019,2018-09-04,2019-06-27,2018-12-24,2019-01-04,2019-03-11,2019-03-15,"
     "https://www.tdsb.on.ca/example",
     "2010-2011,2010-09-07,2011-06-29,2010-12-20,2010-12-31,2011-03-14,2011-03-18,"
+    "https://www.tdsb.on.ca/example",
+    "2020-2021,2020-09-15,2021-06-29,2020-12-21,2021-01-01,2021-04-12,2021-04-16,"
     "https://www.tdsb.on.ca/example",
 ]
 

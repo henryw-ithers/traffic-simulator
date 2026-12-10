@@ -75,6 +75,7 @@ RUSH_HOUR_FILE = REFERENCE_DIR / "rush_hour_no_stopping.csv"
 LANE_DEFAULTS_FILE = REFERENCE_DIR / "lane_defaults_by_road_class.csv"
 """Lanes and curb parking by road class, where OSM and the by-law are silent."""
 SCHOOL_CALENDAR_FILE = REFERENCE_DIR / "school_calendar.csv"
+SCHOOL_CLOSURES_FILE = REFERENCE_DIR / "school_closures.csv"  # COVID-19, cited
 """TDSB school years: first and last day, winter break and March break, one
 sourced row a school year (issue #35)."""
 
@@ -282,6 +283,12 @@ def examples(
             con.execute(
                 f"CREATE TEMP TABLE {name} AS SELECT unnest($1::DATE[]) AS day", [days]
             )
+        # Spells when schools were closed to in-person classes.
+        con.execute(f"""
+            INSERT INTO school_closed
+            SELECT unnest(generate_series(first_day, last_day, INTERVAL 1 DAY))::DATE
+            FROM read_csv({sql_string(SCHOOL_CLOSURES_FILE)}, header = true)
+            """)
         calendar = sql_string(school_calendar or SCHOOL_CALENDAR_FILE)
         one_way = one_way_legs(ends)  # noqa: F841
         counted = {
