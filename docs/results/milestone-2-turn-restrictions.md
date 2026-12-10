@@ -25,9 +25,44 @@ Of 2,689,512 examples (all rows, before the split):
 | false, where a time-limited ban is outside its hours | 7,889 | | 9.6% | 26 |
 | false, no restriction names the movement | 2,615,681 | 6,087 | 27.8% (all false rows) | 37 (all false rows) |
 
-- 2,329 restriction relations are staged; 1,848 are joined to a Centreline intersection. 1,591 of those give a TMC approach and at least one banned movement (1,666 relation movements). Of their 96 distinct time rules, 2 can't be read, and those movements are unknown at every hour. U-turn bans, `no_right_turn_on_red`, relations with a via way and ones whose `from` way runs through the via node (so its direction is ambiguous) are left out.
+- 2,329 restriction relations are staged; 1,848 are joined to a Centreline intersection. 1,591 of those give a TMC approach and at least one banned movement (1,666 relation movements). Of their 96 distinct time rules, 2 can't be read, and those movements are unknown at every hour. U-turn bans, "no right turn on red" rules (in their own column, below), relations with a via way and ones whose `from` way runs through the via node (so its direction is ambiguous) are left out.
 - Dating, from `osm_first_seen`: of the restrictions in today's map, 171 date from the 2014 snapshot ("before 2014"), 856 from 2017 and 360 from 2018 (a lot of Toronto's restrictions were mapped in 2016 and 2017), and 373 only from the 2026 snapshot or today's extract.
 - Before the snapshots were staged, nearly every restriction was unknown for every count (66,383 null rows, 6,125 true). The snapshots move 16,252 rows from unknown to banned.
+
+## No right on red, slip lanes and divided roads
+
+Three more columns, added 2026-12-09 on Henry's decision. None of them changes `turn_banned`: its counts above are the same.
+
+**`right_on_red_banned`** says whether a "no right turn on red" rule covers the right turn. Such a rule doesn't ban the turn (it stays legal on green), so it was left out of `turn_banned`; it is now a separate flag instead of being skipped. It is read from `restriction=no_right_turn_on_red`, from `restriction:on_red=no_right_turn` and from their `:conditional` forms, and is dated and time-limited exactly as `turn_banned`. Only right movements can be true or null.
+
+- Toronto's map has 10 such relations: 6 tagged `restriction=no_right_turn_on_red`, 3 tagged `restriction:on_red=no_right_turn`, and 1 with `restriction:conditional=no_right_turn_on_red @ (Mo-Fr 16:00-18:00)`. 8 give an approach. The other 2 don't: one isn't joined to a Centreline intersection, and the staged Yorkdale Rd relation (15567053) has no `from` way.
+- 7 of the 8 are at counted intersections.
+
+| `right_on_red_banned` | Rows | Intersections | Share of rows at or under 5 vehicles an hour | Median volume |
+|---|---:|---:|---:|---:|
+| true | 100 | 5 | 21.0% | 20.5 |
+| null (rule not yet known) | 336 | 4 | 8.3% | 186.5 |
+| false | 2,689,076 | 6,087 | 28.3% | 35 |
+
+26 of the false rows are at the time-limited rule outside its hours. The true rows are as busy as ordinary right turns, as expected: the turn is still made on green.
+
+**`turn_banned_via_slip_lane`** and **`turn_banned_at_divided_road`** describe the relation that decides a true `turn_banned`. They are null where `turn_banned` is null and false where it is false, and both can be true. Both bans stay in `turn_banned`. The flags mark the two patterns the diagnostic below finds behind most busy "banned" movements:
+
+- **via slip lane:** the relation's `from` or `to` way is a slip lane or ramp (`highway` `*_link`, `service` or `motorway`). The counted movement can still be made by the slip lane.
+- **at divided road:** a heuristic, never checked on the ground. Any of:
+  - the `from` and `to` ways have the same name;
+  - a one-way `from` or `to` way has a same-named one-way way (not a `*_link`) within 40 m of the via node but more than 3 m from it (a second carriageway);
+  - the Centreline intersection has restriction relations at more than one via node.
+
+| Flag | True rows | Intersections | Share of true rows at or under 5 | Median volume | Relations flagged (left / right / through) |
+|---|---:|---:|---:|---:|---|
+| `turn_banned_via_slip_lane` | 1,876 | 55 | 53.1% | 4 | 276 (202 / 57 / 37) |
+| `turn_banned_at_divided_road` | 7,331 | 139 | 54.0% | 3 | 391 (230 / 123 / 70) |
+
+- 888 rows have both flags true, from 99 relations flagged both ways.
+- Null rows for each are the 43,565 null `turn_banned` rows. The rest are false.
+- "Relations flagged" counts every relation in `restricted_movements`, counted or not.
+- The investigation of banned right turns that the flags come from gives the same counts. Since 2015 it finds banned right-turn rows at 25 slip-lane relations (576 rows) and 77 divided-road relations (2,246 rows). With its priority order (notes, then time rules, then slip lanes, then divided roads) it finds 19 and 46 relations, and 448 and 1,588 rows.
 
 ## Zero-count diagnostic by year
 
@@ -90,7 +125,9 @@ What it shows:
 
 ## Comparison run
 
-[`lightgbm_part2a_turn_restrictions.yaml`](../../python/configs/ablation/lightgbm_part2a_turn_restrictions.yaml) is the part 2a base plus `turn_banned`, with the base's learning rate (0.1), round cap (8,000) and early stopping. Validation only, median quantile (`--q50-only`), 2026-12-09, MLflow run 99396436, best iteration 3,344 (base 1,552). MAE is in vehicles per hour; GEH < 5 is the share of rows with a GEH statistic under 5.
+**This result is for the earlier feature set, `turn_banned` alone.** The config now also lists `right_on_red_banned`, `turn_banned_via_slip_lane` and `turn_banned_at_divided_road`, and hasn't been rerun with them: the rerun waits on Henry's open decision on this feature.
+
+[`lightgbm_part2a_turn_restrictions.yaml`](../../python/configs/ablation/lightgbm_part2a_turn_restrictions.yaml) was then the part 2a base plus `turn_banned`, with the base's learning rate (0.1), round cap (8,000) and early stopping. Validation only, median quantile (`--q50-only`), 2026-12-09, MLflow run 99396436, best iteration 3,344 (base 1,552). MAE is in vehicles per hour; GEH < 5 is the share of rows with a GEH statistic under 5.
 
 | Validation rows | n | MAE | Base MAE | Change | GEH < 5 | Base GEH < 5 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -104,6 +141,6 @@ Under #25's single-group rule (lower validation MAE by at least 0.5, and unseen 
 
 - **Dates are accurate to the year**, and restrictions mapped before 2014 can't be dated more finely. Counts before 2014 see every restriction as unknown, unless a layout change dates it.
 - **Restrictions removed before today aren't used**: the feature reads today's map, so a movement banned in 2015 and allowed now is "false" in 2015.
-- **Divided roads and slip lanes** give false bans (above). A rule to drop them, such as ignoring relations with a `*_link` or `service` way, wasn't added: it would be chosen from the counts it then explains, and Henry decides.
+- **Divided roads and slip lanes** give false bans (above). They stay in `turn_banned`; `turn_banned_via_slip_lane` and `turn_banned_at_divided_road` mark them so the model can tell them apart. The divided-road test is a geometric guess (40 m, same names, several via nodes), never checked on the ground, so it misses some divided roads and may flag some that aren't.
 - **A ban covers an hour if it covers any part of it**, so a 07:30 to 09:30 ban marks 07:00, 08:00 and 09:00 as banned. Holidays aren't exempted.
 - **`turn_banned` and unknown values:** a null means "today's map restricts this movement, but not yet known". The model can learn that null at an older count still points to a restriction today.

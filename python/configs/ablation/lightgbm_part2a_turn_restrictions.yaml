@@ -3,6 +3,14 @@
 # OpenStreetMap turn restrictions ban the movement in the count's hour, null
 # before the restriction is known (its January 1 snapshot, or an earlier
 # recorded layout change). Same learning rate and round cap as the base.
+# Since 2026-12-09 it also has right_on_red_banned (a "no right turn on red"
+# rule covers the right turn), turn_banned_via_slip_lane and
+# turn_banned_at_divided_road (the ban's relation uses a slip lane or ramp, or
+# is at a divided road), dated like turn_banned.
+#
+# NOT YET RERUN with those three columns: the result below is for the earlier
+# feature set, turn_banned alone. The rerun waits on Henry's open decision on
+# this feature.
 #
 # Validation q50 (--q50-only, 2026-12-09, MLflow run 99396436), MAE in
 # vehicles per hour / share of rows with GEH < 5, best iteration 3344:
@@ -40,6 +48,9 @@ features:
   - last_volume
   - years_since_last_volume
   - turn_banned
+  - right_on_red_banned
+  - turn_banned_via_slip_lane
+  - turn_banned_at_divided_road
 hyperparameters:
   learning_rate: 0.1
   num_leaves: 63

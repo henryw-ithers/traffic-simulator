@@ -1,19 +1,26 @@
 """Turn restrictions for the Volume Model's examples (issue #30, group 2 of #25).
 
 ``restriction_tables`` turns today's OpenStreetMap turn-restriction relations
-(``staged/osm_turn_restrictions``) into two temp tables:
+(``staged/osm_turn_restrictions``) into three temp tables:
 
 - ``restricted_movements``: per relation joined to a Centreline intersection,
   the TMC approach it starts from and each movement it bans, with its rule
-  (null for an all-day ban) and ``known_from``, the date from which it is known;
+  (null for an all-day ban), ``known_from``, the date from which it is known,
+  and ``via_slip_lane``, whether its ``from`` or ``to`` way is a slip lane or
+  ramp (``highway`` ``*_link``, ``service`` or ``motorway``), and
+  ``at_divided_road``, a heuristic for a divided road (see ``DIVIDED_ROAD_M``);
+- ``on_red_movements``: the same for "no right turn on red" rules
+  (``restriction=no_right_turn_on_red`` or ``restriction:on_red=no_right_turn``),
+  whose movement is the right turn;
 - ``restriction_hours``: per rule, the month, ISO day of week and hour it
   covers. ``applies`` is null where the rule couldn't be read.
 
 The approach is the compass side of the intersection the ``from`` way leaves
 the via node on (its bearing over the first ``LOOK_AHEAD_M``). The movements come
 from the restriction's type: ``no_left_turn`` bans the left turn, and
-``only_right_turn`` bans the left turn and straight on. U-turns and
-``no_right_turn_on_red`` aren't TMC movements, so they're left out.
+``only_right_turn`` bans the left turn and straight on. U-turns aren't TMC
+movements, so they're left out. An on-red rule doesn't ban the right turn, so
+it goes in its own table and flag, ``right_on_red_banned``.
 
 A relation's dates: today's rule was mapped no later than ``tags_since`` in
 ``staged/osm_first_seen``, the January 1 snapshot from which its restriction
@@ -49,9 +56,37 @@ BANNED = {
 }
 """The TMC movements each OpenStreetMap restriction type bans."""
 
+ON_RED = {"no_right_turn": ("right",)}
+"""The movement an on-red rule covers, by its ``restriction:on_red`` value."""
+
+ON_RED_VALUE = """coalesce(tags['restriction:on_red'],
+    tags['restriction:on_red:conditional'],
+    CASE WHEN starts_with(coalesce(restriction, tags['restriction:conditional']),
+        'no_right_turn_on_red')
+    THEN replace(coalesce(restriction, tags['restriction:conditional']),
+        'no_right_turn_on_red', 'no_right_turn') END)"""
+"""A relation's on-red rule, spelled as ``restriction:on_red`` would have it."""
+
+PLAIN_VALUE = "coalesce(restriction, tags['restriction:conditional'])"
+"""A relation's restriction. A plain one is all day, whatever a conditional
+one adds."""
+
 VIA_END_M = 1.0
 """How near an end of the ``from`` way the via node must be. A way running
 through the via has two directions, so its approach is unknown."""
+
+DIVIDED_ROAD_M = 40.0
+"""A relation is at a divided road if its ``from`` and ``to`` ways have the same
+name, or a one-way of either has a same-named one-way, not a slip lane, within
+this distance of the via node but more than ``SAME_WAY_M`` from it (a second
+carriageway), or its Centreline intersection has relations at more than one
+via node."""
+# shortcut: 40 m is a geometric guess never checked on the ground; check it
+# against signs or the City's road data if the divided-road flag matters.
+
+SAME_WAY_M = 3.0
+"""A way this near the via node passes through it, so isn't a second
+carriageway."""
 
 DAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -124,7 +159,8 @@ def restriction_hours(rules: list[str]) -> pd.DataFrame:
 def restriction_tables(
     con: duckdb.DuckDBPyConnection, staged_dir: Path, events: list[LayoutEvent]
 ) -> None:
-    """Create the ``restricted_movements`` and ``restriction_hours`` temp tables."""
+    """Create the ``restricted_movements``, ``on_red_movements`` and
+    ``restriction_hours`` temp tables."""
     load_layout_events(con, staged_dir, events)
     first_seen = staged_dir / "osm_first_seen.parquet"
     history = (
@@ -133,27 +169,27 @@ def restriction_tables(
         if first_seen.is_file()
         else "SELECT NULL::BIGINT AS osm_id, NULL::DATE AS tags_since"
     )
-    banned = ", ".join(
-        f"{sql_string(kind)}: {list(movements)}" for kind, movements in BANNED.items()
-    )
-    con.execute("""
-        CREATE OR REPLACE TEMP TABLE restricted_movements (osm_relation_id BIGINT,
-            centreline_intersection_id BIGINT, approach VARCHAR, movement VARCHAR,
-            rule VARCHAR, known_from DATE)
-        """)
+    for table in ("restricted_movements", "on_red_movements"):
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE {table} (osm_relation_id BIGINT,
+                centreline_intersection_id BIGINT, approach VARCHAR,
+                movement VARCHAR, rule VARCHAR, known_from DATE,
+                via_slip_lane BOOLEAN, at_divided_road BOOLEAN)
+            """)
     restrictions = staged_dir / "osm_turn_restrictions.parquet"
     [(found,)] = con.execute(
         f"SELECT count(*) FROM read_parquet({sql_string(restrictions)})"
     ).fetchall()
     # An empty table's geometry reads back untyped, so there's nothing to locate.
     if found:
-        locate_restrictions(con, staged_dir, history, banned)
-    rules = [
-        rule
-        for (rule,) in con.execute(
-            "SELECT DISTINCT rule FROM restricted_movements WHERE rule IS NOT NULL"
-        ).fetchall()
-    ]
+        locate_restrictions(
+            con, staged_dir, history, BANNED, PLAIN_VALUE, "restricted_movements"
+        )
+        locate_restrictions(
+            con, staged_dir, history, ON_RED, ON_RED_VALUE, "on_red_movements"
+        )
+    rules = [rule for (rule,) in con.execute("""SELECT rule FROM restricted_movements
+            UNION SELECT rule FROM on_red_movements""").fetchall() if rule is not None]
     hours = restriction_hours(rules)  # noqa: F841 (read by DuckDB)
     con.execute("""CREATE OR REPLACE TEMP TABLE restriction_hours AS
         SELECT rule::VARCHAR AS rule, month::INTEGER AS month,
@@ -163,17 +199,26 @@ def restriction_tables(
 
 
 def locate_restrictions(
-    con: duckdb.DuckDBPyConnection, staged_dir: Path, history: str, banned: str
+    con: duckdb.DuckDBPyConnection,
+    staged_dir: Path,
+    history: str,
+    kinds: dict[str, tuple[str, ...]],
+    value: str,
+    table: str,
 ) -> None:
+    """Insert into ``table`` the movements each relation's ``value`` (a SQL
+    expression, ``kind @ rule``) covers by ``kinds``."""
+    ways = f"read_parquet({sql_string(staged_dir / 'osm_ways.parquet')})"
+    restrictions = staged_dir / "osm_turn_restrictions.parquet"
+    covered = ", ".join(
+        f"{sql_string(kind)}: {list(movements)}" for kind, movements in kinds.items()
+    )
     con.execute(f"""
-        INSERT INTO restricted_movements
+        INSERT INTO {table}
         WITH r AS (
-            -- A plain restriction is all day, whatever a conditional one adds.
             SELECT osm_relation_id, centreline_intersection_id, from_way_id,
-                via_location, osm_timestamp,
-                coalesce(restriction, tags['restriction:conditional']) AS value
-            FROM read_parquet(
-                {sql_string(staged_dir / "osm_turn_restrictions.parquet")})
+                to_way_id, via_location, osm_timestamp, {value} AS value
+            FROM read_parquet({sql_string(restrictions)})
             WHERE centreline_intersection_id IS NOT NULL
         ),
         typed AS (
@@ -183,11 +228,35 @@ def locate_restrictions(
         ),
         located AS (
             SELECT t.*, {projected("w.geometry")} AS line,
-                {projected("t.via_location")} AS via
+                {projected("t.via_location")} AS via,
+                coalesce(list_bool_or([hw LIKE '%\\_link' ESCAPE '\\'
+                    OR hw IN ('service', 'motorway') FOR hw IN [w.highway,
+                    tw.highway]]), false) AS via_slip_lane,
+                w.name AS from_name, w.tags['oneway'] AS from_oneway,
+                tw.name AS to_name, tw.tags['oneway'] AS to_oneway
             FROM typed AS t
-            JOIN read_parquet({sql_string(staged_dir / "osm_ways.parquet")}) AS w
-                ON w.osm_way_id = t.from_way_id
-            WHERE t.kind IN ({", ".join(sql_string(k) for k in BANNED)})
+            JOIN {ways} AS w ON w.osm_way_id = t.from_way_id
+            LEFT JOIN {ways} AS tw ON tw.osm_way_id = t.to_way_id
+            WHERE t.kind IN ({", ".join(sql_string(k) for k in kinds)})
+        ),
+        -- A same-named one-way carriageway near the via node, not through it.
+        second_carriageway AS (
+            SELECT DISTINCT l.osm_relation_id
+            FROM located AS l
+            JOIN {ways} AS o
+                ON ((o.name = l.from_name AND l.from_oneway = 'yes')
+                    OR (o.name = l.to_name AND l.to_oneway = 'yes'))
+                AND o.tags['oneway'] = 'yes'
+                AND o.osm_way_id NOT IN (l.from_way_id, l.to_way_id)
+                AND o.highway NOT LIKE '%\\_link' ESCAPE '\\'
+                AND ST_DWithin({projected("o.geometry")}, l.via, {DIVIDED_ROAD_M})
+                AND ST_Distance({projected("o.geometry")}, l.via) > {SAME_WAY_M}
+        ),
+        several_vias AS (
+            SELECT centreline_intersection_id
+            FROM read_parquet({sql_string(restrictions)})
+            WHERE centreline_intersection_id IS NOT NULL
+            GROUP BY 1 HAVING count(DISTINCT via_node_id) > 1
         ),
         measured AS (
             SELECT *, ST_Length(line) AS length_m,
@@ -206,46 +275,56 @@ def locate_restrictions(
         ),
         dated AS (
             SELECT b.*, CAST(coalesce(h.tags_since, b.osm_timestamp) AS DATE)
-                AS mapped_by
+                AS mapped_by,
+                coalesce(b.from_name = b.to_name, false)
+                OR b.osm_relation_id IN (SELECT * FROM second_carriageway)
+                OR b.centreline_intersection_id IN (SELECT * FROM several_vias)
+                AS at_divided_road
             FROM bearing AS b
             LEFT JOIN ({history}) AS h ON h.osm_id = b.osm_relation_id
         )
         SELECT d.osm_relation_id, d.centreline_intersection_id,
             'NESW'[CAST(round(d.from_bearing / 90) AS INTEGER) % 4 + 1] AS approach,
-            unnest(MAP {{{banned}}}[d.kind]) AS movement,
+            unnest(MAP {{{covered}}}[d.kind]) AS movement,
             d.rule,
-            coalesce(max(e.start_date), d.mapped_by) AS known_from
+            coalesce(max(e.start_date), d.mapped_by) AS known_from,
+            d.via_slip_lane, d.at_divided_road
         FROM dated AS d
         LEFT JOIN layout_events AS e
             ON e.centreline_intersection_id = d.centreline_intersection_id
             AND e.kind = 'layout_change' AND e.start_date <= d.mapped_by
         GROUP BY d.osm_relation_id, d.centreline_intersection_id, d.from_bearing,
-            d.kind, d.rule, d.mapped_by
+            d.kind, d.rule, d.mapped_by, d.via_slip_lane, d.at_divided_road
         """)
 
 
-TURN_BANNED = """
-    -- Per example row: banned (true) if a restriction known before the count
+def flag_ctes(name: str, table: str, flag: str, source: str) -> str:
+    """CTEs ``name`` and ``name_dated`` giving ``flag`` per example row from
+    ``table``, with the deciding relation as ``source_id`` and its
+    ``source_known_from``, ``source_via_slip_lane`` and
+    ``source_at_divided_road``."""
+    return f"""
+    -- Per example row: true if a rule in {table} known before the count
     -- covers its hour; unknown (null) if one isn't yet known, or its rule can't
-    -- be read; otherwise allowed (false). The deciding relation and its date
-    -- are kept for the leak audit.
-    turn AS (
+    -- be read; otherwise false. The deciding relation and its date are kept
+    -- for the leak audit.
+    {name} AS (
         SELECT k.centreline_intersection_id, k.count_date, k.hour_start,
             k.approach, k.movement,
             CASE WHEN bool_or(m.known_from < k.count_date
                     AND coalesce(rh.applies, m.rule IS NULL)) THEN true
                 WHEN bool_or(NOT m.known_from < k.count_date
                     OR (m.rule IS NOT NULL AND rh.applies IS NULL)) THEN NULL
-                ELSE false END AS turn_banned,
+                ELSE false END AS {flag},
             arg_max(m.osm_relation_id, CASE
                 WHEN m.known_from < k.count_date
                     AND coalesce(rh.applies, m.rule IS NULL) THEN 2
                 WHEN NOT m.known_from < k.count_date
                     OR (m.rule IS NOT NULL AND rh.applies IS NULL) THEN 1
-                ELSE 0 END) AS turn_restriction_id
+                ELSE 0 END) AS {source}_id
         FROM (SELECT DISTINCT centreline_intersection_id, count_date, hour_start,
                 approach, movement FROM usable) AS k
-        JOIN restricted_movements AS m
+        JOIN {table} AS m
             ON m.centreline_intersection_id = k.centreline_intersection_id
             AND m.approach = k.approach AND m.movement = k.movement
         LEFT JOIN restriction_hours AS rh
@@ -254,12 +333,22 @@ TURN_BANNED = """
             AND rh.hour = hour(k.hour_start)
         GROUP BY ALL
     ),
-    turn_dated AS (
-        SELECT t.*, m.known_from AS turn_restriction_known_from
-        FROM turn AS t
-        JOIN restricted_movements AS m
-            ON m.osm_relation_id = t.turn_restriction_id
+    {name}_dated AS (
+        SELECT t.*, m.known_from AS {source}_known_from,
+            m.via_slip_lane AS {source}_via_slip_lane,
+            m.at_divided_road AS {source}_at_divided_road
+        FROM {name} AS t
+        JOIN {table} AS m
+            ON m.osm_relation_id = t.{source}_id
             AND m.centreline_intersection_id = t.centreline_intersection_id
             AND m.approach = t.approach AND m.movement = t.movement
     )"""
+
+
+TURN_BANNED = flag_ctes(
+    "turn", "restricted_movements", "turn_banned", "turn_restriction"
+)
+RIGHT_ON_RED = flag_ctes(
+    "on_red", "on_red_movements", "right_on_red_banned", "right_on_red_restriction"
+)
 """The examples' turn-restriction CTEs, over ``usable`` and the temp tables."""
