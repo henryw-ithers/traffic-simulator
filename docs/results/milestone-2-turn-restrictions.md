@@ -125,9 +125,9 @@ What it shows:
 
 ## Comparison run
 
-**This result is for the earlier feature set, `turn_banned` alone.** The config now also lists `right_on_red_banned`, `turn_banned_via_slip_lane` and `turn_banned_at_divided_road`, and hasn't been rerun with them: the rerun waits on Henry's open decision on this feature.
+Two runs: `turn_banned` alone first, then with the three explanatory columns. Henry chose the divided-road test with all three conditions (same names, a same-named one-way within 40 m, several via nodes; 2026-12-09).
 
-[`lightgbm_part2a_turn_restrictions.yaml`](../../python/configs/ablation/lightgbm_part2a_turn_restrictions.yaml) was then the part 2a base plus `turn_banned`, with the base's learning rate (0.1), round cap (8,000) and early stopping. Validation only, median quantile (`--q50-only`), 2026-12-09, MLflow run 99396436, best iteration 3,344 (base 1,552). MAE is in vehicles per hour; GEH < 5 is the share of rows with a GEH statistic under 5.
+**First run, `turn_banned` alone.** [`lightgbm_part2a_turn_restrictions.yaml`](../../python/configs/ablation/lightgbm_part2a_turn_restrictions.yaml) was then the part 2a base plus `turn_banned`, with the base's learning rate (0.1), round cap (8,000) and early stopping. Validation only, median quantile (`--q50-only`), 2026-12-09, MLflow run 99396436, best iteration 3,344 (base 1,552). MAE is in vehicles per hour; GEH < 5 is the share of rows with a GEH statistic under 5.
 
 | Validation rows | n | MAE | Base MAE | Change | GEH < 5 | Base GEH < 5 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -136,6 +136,18 @@ What it shows:
 | 2024 rows, other intersections | 165,108 | 44.41 | 45.17 | −0.76 | 0.760 | 0.766 |
 
 Under #25's single-group rule (lower validation MAE by at least 0.5, and unseen intersections no more than 0.5 worse) the group is kept. Run-to-run noise on validation MAE is about 0.6 vehicles an hour, so the 1.09 gain is less than twice the noise: probably real, but modest. The share of rows with GEH under 5 barely moves. The drop-one runs from the all-groups model (#25) are the better test of whether it adds anything beside the one-way and lane groups.
+
+**Second run, with the three columns.** The same config plus `right_on_red_banned`, `turn_banned_via_slip_lane` and `turn_banned_at_divided_road`, otherwise unchanged. Validation only, `--q50-only`, 2026-12-09, MLflow run 8b9a7d50, best iteration 4,748.
+
+| Validation rows | n | MAE | `turn_banned` alone | Change | Base MAE | GEH < 5 |
+|---|---:|---:|---:|---:|---:|---:|
+| Overall | 375,084 | 55.78 | 55.71 | +0.07 | 56.80 | 0.671 |
+| Unseen intersections | 209,976 | 65.08 | 64.59 | +0.49 | 65.94 | 0.600 |
+| 2024 rows, other intersections | 165,108 | 43.96 | 44.41 | −0.45 | 45.17 | 0.761 |
+
+The three columns don't improve validation: overall MAE moves by 0.07, well inside the noise of about 0.6. The two halves move in opposite directions by about 0.5 each, also inside the noise. Against the base, the group with the columns still lowers overall MAE by 1.02 and unseen intersections by 0.86, so it still passes #25's single-group rule.
+
+Permutation importance (how much validation MAE rises when one column's values are shuffled) agrees. The three columns score −0.21 to −0.22, the same as `layout_history_known` (−0.20). About −0.2 is this run's zero point, not a real effect. scikit-learn's `permutation_importance` scores the unshuffled model on all 375,084 validation rows but each shuffle on a 100,000-row sample (`max_samples`), so every column is offset by the gap between those two MAEs. A column the model doesn't use lands on the offset. The three columns add nothing measurable above it. The same offset is in every importance table this code writes (found 2026-12-10, not yet fixed). `turn_banned` scores 0.01, about 0.2 above that floor. The likely reason: the columns are true on few rows (100, 1,876 and 7,331 of 2.69 million), and `movement`, `approach` and the neighbour volumes already carry most of what they say.
 
 ## Known limits
 

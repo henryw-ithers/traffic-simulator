@@ -8,11 +8,14 @@
 # turn_banned_at_divided_road (the ban's relation uses a slip lane or ramp, or
 # is at a divided road), dated like turn_banned.
 #
-# NOT YET RERUN with those three columns: the result below is for the earlier
-# feature set, turn_banned alone. The rerun waits on Henry's open decision on
-# this feature.
+# Validation q50 with the three columns (--q50-only, 2026-12-09, MLflow run
+# 8b9a7d50, best iteration 4748), MAE / GEH < 5 share:
+#   overall                          55.78 / 0.671  (turn_banned alone 55.71)
+#   unseen intersections             65.08 / 0.600  (turn_banned alone 64.59)
+#   2024 rows, other intersections   43.96 / 0.761  (turn_banned alone 44.41)
+# The three columns change nothing beyond noise (about 0.6).
 #
-# Validation q50 (--q50-only, 2026-12-09, MLflow run 99396436), MAE in
+# Earlier, turn_banned alone: validation q50 (--q50-only, 2026-12-09, MLflow run 99396436), MAE in
 # vehicles per hour / share of rows with GEH < 5, best iteration 3344:
 #   overall                          55.71 / 0.670  (n 375,084)  base 56.80 / 0.671
 #   unseen intersections             64.59 / 0.599  (n 209,976)  base 65.94 / 0.597
