@@ -5,8 +5,9 @@ with issue #33's area trends.
     ``last_volume``, ``area_trend`` or ``recent_area_trend`` comes from a count
     dated on or after the example's date.
     No ``next_signal_km`` comes from a signal activated on or after it (#34),
-    and no ``turn_banned`` (#30) from a turn restriction known only on or
-    after it.
+    no ``turn_banned`` (#30) from a turn restriction known only on or
+    after it, and no turn graph feature (#32) from a graph with a restriction
+    known only on or after it.
 (b) None comes from a location test intersection, and no neighbour from a
     validation or Confirmation Set intersection (except a validation one in
     the refit's), nor any area trend neighbour; ``area_trend`` and
@@ -85,6 +86,10 @@ def main(examples: Path, config_path: Path) -> int:
             AND NOT turn_restriction_known_from < count_date""",
         "(a) banned turn without a source restriction": """
             turn_banned AND turn_restriction_id IS NULL""",
+        # Issue #32: the turn graph holds only restrictions known before.
+        "(a) turn graph with a restriction known on or after the example date": """
+            turn_graph_known_from IS NOT NULL
+            AND NOT turn_graph_known_from < count_date""",
         "(a) next signal activated on or after the example date": """
             next_signal_km IS NOT NULL
             AND NOT next_signal_activated < count_date""",

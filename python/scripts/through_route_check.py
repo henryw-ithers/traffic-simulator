@@ -13,27 +13,43 @@ one whose continuation is in question), and
 segment's two ends), among Study Area segments of the corridor's most
 common road class.
 
+Issue #32 adds the turn graph (``turn_graph``, today's restrictions): the
+corridor's movement is the turn from its first street onto its second at the
+junction that leads on to its third street if it has one, else the
+straightest. ``onward_km`` is that movement's ``onward_route_km``, and
+``onward_pct``, ``movement_pct`` and ``movement_time_pct`` the percentiles of
+it and of its movement betweenness by distance and by travel time among
+Study Area turns from roads of the same class.
+
 Run from ``python/`` after ``traffic-sim build``:
 ``uv run python scripts/through_route_check.py``.
 """
 
+from collections import defaultdict
 from pathlib import Path
 
 import pandas as pd
 
+from traffic_sim import pipeline
 from traffic_sim.examples import CONTINUATIONS_FILE, TABLES
+from traffic_sim.layout_history import load_layout_history
 from traffic_sim.marts import projected
 from traffic_sim.network_features import (
     NETWORK_CODES,
+    _deflection,
     load_continuations,
+    pair_ends,
     segment_ends,
     strokes,
     through_routes,
 )
 from traffic_sim.pipeline import connect
+from traffic_sim.turn_graph import TurnGraph, segment_speeds
+from traffic_sim.turn_restrictions import restriction_tables
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 RADIUS_M = 1500.0
+BETWEEN_KM = 0.2
 HIGH = [
     ["Dovercourt Rd", "Oakwood Ave"],
     ["Jameson Ave", "Lansdowne Ave"],
@@ -86,6 +102,89 @@ def main() -> None:
     ) / 2
     study = seg[seg.in_study_area]
 
+    t = {name: f"read_parquet('{DATA_DIR / path}')" for name, path in TABLES.items()}
+    speeds = segment_speeds(con, t)
+    kmh = dict(zip(speeds.segment, speeds.speed_kmh, strict=True))
+    graph = TurnGraph(ends, pair_ends(ends, known)[0], kmh)
+    restriction_tables(
+        con, DATA_DIR / "staged", load_layout_history(pipeline.LAYOUT_HISTORY_FILE)
+    )
+    banned = set(con.execute("""SELECT centreline_intersection_id, approach, movement
+        FROM restricted_movements WHERE rule IS NULL""").fetchall())
+    allowed = graph.allowed(banned)
+    open_turns = set(allowed)
+    onward = graph.onward_km(allowed)
+    successor = graph.successors(allowed)
+    by_km = graph.betweenness(allowed, graph.km)
+    by_time = graph.betweenness(allowed, graph.hours)
+    in_study = dict(con.execute(f"""SELECT centreline_intersection_id, in_study_area
+            FROM {t["intersections"]}""").fetchall())
+    road_class = dict(zip(seg.segment, seg.road_class, strict=True))
+    name = dict(zip(ends.segment, ends.street_name, strict=True))
+    turns = pd.DataFrame(
+        [
+            (k, i, j, node, road_class.get(graph.nodes[i][0]), onward[j],
+             by_km.get(k, 0.0), by_time.get(k, 0.0))
+            for k, (i, j, node, _, movement) in enumerate(graph.turns)
+            if movement and k in open_turns and in_study.get(node)
+        ],
+        columns=["turn", "i", "j", "node", "road_class", "onward_km", "km", "time"],
+    )  # fmt: skip
+
+    def reaches(j: int, street: str) -> bool:
+        seen = set()
+        while j is not None and j not in seen:
+            if name[graph.nodes[j][0]] == street:
+                return True
+            seen.add(j)
+            j = successor.get(j)
+        return False
+
+    turns_from = defaultdict(list)
+    for k, (i, j, *_) in enumerate(graph.turns):
+        if k in open_turns:
+            turns_from[i].append((k, j))
+
+    def movement(names: list[str]) -> tuple[int, int] | None:
+        """The corridor's turn from its first street towards its second and the
+        directed segment of the second it carries on along: a direct turn, or
+        the road's own continuation across a jog or a piece of under
+        ``BETWEEN_KM`` between them (Dovercourt Rd jogs into Oakwood Ave)."""
+        options = []
+        for i, (segment, *_) in enumerate(graph.nodes):
+            if name[segment] != names[0]:
+                continue
+            for k, j in turns_from[i]:
+                if name[graph.nodes[j][0]] == names[1]:
+                    options.append((k, j))
+            j, between = successor.get(i), 0.0
+            while j is not None and name[graph.nodes[j][0]] != names[1]:
+                between += graph.km[j]
+                j = successor.get(j) if between < BETWEEN_KM else None
+            if j is not None:
+                first = next(
+                    (k for k, x in turns_from[i]
+                     if x == successor[i] or graph.nodes[x][2] == graph.nodes[j][1]),
+                    None,
+                )  # fmt: skip
+                if first is not None:
+                    options.append((first, j))
+        if not options:
+            return None
+
+        def rank(option: tuple[int, int]) -> tuple[bool, float]:
+            k, j = option
+            i, x, node, *_ = graph.turns[k]
+            onto = (graph.nodes[x][0], node)
+            return (
+                not (len(names) > 2 and reaches(j, names[2])),
+                _deflection(
+                    graph.bearing[(graph.nodes[i][0], node)], graph.bearing[onto]
+                ),
+            )
+
+        return min(options, key=rank)
+
     rows = []
     for names, expect in CORRIDORS:
         on = [seg[seg.street_name == n] for n in names]
@@ -113,6 +212,17 @@ def main() -> None:
                 "betweenness_pct": round((same.betweenness < betweenness).mean() * 100),
             }
         )
+        turn = movement(names)
+        alike = turns[turns.road_class == road_class]
+        if turn is not None:
+            k, j = turn
+            km, time = by_km.get(k, 0.0), by_time.get(k, 0.0)
+            rows[-1] |= {
+                "onward_km": round(onward[j], 1),
+                "onward_pct": round((alike.onward_km < onward[j]).mean() * 100),
+                "movement_pct": round((alike.km < km).mean() * 100),
+                "movement_time_pct": round((alike.time < time).mean() * 100),
+            }
     print(pd.DataFrame(rows).to_string(index=False))
 
 

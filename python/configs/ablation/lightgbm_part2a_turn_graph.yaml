@@ -1,0 +1,75 @@
+# Model Config (ADR-0015): part 2a group 4, the turn graph (issue #32). The
+# part 2a base (lightgbm_part2a_base.yaml) plus onward_route_km (the length of
+# the road the movement continues onto, in its direction of travel) and
+# movement betweenness by distance and by travel time on the turn graph of
+# today's one-ways and the turn restrictions known before the count. Same
+# learning rate and round cap as the base.
+#
+# Validation q50 (--q50-only, 2026-12-09, MLflow run 50b65c08), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 4273:
+#   overall                          48.46 / 0.727  (n 375,084)  base 56.80 / 0.671
+#   unseen intersections             57.88 / 0.663  (n 209,976)  base 65.94 / 0.597
+#   2024 rows, other intersections   36.49 / 0.808  (n 165,108)  base 45.17 / 0.766
+# Alone it lowers validation MAE by 8.34 and unseen intersections by 8.06:
+# kept under #25's single-group rule (at least 0.5, and unseen not 0.5 worse).
+# Run-to-run noise is about 0.6, so the gain is well beyond it.
+name: lightgbm_part2a_turn_graph
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+  - onward_route_km
+  - movement_betweenness
+  - movement_betweenness_time
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 8000
+early_stopping_rounds: 100
+seed: 20261204
+split: ../../src/traffic_sim/reference/split.yaml
+# the examples part 1 used (2026-12-04 downloads); train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+  # Turn restrictions (dated by the snapshots) and maxspeed for the turn graph.
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

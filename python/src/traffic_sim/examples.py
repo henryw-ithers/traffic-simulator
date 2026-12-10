@@ -31,6 +31,9 @@ never seen.
 
 Issue #30's ``turn_banned`` comes from today's OpenStreetMap turn restrictions,
 each unknown before the date it is known from (see ``turn_restrictions``).
+
+Issue #32's turn graph features use the graph of the restrictions known before
+the count date (see ``turn_graph``).
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from traffic_sim.network_features import (
     expressway_access,
     load_continuations,
     one_way_legs,
+    pair_ends,
     road_neighbours,
     segment_ends,
     street_neighbours,
@@ -56,6 +60,7 @@ from traffic_sim.pipeline import REFERENCE_DIR, connect
 from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
+from traffic_sim.turn_graph import TurnGraph, segment_speeds, turn_graph_features
 from traffic_sim.turn_restrictions import TURN_BANNED, restriction_tables
 
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
@@ -281,6 +286,19 @@ def examples(
                 FROM {t["hourly"]} WHERE centreline_intersection_id IS NOT NULL"""
             ).fetchall()
         }
+        speeds = segment_speeds(con, t)
+        graph = TurnGraph(
+            ends,
+            pair_ends(ends, known)[0],
+            dict(zip(speeds.segment, speeds.speed_kmh, strict=True)),
+        )
+        bans = con.sql(
+            """SELECT DISTINCT centreline_intersection_id, approach, movement,
+                known_from FROM restricted_movements WHERE rule IS NULL"""
+        ).df()
+        turns = turn_graph_features(  # noqa: F841
+            graph, ends, bans, counted, date(last or 1, 12, 31)
+        )
         # Selection's neighbours skip validation intersections too, so
         # validation rehearses the location test; the refit_ neighbours and the
         # lag don't, since the refit for the test sets learns from validation's
@@ -625,6 +643,8 @@ def examples(
                     CASE WHEN tb.count_date IS NULL THEN false
                         ELSE tb.turn_banned END AS turn_banned,
                     tb.turn_restriction_id, tb.turn_restriction_known_from,
+                    tg.onward_route_km, tg.movement_betweenness,
+                    tg.movement_betweenness_time, tg.turn_graph_known_from,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -687,6 +707,11 @@ def examples(
                     AND tb.count_date = h.count_date
                     AND tb.hour_start = h.hour_start
                     AND tb.approach = h.approach AND tb.movement = h.movement
+                -- The graph of the restrictions known before the count date.
+                LEFT JOIN turns AS tg
+                    ON tg.centreline_intersection_id = h.centreline_intersection_id
+                    AND tg.approach = h.approach AND tg.movement = h.movement
+                    AND h.count_date > tg.after AND h.count_date <= tg.until
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
