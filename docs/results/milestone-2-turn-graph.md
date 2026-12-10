@@ -88,7 +88,7 @@ Every input comes from the Centreline, OpenStreetMap and the restriction dates, 
 ## Known limits
 
 - **Today's one-ways and speeds** for every count year, as part 1's through routes use today's Centreline. Vision Zero lowered many limits from 2019 on, so older counts see today's slower speeds.
-- **Time-limited restrictions stay in the graph**: only all-day bans remove a turn. Peak-hour bans are in `turn_banned`.
+- **Time-limited restrictions stay in the graph**: only all-day bans remove a turn. Peak-hour bans are in `turn_banned`. 816 of the 2,329 OpenStreetMap restrictions are time-limited; they cover 7,446 of the 22,377 banned count rows. Henry kept them out of the graph for now (2026-12-10); separate peak graphs are a test to try if #36 keeps the turn graph group.
 - **Restrictions are dated to the year**, and a mid-year layout-change date is pushed to the next January 1, so a restriction can enter the graph up to a year late. Never early.
 - **No turn penalties**: travel time is only length over speed, so a left turn costs nothing more than straight on.
 - **500 sources per graph.** Part 1's intersection betweenness used 1,000; the turn graph has about 83,000 nodes and 14 graphs, two weightings each, so 500 sources make about 14,000 shortest-route searches at about 0.11 s each in plain Python, roughly 25 minutes; the whole examples build took 30 minutes on 2026-12-09. The same seeded sources are used in every graph, so the graphs differ only by their restrictions. Quiet movements' values are noisy. Henry kept 500 for now (2026-12-10), rather than adding scipy as a direct dependency for more sources; revisit if #36 shows the turn graph features carrying the model.
