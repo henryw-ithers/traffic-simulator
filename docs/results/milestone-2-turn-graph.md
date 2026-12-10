@@ -87,7 +87,7 @@ Every input comes from the Centreline, OpenStreetMap and the restriction dates, 
 
 ## Known limits
 
-- **Today's one-ways and speeds** for every count year, as part 1's through routes use today's Centreline. Vision Zero lowered many limits from 2019 on, so older counts see today's slower speeds.
+- **Today's one-ways and speeds** for every count year, as part 1's through routes use today's Centreline. Vision Zero lowered many limits from 2019 on, so older counts see today's slower speeds. 51% of example rows are before 2014, where no OpenStreetMap snapshot exists; the 2014+ snapshots could date the 10% from 2014 to 2018. Henry kept today's for now (2026-12-10).
 - **Time-limited restrictions stay in the graph**: only all-day bans remove a turn. Peak-hour bans are in `turn_banned`. 816 of the 2,329 OpenStreetMap restrictions are time-limited; they cover 7,446 of the 22,377 banned count rows. Henry kept them out of the graph for now (2026-12-10); separate peak graphs are a test to try if #36 keeps the turn graph group.
 - **Restrictions are dated to the year**, and a mid-year layout-change date is pushed to the next January 1, so a restriction can enter the graph up to a year late. Never early.
 - **No turn penalties**: travel time is only length over speed, so a left turn costs nothing more than straight on.
