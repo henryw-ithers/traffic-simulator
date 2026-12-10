@@ -192,20 +192,41 @@ def quantile_lightgbm(
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
 
+    importance = mae_importance(
+        median_model, x[valid], y[valid.to_numpy()], config.features, config.seed
+    )
+    return importance, best
+
+
+def mae_importance(
+    model,
+    x: pd.DataFrame,
+    y: np.ndarray,
+    features: list[str],
+    seed: int,
+    rows: int = IMPORTANCE_ROWS,
+) -> pd.DataFrame:
+    """Permutation importance: how much MAE rises when one feature is shuffled.
+
+    The unshuffled model and every shuffle are scored on the same seeded sample
+    of ``rows`` rows. (scikit-learn's ``max_samples`` scores the unshuffled
+    model on all rows and the shuffles on a sample, which offsets every value
+    by the gap between the two MAEs; found 2026-12-10.)"""
+    if len(x) > rows:
+        keep = np.sort(np.random.default_rng(seed).choice(len(x), rows, replace=False))
+        x, y = x.iloc[keep], y[keep]
     result = permutation_importance(
-        median_model,
-        x[valid],
-        y[valid],
+        model,
+        x,
+        y,
         scoring=lambda model, xs, ys: -np.mean(np.abs(model.predict(xs) - ys)),
         n_repeats=IMPORTANCE_REPEATS,
-        random_state=config.seed,
-        max_samples=min(int(valid.sum()), IMPORTANCE_ROWS),
+        random_state=seed,
     )
-    importance = pd.DataFrame(
+    return pd.DataFrame(
         {
-            "feature": config.features,
+            "feature": features,
             "mae_increase_mean": result.importances_mean,
             "mae_increase_std": result.importances_std,
         }
     ).sort_values("mae_increase_mean", ascending=False, ignore_index=True)
-    return importance, best

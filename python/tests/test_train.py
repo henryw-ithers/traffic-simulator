@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from traffic_sim.cli import main
 from traffic_sim.model_config import ModelConfig, load_model_config
+from traffic_sim.quantile_lightgbm import mae_importance
 from traffic_sim.raw import BuildError
 from traffic_sim.split import Split
 from traffic_sim.train import train
@@ -485,3 +486,23 @@ def test_no_confirmation_set_row_reaches_any_fit_or_early_stopping(
     pd.testing.assert_frame_equal(
         zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
     )
+
+
+class _UsesOnlyA:
+    """A fitted model stand-in whose predictions read column ``a`` alone."""
+
+    def fit(self, x, y):  # scikit-learn's estimator checks look for it
+        return self
+
+    def predict(self, x: pd.DataFrame) -> np.ndarray:
+        return np.asarray(x["a"], dtype=float)
+
+
+def test_importance_of_an_unused_feature_is_zero_when_rows_are_sampled() -> None:
+    rng = np.random.default_rng(1)
+    x = pd.DataFrame({"a": rng.normal(size=400), "b": rng.normal(size=400)})
+    y = x["a"].to_numpy() + rng.normal(size=400)
+    importance = mae_importance(_UsesOnlyA(), x, y, ["a", "b"], seed=7, rows=50)
+    by_feature = importance.set_index("feature")
+    assert by_feature.loc["b", "mae_increase_mean"] == 0.0
+    assert by_feature.loc["a", "mae_increase_mean"] > 0.0
