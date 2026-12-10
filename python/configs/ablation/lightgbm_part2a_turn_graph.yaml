@@ -53,7 +53,7 @@ num_boost_round: 8000
 early_stopping_rounds: 100
 seed: 20261204
 split: ../../src/traffic_sim/reference/split.yaml
-# the examples part 1 used (2026-12-04 downloads); train refuses any others
+# the sources and download dates of the examples; train refuses any others
 provenance:
   - dataset: intersection-file-city-of-toronto
     download_date: 2026-12-04

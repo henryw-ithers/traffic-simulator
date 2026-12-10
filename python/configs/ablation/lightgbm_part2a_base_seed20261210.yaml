@@ -54,7 +54,7 @@ num_boost_round: 8000
 early_stopping_rounds: 100
 seed: 20261210
 split: ../../src/traffic_sim/reference/split.yaml
-# the examples part 1 used (2026-12-04 downloads); train refuses any others
+# the sources and download dates of the examples; train refuses any others
 provenance:
   - dataset: intersection-file-city-of-toronto
     download_date: 2026-12-04
@@ -64,10 +64,15 @@ provenance:
     download_date: 2026-12-04
   - dataset: traffic-volumes-at-intersections-for-all-modes
     download_date: 2026-12-04
-  # Added with #26: examples now read the stations from this GTFS. The base result above was
-  # run before it, on the hand-made station file; the base doesn't use rapid_transit_km.
   - dataset: ttc-routes-and-schedules
     download_date: 2026-12-08
+  # Updated 2026-12-10 to today's examples, so #36 can rerun this config. Any
+  # result recorded above ran on the examples of its day, before some of these
+  # sources were added; this config's features don't read the ones it lacked.
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
 pandemic_weight: 0.5  # pandemic-period training examples count half
 pandemic_end: 2022-12-31
 history_mask_share: 0.25
