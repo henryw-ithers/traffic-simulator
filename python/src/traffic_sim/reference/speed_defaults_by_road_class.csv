@@ -1,7 +1,7 @@
 road_class,speed_kmh,source
-Major Arterial,50,"Assumed for Henry to check: the Highway Traffic Act's 50 km/h default in a built-up area (R.S.O. 1990, c. H.8, s. 128(1)(a)); Vision Zero lowered most of Toronto's 60 km/h arterials to 50, though some outside the core are still 60"
-Minor Arterial,50,"Assumed for Henry to check: the Highway Traffic Act's 50 km/h default in a built-up area (R.S.O. 1990, c. H.8, s. 128(1)(a))"
-Collector,40,"Assumed for Henry to check: many Toronto collectors were posted at 40 km/h under Vision Zero"
-Local,30,"Assumed for Henry to check: Toronto has posted local residential streets at 30 km/h, neighbourhood by neighbourhood, since 2015"
-Other,30,"Assumed for Henry to check: private and other minor roads, as Local"
-Pending,50,"Assumed for Henry to check: road class not yet assigned; the Highway Traffic Act's built-up default"
+Major Arterial,50,"Henry's decision 2026-12-10: the median posted OpenStreetMap maxspeed on Toronto Major Arterials (1,289 segments at 40, 1,062 at 50, 439 at 60); also the Highway Traffic Act's 50 km/h built-up default (R.S.O. 1990, c. H.8, s. 128(1)(a))"
+Minor Arterial,40,"Henry's decision 2026-12-10: the median posted OpenStreetMap maxspeed on Toronto Minor Arterials (1,376 of 1,838 tagged segments at 40)"
+Collector,40,"Henry's decision 2026-12-10: the median posted OpenStreetMap maxspeed on Toronto Collectors (1,196 at 40, 992 at 30)"
+Local,30,"Henry's decision 2026-12-10: the median posted OpenStreetMap maxspeed on Toronto Local roads; Toronto has posted residential streets at 30 km/h since 2015"
+Other,30,"Henry's decision 2026-12-10: private and other minor roads, as Local"
+Pending,40,"Henry's decision 2026-12-10: the median posted OpenStreetMap maxspeed on segments with road class not yet assigned (90 of 159 tagged at 40)"

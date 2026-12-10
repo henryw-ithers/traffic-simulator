@@ -10,7 +10,7 @@ Part 1's through-route features describe an intersection, the same in every dire
 
 - **`onward_route_km`**: how far the road the movement turns onto carries on, in the direction of travel. From the exit leg it follows the same "straightest on" pairing as part 1's strokes (continuations file included), as long as that turn is allowed; where it isn't, or the road end has no partner, it takes the straightest allowed turn within 60 degrees (so westbound Dupont St carries on into Dundas St W). It stops where no such turn is left. Null where the exit leg is one-way towards the intersection.
 - **`movement_betweenness`**: the share of shortest routes, by distance, between directed segments that make this movement's turn. Estimated from 500 seeded source segments. 0 for a turn the graph doesn't have (banned, or the wrong way along a one-way).
-- **`movement_betweenness_time`**: the same by travel time, each segment's length over its speed. The speed is OpenStreetMap's `maxspeed` on the matched road where it is tagged, else a default by road class from [`speed_defaults_by_road_class.csv`](../../python/src/traffic_sim/reference/speed_defaults_by_road_class.csv) (all assumed, for Henry to check: Major and Minor Arterial 50 km/h, Collector 40, Local and Other 30, Pending 50).
+- **`movement_betweenness_time`**: the same by travel time, each segment's length over its speed. The speed is OpenStreetMap's `maxspeed` on the matched road where it is tagged, else a default by road class from [`speed_defaults_by_road_class.csv`](../../python/src/traffic_sim/reference/speed_defaults_by_road_class.csv) (Henry's decision, 2026-12-10: Major Arterial 50 km/h, Minor Arterial, Collector and Pending 40, Local and Other 30, each class's median posted `maxspeed`; Minor Arterial and Pending were 50 in the first run).
 
 The fixture test in `tests/test_turn_graph.py` builds a small Dupont junction: westbound Dupont bearing right onto Dundas gets Dundas's 2 km onward; southbound Dundas turning onto Dupont gets only Dupont's 300 m, though part 1's stroke merges the two streets in both directions.
 
@@ -22,14 +22,16 @@ Turn restrictions are dated as for `turn_banned` ([#30](milestone-2-turn-restric
 
 Share of surface road segments whose speed comes from OpenStreetMap `maxspeed` (the rest use the default). The extract is clipped to the Study Area plus a buffer, so outside it nearly every segment uses the default.
 
-| Road class | Segments | From `maxspeed` | From `maxspeed`, Study Area | Median km/h |
+| Road class | Segments | From `maxspeed` | From `maxspeed`, Study Area | Median posted km/h |
 |---|---:|---:|---:|---:|
 | Local | 24,826 | 35% | 59% | 30 |
 | Collector | 6,355 | 36% | 75% | 40 |
 | Major Arterial | 5,833 | 49% | 76% | 50 |
-| Minor Arterial | 3,547 | 52% | 80% | 50 |
-| Other | 2,099 | 8% | 24% | 30 |
-| Pending | 652 | 24% | 52% | 50 |
+| Minor Arterial | 3,547 | 52% | 80% | 40 |
+| Other | 2,099 | 8% | 24% | 20 |
+| Pending | 652 | 24% | 52% | 40 |
+
+The median is over segments with a posted `maxspeed` only. (The first version of this table took it over all segments, defaults included, which hid that most posted Minor Arterials are 40.) Posted limits are mostly inside the Study Area, and the roads using a default mostly lie outside it, where limits tend to be higher, so the defaults may be slow there. With the defaults, 83% of segments (82% of length) are at 40 km/h or less; among posted segments alone, 87%.
 
 ## Corridor check
 
