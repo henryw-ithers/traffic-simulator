@@ -316,12 +316,15 @@ def flag_ctes(name: str, table: str, flag: str, source: str) -> str:
                 WHEN bool_or(NOT m.known_from < k.count_date
                     OR (m.rule IS NOT NULL AND rh.applies IS NULL)) THEN NULL
                 ELSE false END AS {flag},
-            arg_max(m.osm_relation_id, CASE
+            -- Ties go to the earliest known relation, then the lowest id, so
+            -- every build credits the same one.
+            arg_max(m.osm_relation_id, (CASE
                 WHEN m.known_from < k.count_date
                     AND coalesce(rh.applies, m.rule IS NULL) THEN 2
                 WHEN NOT m.known_from < k.count_date
                     OR (m.rule IS NOT NULL AND rh.applies IS NULL) THEN 1
-                ELSE 0 END) AS {source}_id
+                ELSE 0 END, -epoch(m.known_from), -m.osm_relation_id))
+                AS {source}_id
         FROM (SELECT DISTINCT centreline_intersection_id, count_date, hour_start,
                 approach, movement FROM usable) AS k
         JOIN {table} AS m

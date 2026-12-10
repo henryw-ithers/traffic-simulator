@@ -18,6 +18,7 @@ running north, south, east and west from each via node:
     (westbound turning left). The east leg is one-way "Main St", and way 35,
     the other one-way carriageway of Main St, runs 20 m south of the via node:
     a divided road. In no snapshot.
+  - Relation 29: relation 22 mapped a second time, also in no snapshot.
   - A count on Tuesday 2022-05-03 at 08:00.
 """
 
@@ -82,6 +83,7 @@ RELATIONS = [
     restriction(24, 12, 1, 10, **{"restriction:on_red": "no_right_turn"}),
     restriction(25, 31, 3, 34, restriction="no_right_turn"),
     restriction(26, 32, 3, 31, restriction="no_left_turn"),
+    restriction(29, 30, 3, 31, restriction="no_straight_on"),  # 22 again
 ]  # fmt: skip
 EVENTS = [
     {
@@ -212,3 +214,11 @@ def test_a_ban_at_a_divided_road_is_flagged(rows: dict) -> None:
     # Unnamed two-way legs aren't; an unknown ban leaves it unknown.
     assert rows[(3, 8, "N", "through")]["turn_banned_at_divided_road"] is False
     assert rows[(1, 8, "S", "left")]["turn_banned_at_divided_road"] is None
+
+
+def test_two_restrictions_on_one_movement_credit_the_lower_relation_id(
+    rows: dict,
+) -> None:
+    # Relations 22 and 29 ban the same movement and are known from the same
+    # day: the build must pick the same one every time.
+    assert pick(rows[(3, 8, "N", "through")], *BAN) == (True, 22)
