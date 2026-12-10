@@ -29,8 +29,9 @@ neighbours, within ``NEIGHBOUR_MAX_KM``) to the nearest signal activated before
 D. The signals file lists only today's signals, so one removed before 2026 is
 never seen.
 
-Issue #30's ``turn_banned`` comes from today's OpenStreetMap turn restrictions,
-each unknown before the date it is known from (see ``turn_restrictions``).
+Issue #30's ``turn_banned``, its slip lane and divided road flags and
+``right_on_red_banned`` come from today's OpenStreetMap turn restrictions, each
+unknown before the date it is known from (see ``turn_restrictions``).
 
 Issue #32's turn graph features use the graph of the restrictions known before
 the count date (see ``turn_graph``).
@@ -61,7 +62,11 @@ from traffic_sim.raw import BuildError
 from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
 from traffic_sim.turn_graph import TurnGraph, segment_speeds, turn_graph_features
-from traffic_sim.turn_restrictions import TURN_BANNED, restriction_tables
+from traffic_sim.turn_restrictions import (
+    RIGHT_ON_RED,
+    TURN_BANNED,
+    restriction_tables,
+)
 
 CONTINUATIONS_FILE = REFERENCE_DIR / "continuations.yaml"
 """Known through movements the stroke geometry gets wrong."""
@@ -534,6 +539,7 @@ def examples(
                     GROUP BY ALL
                 ),
                 {TURN_BANNED},
+                {RIGHT_ON_RED},
                 defaults AS (
                     SELECT * FROM read_csv({sql_string(LANE_DEFAULTS_FILE)},
                         columns = {{'road_class': 'VARCHAR',
@@ -643,6 +649,21 @@ def examples(
                     CASE WHEN tb.count_date IS NULL THEN false
                         ELSE tb.turn_banned END AS turn_banned,
                     tb.turn_restriction_id, tb.turn_restriction_known_from,
+                    -- The ban's relation leaves or joins a slip lane or ramp.
+                    CASE WHEN tb.count_date IS NULL THEN false
+                        WHEN tb.turn_banned IS NOT NULL THEN tb.turn_banned
+                            AND tb.turn_restriction_via_slip_lane
+                        END AS turn_banned_via_slip_lane,
+                    -- The ban's relation is at a divided road (a heuristic).
+                    CASE WHEN tb.count_date IS NULL THEN false
+                        WHEN tb.turn_banned IS NOT NULL THEN tb.turn_banned
+                            AND tb.turn_restriction_at_divided_road
+                        END AS turn_banned_at_divided_road,
+                    -- No on-red rule names the movement: none applies.
+                    CASE WHEN rr.count_date IS NULL THEN false
+                        ELSE rr.right_on_red_banned END AS right_on_red_banned,
+                    rr.right_on_red_restriction_id,
+                    rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
                     h.layout_history_known,
@@ -707,6 +728,11 @@ def examples(
                     AND tb.count_date = h.count_date
                     AND tb.hour_start = h.hour_start
                     AND tb.approach = h.approach AND tb.movement = h.movement
+                LEFT JOIN on_red_dated AS rr
+                    ON rr.centreline_intersection_id = h.centreline_intersection_id
+                    AND rr.count_date = h.count_date
+                    AND rr.hour_start = h.hour_start
+                    AND rr.approach = h.approach AND rr.movement = h.movement
                 -- The graph of the restrictions known before the count date.
                 LEFT JOIN turns AS tg
                     ON tg.centreline_intersection_id = h.centreline_intersection_id

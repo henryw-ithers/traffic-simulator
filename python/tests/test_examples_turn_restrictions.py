@@ -12,6 +12,12 @@ running north, south, east and west from each via node:
 - Intersection 300 at (-79.33, 43.65), a layout change on 2021-01-01.
   - Relation 22: no straight on from the north leg onto the south leg, in no
     snapshot, so mapped since the 2026-12-07 extract.
+  - Relation 25: no right turn from the south leg onto way 34, a slip lane
+    (``primary_link``) leaving to the north-east, also in no snapshot.
+  - Relation 26: no left turn from the east leg onto the south leg
+    (westbound turning left). The east leg is one-way "Main St", and way 35,
+    the other one-way carriageway of Main St, runs 20 m south of the via node:
+    a divided road. In no snapshot.
   - A count on Tuesday 2022-05-03 at 08:00.
 """
 
@@ -61,11 +67,21 @@ def restriction(rid: int, from_way: int, via: int, to_way: int, **tags: str):
 
 NODES_100, WAYS_100 = crossing(1, -79.37, 10)  # ways 10 N, 11 S, 12 E, 13 W
 NODES_300, WAYS_300 = crossing(3, -79.33, 30)  # ways 30 N, 31 S, 32 E, 33 W
+NODES_300.append((39, -79.33 + ARM, 43.65 + ARM))
+WAYS_300.append((34, [3, 39], {"highway": "primary_link"}))
+MAIN_ST = {"highway": "primary", "name": "Main St", "oneway": "yes"}
+WAYS_300[2] = (32, [3, 32], MAIN_ST)  # the east leg
+NODES_300 += [(41, -79.33 + ARM, 43.6498), (42, -79.33 + 0.0003, 43.6498)]
+WAYS_300.append((35, [41, 42], MAIN_ST))  # 20 m south, not through the via
 RELATIONS = [
     restriction(20, 11, 1, 13, restriction="no_left_turn"),
     restriction(21, 13, 1, 11, **{
         "restriction:conditional": "no_right_turn @ (Mo-Fr 07:00-09:00)"}),
     restriction(22, 30, 3, 31, restriction="no_straight_on"),
+    restriction(23, 10, 1, 13, restriction="no_right_turn_on_red"),
+    restriction(24, 12, 1, 10, **{"restriction:on_red": "no_right_turn"}),
+    restriction(25, 31, 3, 34, restriction="no_right_turn"),
+    restriction(26, 32, 3, 31, restriction="no_left_turn"),
 ]  # fmt: skip
 EVENTS = [
     {
@@ -108,32 +124,52 @@ def rows(tmp_path_factory: pytest.TempPathFactory) -> dict:
     write_timing_fixture(raw_dir)
     write_extract(raw_dir, NODES_100 + NODES_300, WAYS_100 + WAYS_300, RELATIONS)
     nodes, ways = NODES_100 + NODES_300, WAYS_100 + WAYS_300
-    write_snapshot(raw_dir, 2015, nodes, ways, RELATIONS[1:2])
-    write_snapshot(raw_dir, 2022, nodes, ways, RELATIONS[:2])
+    write_snapshot(raw_dir, 2015, nodes, ways, [RELATIONS[1], RELATIONS[4]])
+    write_snapshot(raw_dir, 2022, nodes, ways, RELATIONS[:2] + RELATIONS[3:])
     write_gtfs(raw_dir)
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(EVENTS))
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
     examples(data_dir, tmp_path / "examples", layout_history=history)
     result = duckdb.connect().execute(f"""
-        SELECT count_id, hour, approach, movement, turn_banned,
-            turn_restriction_id, turn_restriction_known_from
+        SELECT count_id, hour, approach, movement, {", ".join(COLUMNS)}
         FROM '{tmp_path / "examples" / "examples.parquet"}'
         """)
-    return {row[:4]: row[4:] for row in result.fetchall()}
+    return {
+        row[:4]: dict(zip(COLUMNS, row[4:], strict=True)) for row in result.fetchall()
+    }
+
+
+COLUMNS = [
+    "turn_banned",
+    "turn_restriction_id",
+    "turn_restriction_known_from",
+    "right_on_red_banned",
+    "right_on_red_restriction_id",
+    "turn_banned_via_slip_lane",
+    "turn_banned_at_divided_road",
+]
+
+
+def pick(row: dict, *columns: str) -> tuple:
+    return tuple(row[c] for c in columns)
+
+
+BAN = ("turn_banned", "turn_restriction_id")
+ON_RED = ("turn_banned", "right_on_red_banned", "right_on_red_restriction_id")
 
 
 def test_a_restriction_dated_after_a_count_leaves_it_unknown(rows: dict) -> None:
     # Northbound left at 100: first seen 2021-06-01.
-    assert rows[(1, 8, "S", "left")][0] is None  # counted 2020
-    assert rows[(2, 8, "S", "left")][:2] == (True, 20)  # counted 2022
+    assert rows[(1, 8, "S", "left")]["turn_banned"] is None  # counted 2020
+    assert pick(rows[(2, 8, "S", "left")], *BAN) == (True, 20)  # counted 2022
     # Movements no restriction names are allowed, whatever the date.
-    assert rows[(1, 8, "S", "through")] == (False, None, None)
+    assert set(rows[(1, 8, "S", "through")].values()) == {False, None}
 
 
 def test_a_peak_only_ban_applies_only_in_its_hours(rows: dict) -> None:
-    assert rows[(2, 8, "W", "right")][:2] == (True, 21)
-    assert rows[(2, 11, "W", "right")][0] is False
+    assert pick(rows[(2, 8, "W", "right")], *BAN) == (True, 21)
+    assert rows[(2, 11, "W", "right")]["turn_banned"] is False
 
 
 def test_a_recorded_layout_change_dates_a_restriction_mapped_later(
@@ -141,5 +177,38 @@ def test_a_recorded_layout_change_dates_a_restriction_mapped_later(
 ) -> None:
     # In no snapshot, so mapped by the extract's date at the latest; the
     # layout change on 2021-01-01 is the earliest it can be dated from.
-    banned, relation, known_from = rows[(3, 8, "N", "through")]
-    assert (banned, relation, str(known_from)) == (True, 22, "2021-01-01")
+    row = rows[(3, 8, "N", "through")]
+    assert pick(row, *BAN) == (True, 22)
+    assert str(row["turn_restriction_known_from"]) == "2021-01-01"
+
+
+def test_a_no_right_on_red_rule_flags_the_right_turn_and_does_not_ban_it(
+    rows: dict,
+) -> None:
+    # Southbound right at 100, relation 23 known from 2022-01-01.
+    assert pick(rows[(2, 8, "N", "right")], *ON_RED) == (False, True, 23)
+    # restriction:on_red tagging, relation 24 known from 2015.
+    assert pick(rows[(1, 11, "E", "right")], *ON_RED) == (False, True, 24)
+    # Only the right turn carries the flag.
+    assert rows[(2, 8, "N", "through")]["right_on_red_banned"] is False
+
+
+def test_a_no_right_on_red_rule_is_unknown_before_it_is_known(rows: dict) -> None:
+    assert rows[(1, 8, "N", "right")]["right_on_red_banned"] is None  # 2020
+
+
+def test_a_ban_onto_a_slip_lane_is_flagged(rows: dict) -> None:
+    row = rows[(3, 8, "S", "right")]
+    assert pick(row, *BAN, "turn_banned_via_slip_lane") == (True, 25, True)
+    # A ban between ordinary roads isn't; an unknown ban leaves it unknown.
+    assert rows[(3, 8, "N", "through")]["turn_banned_via_slip_lane"] is False
+    assert rows[(1, 8, "S", "left")]["turn_banned_via_slip_lane"] is None
+
+
+def test_a_ban_at_a_divided_road_is_flagged(rows: dict) -> None:
+    row = rows[(3, 8, "E", "left")]
+    assert pick(row, *BAN, "turn_banned_at_divided_road") == (True, 26, True)
+    assert row["turn_banned_via_slip_lane"] is False
+    # Unnamed two-way legs aren't; an unknown ban leaves it unknown.
+    assert rows[(3, 8, "N", "through")]["turn_banned_at_divided_road"] is False
+    assert rows[(1, 8, "S", "left")]["turn_banned_at_divided_road"] is None
