@@ -85,18 +85,39 @@ def blank_history(
     return x
 
 
+def early_stopping_from(patience: int, min_rounds: int):
+    """LightGBM's early stopping, except that it may not stop before round
+    ``min_rounds``: the best iteration is still tracked from round 1, and a
+    stop the patience rule calls earlier is ignored until then. The callback's
+    ``rounds`` is how many rounds the fit trained (LightGBM keeps only the
+    trees up to the best iteration)."""
+    plain = lgb.early_stopping(patience, verbose=False)
+
+    def callback(env) -> None:
+        callback.rounds = env.iteration + 1
+        try:
+            plain(env)
+        except lgb.callback.EarlyStopException:
+            if env.iteration + 1 >= min_rounds:
+                raise
+
+    callback.order = plain.order
+    return callback
+
+
 def quantile_lightgbm(
     examples: Path,
     config: ModelConfig,
     out: Path,
     q50_only: bool = False,
     confirm: bool = False,
-) -> tuple[pd.DataFrame, dict[str, int]]:
+) -> tuple[pd.DataFrame, dict[str, int], dict[str, int]]:
     """Write the predictions table to ``out``.
 
-    Returns the permutation importance table and each quantile's best
-    iteration count. Raises BuildError if an input or feature is missing, or
-    if ``confirm`` is set without ``q50_only`` or a Confirmation Set.
+    Returns the permutation importance table, each quantile's best iteration
+    count and the rounds each selection fit trained. Raises BuildError if an
+    input or feature is missing, or if ``confirm`` is set without ``q50_only``
+    or a Confirmation Set.
     """
     require_examples(examples)
     split = load_split(config.split)
@@ -165,11 +186,13 @@ def quantile_lightgbm(
 
     predicted = np.zeros((len(frame), len(QUANTILE_COLUMNS)))
     best: dict[str, int] = {}
+    trained: dict[str, int] = {}
     for i, (name, alpha) in enumerate(
         zip(QUANTILE_COLUMNS, config.quantiles, strict=True)
     ):
         if q50_only and name != "q50":
             continue
+        stopping = early_stopping_from(patience, config.early_stopping_min_rounds)
         selected = fit(
             x,
             train,
@@ -178,8 +201,9 @@ def quantile_lightgbm(
             eval_X=(x[valid],),
             eval_y=(y[valid],),
             eval_sample_weight=[weight[valid]],
-            callbacks=[lgb.early_stopping(patience, verbose=False)],
+            callbacks=[stopping],
         )
+        trained[name] = stopping.rounds
         # best_iteration_ is 0 if early stopping never triggered a best
         best[name] = selected.best_iteration_ or rounds
         predicted[valid, i] = selected.predict(x[valid])
@@ -212,7 +236,7 @@ def quantile_lightgbm(
     importance = mae_importance(
         median_model, x[valid], y[valid.to_numpy()], config.features, config.seed
     )
-    return importance, best
+    return importance, best, trained
 
 
 def mae_importance(

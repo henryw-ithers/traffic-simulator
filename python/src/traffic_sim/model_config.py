@@ -78,6 +78,9 @@ class ModelConfig(BaseModel):
     # on validation
     num_boost_round: int = Field(default=1000, gt=0)
     early_stopping_rounds: int = Field(default=50, gt=0)
+    # lightgbm only: early stopping may not stop before this round (0: no
+    # minimum; Henry, 2026-12-11, #36)
+    early_stopping_min_rounds: int = Field(default=0, ge=0)
     quantiles: list[float] = BAND
     seed: int
     split: Path
@@ -110,11 +113,17 @@ class ModelConfig(BaseModel):
                 or self.hyperparameters
                 or self.pandemic_weight != 1
                 or self.history_mask_share
-                or {"num_boost_round", "early_stopping_rounds"} & self.model_fields_set
+                or {
+                    "num_boost_round",
+                    "early_stopping_rounds",
+                    "early_stopping_min_rounds",
+                }
+                & self.model_fields_set
             ):
                 raise ValueError(
                     "historical_average takes no features, hyperparameters, "
-                    "num_boost_round, early_stopping_rounds, pandemic_weight or "
+                    "num_boost_round, early_stopping_rounds, "
+                    "early_stopping_min_rounds, pandemic_weight or "
                     "history_mask_share (its grouping keys are fixed)"
                 )
         else:

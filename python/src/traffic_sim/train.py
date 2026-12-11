@@ -122,7 +122,7 @@ def train(
         )
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
-        importance, best = quantile_lightgbm(
+        importance, best, trained = quantile_lightgbm(
             examples, config, predictions, q50_only, confirm
         )
         importance_file = out_dir / "importance.parquet"
@@ -130,6 +130,7 @@ def train(
         write_with_provenance("importance", importance_file)
         artifacts.append(importance_file)
         params |= {f"best_iteration_{k}": v for k, v in best.items()}
+        params |= {f"rounds_trained_{k}": v for k, v in trained.items()}
     seconds = time.perf_counter() - started
 
     metrics_file = out_dir / "metrics.parquet"
@@ -167,6 +168,7 @@ def train(
         params |= {
             "hp_num_boost_round": config.num_boost_round,
             "hp_early_stopping_rounds": config.early_stopping_rounds,
+            "hp_early_stopping_min_rounds": config.early_stopping_min_rounds,
         }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,81 @@
+# Model Config (ADR-0015): part 2a drop-one run (issue #36): all groups
+# (lightgbm_part2a_all_groups.yaml) without group 5 (growth factor).
+# Same learning rate (0.1), round cap (8,000) and early stopping (500 rounds,
+# Henry 2026-12-09) as the part 2a base; only the features differ.
+#
+# Validation q50: RESULT
+name: lightgbm_part2a_drop_growth
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+  - approach_lanes
+  - through_lanes
+  - left_turn_lanes
+  - right_turn_lanes
+  - effective_lanes
+  - turn_banned
+  - right_on_red_banned
+  - turn_banned_via_slip_lane
+  - turn_banned_at_divided_road
+  - approach_one_way
+  - exit_one_way
+  - onward_route_km
+  - movement_betweenness
+  - movement_betweenness_time
+  - expressway_ramp_km
+  - next_signal_km
+  - is_holiday
+  - is_school_day
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 8000
+early_stopping_rounds: 500
+early_stopping_min_rounds: 2000  # Henry, 2026-12-11 (#36)
+seed: 20261204
+split: ../../src/traffic_sim/reference/split.yaml
+# the sources and download dates of the examples; train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

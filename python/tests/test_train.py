@@ -222,6 +222,39 @@ def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
 # --- LightGBM -------------------------------------------------------------
 
 
+def run_rounds(run_dir: Path, name: str, **fields) -> tuple[pd.DataFrame, dict]:
+    config = write_config(run_dir / f"{name}.yaml", **fields)
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / name, run_dir / "mlflow",
+        q50_only=True,
+    )  # fmt: skip
+    preds = read(run_dir / name / "predictions.parquet")
+    return preds, mlflow.get_run(run_id).data.params
+
+
+def test_a_minimum_below_the_plain_early_stop_changes_nothing(run_dir: Path) -> None:
+    plain, plain_params = run_rounds(run_dir, "plain")
+    # patience 10, so plain early stopping can't stop before round 10
+    assert int(plain_params["rounds_trained_q50"]) >= 10
+    floored, params = run_rounds(run_dir, "floored", early_stopping_min_rounds=5)
+    pd.testing.assert_frame_equal(plain, floored)
+    for key in ("best_iteration_q50", "rounds_trained_q50"):
+        assert params[key] == plain_params[key]
+    assert params["hp_early_stopping_min_rounds"] == "5"
+    assert plain_params["hp_early_stopping_min_rounds"] == "0"
+
+
+def test_early_stopping_never_stops_before_the_minimum(run_dir: Path) -> None:
+    fields = {"early_stopping_rounds": 1, "num_boost_round": 60,
+              "hyperparameters": {"num_leaves": 7, "min_data_in_leaf": 5,
+                                  "learning_rate": 0.5}}  # fmt: skip
+    _, plain = run_rounds(run_dir, "plain", **fields)
+    assert int(plain["rounds_trained_q50"]) < 40  # plain stopping ends early
+    _, floored = run_rounds(run_dir, "floored", early_stopping_min_rounds=40, **fields)
+    assert int(floored["rounds_trained_q50"]) >= 40
+    assert int(floored["best_iteration_q50"]) <= int(floored["rounds_trained_q50"])
+
+
 def test_predicts_every_validation_and_test_row_in_order(run_dir: Path) -> None:
     got = run_lightgbm(run_dir)
     sets = got.groupby("test_set").size().to_dict()
