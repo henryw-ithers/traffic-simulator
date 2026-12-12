@@ -13,6 +13,17 @@
 #   2024 rows, other intersections   41.44 / 0.771  (n 165,108)  base 45.17
 # Permutation importance (MAE increase): next_signal_km 15.5, expressway_ramp_km
 # 0.7. Leak audit on these examples: all checks pass.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 45fcf1e2), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7890:
+#   overall                          53.71 / 0.671  base 55.59 / 0.666
+#   unseen intersections             63.93 / 0.595  base 64.90 / 0.592
+#   2024 rows, other intersections   40.71 / 0.766  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Alone it lowers validation MAE by 1.88 and unseen intersections by 0.96:
+# kept under #36's single-group rule (at least 1.0, unseen not 0.5 worse).
 name: lightgbm_part2a_access_spacing
 model: lightgbm
 features:

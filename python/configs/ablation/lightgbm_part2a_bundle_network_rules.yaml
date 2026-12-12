@@ -4,7 +4,16 @@
 # Same learning rate (0.1), round cap (8,000) and early stopping (500 rounds,
 # Henry 2026-12-09) as the part 2a base; only the features differ.
 #
-# Validation q50: RESULT
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 89c535ae), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7973:
+#   overall                          47.75 / 0.730  base 55.59 / 0.666
+#   unseen intersections             56.85 / 0.669  base 64.90 / 0.592
+#   2024 rows, other intersections   36.17 / 0.808  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# 7.84 below the base, 0.20 below group 4 (turn graph) alone: within noise
+# (about 0.6) of the turn graph alone. Bundles don't enter #36's keep rule.
 name: lightgbm_part2a_bundle_network_rules
 model: lightgbm
 features:

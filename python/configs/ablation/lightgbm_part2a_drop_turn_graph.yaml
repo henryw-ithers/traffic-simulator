@@ -3,7 +3,15 @@
 # Same learning rate (0.1), round cap (8,000) and early stopping (500 rounds,
 # Henry 2026-12-09) as the part 2a base; only the features differ.
 #
-# Validation q50: RESULT
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-11, MLflow run 874fc37b), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 5887:
+#   overall                          50.45 / 0.715  all groups 47.91 / 0.728
+#   unseen intersections             59.77 / 0.653  all groups 57.41 / 0.663
+#   2024 rows, other intersections   38.61 / 0.794  all groups 35.83 / 0.811
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Removing the turn graph costs 2.54: kept under #36's drop-one rule.
 name: lightgbm_part2a_drop_turn_graph
 model: lightgbm
 features:

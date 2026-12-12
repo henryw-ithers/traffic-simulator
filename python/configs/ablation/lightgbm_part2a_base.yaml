@@ -5,8 +5,9 @@
 # against this config's validation q50 result.
 #
 # Like-for-like: every part 2a comparison uses learning_rate 0.1 and
-# num_boost_round 8000 with early_stopping_rounds 100 (as below), part 1's final
-# settings, and changes only its features.
+# num_boost_round 8000, part 1's final settings, and changes only its features.
+# Early stopping was 100 rounds (part 1's) until #36, where Henry set every run
+# to 500 rounds (2026-12-09) and a 2,000-round minimum (2026-12-11), as below.
 #
 # Validation q50 (--q50-only, 2026-12-08, MLflow run b798ec44), MAE in
 # vehicles per hour / share of rows with GEH < 5, best iteration 1552:
@@ -16,6 +17,17 @@
 # Part 1's final config scored 54.23 / 62.93 / 44.16 MAE: 2024 rows at the
 # Confirmation Set's intersections have left validation (181,344 to 165,108)
 # and its counts no longer train the model or feed neighbours.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 3b2f17bf), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 4937:
+#   overall                          55.59 / 0.666
+#   unseen intersections             64.90 / 0.592
+#   2024 rows, other intersections   43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Every #36 comparison is against this run (see
+# docs/results/milestone-2-feature-selection.md).
 name: lightgbm_part2a_base
 model: lightgbm
 features:

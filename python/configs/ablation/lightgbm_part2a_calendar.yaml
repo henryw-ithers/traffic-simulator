@@ -17,6 +17,17 @@
 # (53.03 to 52.13), other days (48.83 to 48.23) and dates before 2000 with
 # no school year on file (81.21 to 79.38). Early stopping ran to 3434 rounds
 # against the base's 1552, so the gain is likely the longer fit.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 747f1c60), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7839:
+#   overall                          55.55 / 0.658  base 55.59 / 0.666
+#   unseen intersections             64.46 / 0.587  base 64.90 / 0.592
+#   2024 rows, other intersections   44.23 / 0.749  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Alone it lowers validation MAE by 0.03; dropping it from all groups lowers
+# MAE by 0.30. Not kept under either #36 rule.
 name: lightgbm_part2a_calendar
 model: lightgbm
 features:

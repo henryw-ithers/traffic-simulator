@@ -4,7 +4,15 @@
 # Same learning rate (0.1), round cap (8,000) and early stopping (500 rounds,
 # Henry 2026-12-09) as the part 2a base; only the features differ.
 #
-# Validation q50: RESULT
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-11, MLflow run 6c578c41), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7962:
+#   overall                          47.91 / 0.728  base 55.59 / 0.666
+#   unseen intersections             57.41 / 0.663  base 64.90 / 0.592
+#   2024 rows, other intersections   35.83 / 0.811  base 43.75 / 0.761
+# 7.68 below the base. Rerun 2026-12-11 with the 2,000-round minimum: the
+# first run (MLflow d59aa57a) stopped at best iteration 367 with MAE 52.34.
+# Every drop-one run is compared with this run.
 name: lightgbm_part2a_all_groups
 model: lightgbm
 features:

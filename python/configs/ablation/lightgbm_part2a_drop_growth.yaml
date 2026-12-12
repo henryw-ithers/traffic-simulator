@@ -3,7 +3,14 @@
 # Same learning rate (0.1), round cap (8,000) and early stopping (500 rounds,
 # Henry 2026-12-09) as the part 2a base; only the features differ.
 #
-# Validation q50: RESULT
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-11, MLflow run e716efb4), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7795:
+#   overall                          47.27 / 0.734  all groups 47.91 / 0.728
+#   unseen intersections             56.47 / 0.672  all groups 57.41 / 0.663
+#   2024 rows, other intersections   35.58 / 0.813  all groups 35.83 / 0.811
+# Removing the growth factor lowers MAE by 0.63 (no cost; #36 needs 0.6).
+# Run with the minimum; the first attempt was killed by a reboot.
 name: lightgbm_part2a_drop_growth
 model: lightgbm
 features:

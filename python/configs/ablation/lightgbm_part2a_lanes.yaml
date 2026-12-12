@@ -12,6 +12,17 @@
 # Examples built after merging #29 and #33 (their columns aren't features here),
 # before the no-stopping hours skipped public holidays (merged with #35's
 # is_holiday): holiday counts are rare, so the result isn't rerun.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 5687373c), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7938:
+#   overall                          53.61 / 0.675  base 55.59 / 0.666
+#   unseen intersections             62.47 / 0.610  base 64.90 / 0.592
+#   2024 rows, other intersections   42.33 / 0.756  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Alone it lowers validation MAE by 1.98 and unseen intersections by 2.42:
+# kept under #36's single-group rule (at least 1.0, unseen not 0.5 worse).
 name: lightgbm_part2a_lanes
 model: lightgbm
 features:

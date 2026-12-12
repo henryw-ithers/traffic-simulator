@@ -23,6 +23,17 @@
 # Alone it lowers validation MAE by 1.09 and unseen intersections by 1.35:
 # kept under #25's single-group rule (at least 0.5, and unseen not 0.5 worse).
 # Run-to-run noise is about 0.6, so the gain is under twice the noise.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 5c6747ce), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7988:
+#   overall                          55.58 / 0.665  base 55.59 / 0.666
+#   unseen intersections             64.30 / 0.598  base 64.90 / 0.592
+#   2024 rows, other intersections   44.49 / 0.751  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Alone it lowers validation MAE by 0.01; dropping it from all groups costs
+# 0.02. Not kept under either #36 rule (1.0 alone, 0.6 drop-one).
 name: lightgbm_part2a_turn_restrictions
 model: lightgbm
 features:
