@@ -214,7 +214,9 @@ def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
     config = load_model_config(CONFIGS / "lightgbm.yaml")
     assert (config.num_boost_round, config.early_stopping_rounds) == (8000, 100)
     for ablation in (CONFIGS / "ablation").glob("*.yaml"):
-        assert load_model_config(ablation).num_boost_round in (3000, 6000, 8000)
+        assert load_model_config(ablation).num_boost_round in (
+            3000, 6000, 8000, 30000,
+        )  # fmt: skip
     with pytest.raises(ValidationError, match="early_stopping_rounds"):
         ModelConfig(
             name="b", model="historical_average", seed=0, split="s.yaml",
@@ -774,3 +776,32 @@ def test_bagging_depth_and_categorical_settings_reach_lightgbm_and_are_logged(
     again, _ = run_rounds(run_dir, "again", hyperparameters=base | PASS_THROUGH)
     pd.testing.assert_frame_equal(every, again)
     assert {f"hp_{key}" for key in PASS_THROUGH} <= set(params)
+
+
+def test_the_new_fields_defaults_leave_a_run_as_before(run_dir: Path) -> None:
+    before, before_params = run_rounds(run_dir, "before")
+    stated, params = run_rounds(
+        run_dir, "stated", early_stopping_min_improvement=0, target_transform="none"
+    )
+    pd.testing.assert_frame_equal(before, stated)
+    for key in ("best_iteration_q50", "rounds_trained_q50"):
+        assert params[key] == before_params[key]
+    assert before_params["early_stopping_min_delta"] == "0.0"
+    assert before_params["hp_target_transform"] == "none"
+
+
+def test_the_issue_39_run_configs_differ_from_the_kept_set_only_in_stopping() -> None:
+    kept = load_model_config(CONFIGS / "ablation" / "lightgbm_part2a_kept.yaml")
+    for name, transform in (("min_improvement", "none"), ("sqrt", "sqrt")):
+        config = load_model_config(
+            CONFIGS / "ablation" / f"lightgbm_part2a_kept_{name}.yaml"
+        )
+        assert config.name == f"lightgbm_part2a_kept_{name}"
+        assert (
+            config.num_boost_round, config.early_stopping_rounds,
+            config.early_stopping_min_rounds,
+            config.early_stopping_min_improvement, config.target_transform,
+        ) == (30000, 500, 2000, 0.05, transform)  # fmt: skip
+        changed = {"name", "num_boost_round", "early_stopping_min_improvement",
+                   "target_transform"}  # fmt: skip
+        assert config.model_dump(exclude=changed) == kept.model_dump(exclude=changed)
