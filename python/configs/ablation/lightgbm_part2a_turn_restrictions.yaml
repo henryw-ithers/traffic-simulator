@@ -1,0 +1,98 @@
+# Model Config (ADR-0015): part 2a group 2, turn restrictions (issue #30). The
+# part 2a base (lightgbm_part2a_base.yaml) plus turn_banned: whether today's
+# OpenStreetMap turn restrictions ban the movement in the count's hour, null
+# before the restriction is known (its January 1 snapshot, or an earlier
+# recorded layout change). Same learning rate and round cap as the base.
+# Since 2026-12-09 it also has right_on_red_banned (a "no right turn on red"
+# rule covers the right turn), turn_banned_via_slip_lane and
+# turn_banned_at_divided_road (the ban's relation uses a slip lane or ramp, or
+# is at a divided road), dated like turn_banned.
+#
+# Validation q50 with the three columns (--q50-only, 2026-12-09, MLflow run
+# 8b9a7d50, best iteration 4748), MAE / GEH < 5 share:
+#   overall                          55.78 / 0.671  (turn_banned alone 55.71)
+#   unseen intersections             65.08 / 0.600  (turn_banned alone 64.59)
+#   2024 rows, other intersections   43.96 / 0.761  (turn_banned alone 44.41)
+# The three columns change nothing beyond noise (about 0.6).
+#
+# Earlier, turn_banned alone: validation q50 (--q50-only, 2026-12-09, MLflow run 99396436), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 3344:
+#   overall                          55.71 / 0.670  (n 375,084)  base 56.80 / 0.671
+#   unseen intersections             64.59 / 0.599  (n 209,976)  base 65.94 / 0.597
+#   2024 rows, other intersections   44.41 / 0.760  (n 165,108)  base 45.17 / 0.766
+# Alone it lowers validation MAE by 1.09 and unseen intersections by 1.35:
+# kept under #25's single-group rule (at least 0.5, and unseen not 0.5 worse).
+# Run-to-run noise is about 0.6, so the gain is under twice the noise.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 5c6747ce), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7988:
+#   overall                          55.58 / 0.665  base 55.59 / 0.666
+#   unseen intersections             64.30 / 0.598  base 64.90 / 0.592
+#   2024 rows, other intersections   44.49 / 0.751  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Alone it lowers validation MAE by 0.01; dropping it from all groups costs
+# 0.02. Not kept under either #36 rule (1.0 alone, 0.6 drop-one).
+name: lightgbm_part2a_turn_restrictions
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+  - turn_banned
+  - right_on_red_banned
+  - turn_banned_via_slip_lane
+  - turn_banned_at_divided_road
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 8000
+early_stopping_rounds: 500
+early_stopping_min_rounds: 2000  # Henry, 2026-12-11 (#36)
+seed: 20261204
+split: ../../src/traffic_sim/reference/split.yaml
+# the sources and download dates of the examples; train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+  # Added with #30: turn restrictions from today's extract, dated by the snapshots.
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

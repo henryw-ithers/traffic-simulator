@@ -174,7 +174,7 @@ Rerun with the continuations file and the merge rule (`data/final_corridors.txt`
 
 Joining didn't lift them far: they still rank in the bottom fifth of major arterials by stroke length, because major arterials in the Study Area mostly run much longer. The other rows barely moved. The largest changes are Dundas St W / Roncesvalles Ave (30.5 to 23.3 km, 93rd to 88th percentile) and King St W / Roncesvalles Ave (36.4 to 37.7 km). Brentcliffe Rd / Broadway Ave still doesn't join, and Annette St / Dundas St W and South Kingsway / The Queensway, both expected low, stay unjoined, as they should.
 
-Brentcliffe Rd / Broadway Ave was dropped from the list on 2026-12-07 (Henry: not significant), along with Eastern Ave Diversion / Richmond St and Dupont St / Davenport Rd on 2026-12-06 (unsure).
+Brentcliffe Rd / Broadway Ave was dropped from the list on 2026-12-07 (Henry: not significant), along with Eastern Ave Diversion / Richmond St and Dupont St / Davenport Rd on 2026-12-06 (unsure). The script's list caught up in part 2 (#28), which also added Parliament St / Bloor St E / Prince Edward Viaduct / Danforth Ave (Henry, 2026-12-08: a through route northbound only); the table above predates both changes, and the check is rerun on part 2's turn-graph features.
 
 ### The previous count and a train/serve skew
 
@@ -260,9 +260,26 @@ About one time test row in ten comes from a repeat count: 12,432 rows (9.6%) hav
 
 ### Band coverage
 
-The band targets 80%. On the time test, LightGBM's band is close to it on every slice (80% to 84%). At never-counted intersections it's too narrow: 75% overall and 73% on the headline slice, with arterials lowest (74%). Validation showed the same pattern: 80% on its 2024 half and 78% at its unseen intersections. So the band understates the uncertainty at intersections nobody has counted. The q10 model also stopped after only 104 rounds, which may be part of the reason; this milestone didn't test it.
+The band targets 80%. On the time test, LightGBM's band is close to it on every slice (80% to 84%). At never-counted intersections it's too narrow: 75% overall and 73% on the headline slice, with arterials lowest (74%). Validation showed the same pattern: 80% on its 2024 half and 78% at its unseen intersections. So the band understates the uncertainty at intersections nobody has counted. The q10 model also stopped after only 104 rounds; part 2 checked whether that was the reason (below), and it isn't.
 
 The baseline's band errs the other way on each set. At never-counted intersections it pools many similar intersections and is too wide (87%). On the time test it spans the few previous counts at the same intersection and is too narrow (64%, and 54% within 3 years of the previous count).
+
+#### The q10 early stop (diagnosed 2026-12-09, #28)
+
+Early stopping keeps adding trees while the validation loss improves and stops once it hasn't improved for 100 rounds. For q10 the loss is the pinball loss at the 10th percentile: it charges 0.9 for each vehicle a prediction is too high and 0.1 for each vehicle too low, so its best value is reached by a prediction that 10% of volumes fall below. The question was whether q10 stopped at 104 rounds because of a configuration problem, and whether more rounds would widen the band.
+
+The selection fit was rerun exactly as the final config runs it (same examples, split, weights and parameters), on validation only, recording the validation loss after every round ([`python/scripts/q10_early_stop.py`](../../python/scripts/q10_early_stop.py)). It reproduces the stop at 104 rounds. The loss there is a local low point, not the end of learning: it rises from 11.61 to 11.73 over the next 60 rounds, then falls again, too late for a patience of 100. With a patience of 500 the same fit runs to 1,924 rounds and lowers the validation loss by 13% (11.61 to 10.15).
+
+But the longer model is a worse low edge for the band. The share of validation volumes below q10, which should be 10%:
+
+| q10 rounds | Validation loss | All validation | Unseen intersections | 2024 half |
+|---|---|---|---|---|
+| 104 (as shipped) | 11.61 | 9.9% | 10.4% | 9.4% |
+| 1,924 (patience 500) | 10.15 | 17.0% | 18.1% | 15.8% |
+
+The longer model's q10 sits higher and closer to the typical volume, so almost twice as many volumes fall below it; at never-counted intersections the band would lose about 8 points of coverage. So the stop at 104 rounds isn't the cause of the narrow band, and the q10 configuration is left as it is (no fix applied).
+
+The shortfall at never-counted intersections comes from elsewhere. At validation's unseen intersections, 12.5% of volumes are above q90 (target 10%), and of the 10.4% below q10, 7.5 points are movements with a volume of zero, mostly on arterials: movements nobody made that hour, such as banned turns. Part 2's turn-restriction and one-way groups may help with the second; whether to calibrate the band directly is Henry's call.
 
 ### Feature importance
 

@@ -54,6 +54,10 @@ NETWORK_CODES = (
 """Surface roads: arterials to locals, less laneways, and no expressways or
 ramps (a ramp would join a street's stroke to an expressway's)."""
 
+EXPRESSWAY_CODES = "road_class_code IN (201100, 201101)"
+"""Expressways and expressway ramps. Arterial ramps (201201 and the like) join
+surface roads to each other, so they aren't expressway access."""
+
 LOOK_AHEAD_M = 20.0  # a segment's direction at an end: towards the point this far in
 JOG_M = 80.0
 MAX_DEFLECTION_DEG = 45.0
@@ -86,19 +90,22 @@ def load_continuations(path: Path) -> list[Continuation]:
         raise BuildError(f"{path}: invalid continuations file: {error}") from error
 
 
-def segment_ends(con: duckdb.DuckDBPyConnection, segments: str) -> pd.DataFrame:
-    """One row per network segment: its ends ``a`` and ``b``, name, length in
-    metres and the bearing (degrees clockwise from north) leaving each end."""
+def segment_ends(
+    con: duckdb.DuckDBPyConnection, segments: str, roads: str = NETWORK_CODES
+) -> pd.DataFrame:
+    """One row per segment matching ``roads`` (network segments by default): its
+    ends ``a`` and ``b``, name, one-way code, length in metres and the bearing
+    (degrees clockwise from north) leaving each end."""
     return con.sql(f"""
         WITH s AS (
-            SELECT centreline_segment_id AS segment, street_name,
+            SELECT centreline_segment_id AS segment, street_name, oneway_dir_code,
                 from_intersection_id AS a, to_intersection_id AS b,
                 ST_LineMerge({projected("geometry")}) AS g
             FROM {segments}
-            WHERE {NETWORK_CODES} AND from_intersection_id IS NOT NULL
+            WHERE {roads} AND from_intersection_id IS NOT NULL
                 AND to_intersection_id IS NOT NULL
         ), m AS (SELECT *, ST_Length(g) AS length_m FROM s WHERE ST_Length(g) > 0)
-        SELECT segment, street_name, a, b, length_m,
+        SELECT segment, street_name, oneway_dir_code, a, b, length_m,
             degrees(ST_Azimuth(ST_StartPoint(g),
                 ST_LineInterpolatePoint(g, least(1, {LOOK_AHEAD_M} / length_m))))
                 AS a_bearing,
@@ -126,11 +133,14 @@ def _deflection(b1: float, b2: float) -> float:
     return 180 - min(turn, 360 - turn)
 
 
-def strokes(
+Ends = tuple[int, int]  # (segment, intersection): a segment's end
+
+
+def pair_ends(
     ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
-) -> tuple[dict[int, int], pd.Series, dict[int, set[int]]]:
-    """Join segments into strokes: each segment's stroke ID, each stroke's
-    length in km (merges included), and the strokes each stroke merges into.
+) -> tuple[dict[Ends, Ends], dict[int, list[tuple[int, float]]]]:
+    """Strokes' pairing: each paired end's partner (at the same intersection,
+    or across a jog), and each intersection's ``(segment, bearing)`` ends.
 
     Each of ``continuations`` forces its pair after the geometric pairing,
     releasing whatever its two ends were paired with. Raises BuildError if a
@@ -190,6 +200,17 @@ def strokes(
         and (s2, r.b) not in partner
         and (d := _deflection(b1, b2)) <= MAX_DEFLECTION_DEG
     ])  # fmt: skip
+    return partner, leaving
+
+
+def strokes(
+    ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
+) -> tuple[dict[int, int], pd.Series, dict[int, set[int]]]:
+    """Join segments into strokes (``pair_ends``): each segment's stroke ID,
+    each stroke's length in km (merges included), and the strokes each stroke
+    merges into."""
+    rows = list(ends.itertuples(index=False))
+    partner, leaving = pair_ends(ends, continuations)
     joined = _UnionFind()
     for (s1, _), (s2, _) in partner.items():
         joined.union(s1, s2)
@@ -209,6 +230,48 @@ def strokes(
     return stroke, length, dict(merges)
 
 
+def road_graph(ends: pd.DataFrame):
+    """The network as an undirected graph of intersections, edges weighted by
+    ``length`` in metres."""
+    import networkx as nx  # the data extra; only examples needs it
+
+    graph = nx.Graph()
+    for r in ends.sort_values("length_m", ascending=False).itertuples(index=False):
+        if r.a != r.b:  # shortest parallel segment wins
+            graph.add_edge(r.a, r.b, length=r.length_m)
+    return graph
+
+
+def expressway_access(
+    con: duckdb.DuckDBPyConnection, segments: str, ends: pd.DataFrame
+) -> pd.DataFrame:
+    """``centreline_intersection_id`` and ``expressway_ramp_km`` for every
+    network intersection that can reach an expressway access point by road.
+
+    An access point is a network intersection where an expressway ramp or an
+    expressway itself meets a surface road (Allen Rd meets Eglinton Ave without a
+    ramp). The distance is the shortest path along surface roads, never along an
+    expressway.
+    """
+    import networkx as nx
+
+    access = {node for (node,) in con.execute(f"""
+            SELECT DISTINCT unnest([from_intersection_id, to_intersection_id])
+            FROM {segments} WHERE {EXPRESSWAY_CODES}
+            """).fetchall()}
+    graph = road_graph(ends)
+    sources = access & set(graph.nodes)
+    metres = (
+        nx.multi_source_dijkstra_path_length(graph, sources, weight="length")
+        if sources
+        else {}
+    )
+    return pd.DataFrame(
+        [(node, m / 1000) for node, m in metres.items()],
+        columns=["centreline_intersection_id", "expressway_ramp_km"],
+    )
+
+
 def through_routes(
     ends: pd.DataFrame, continuations: Sequence[Continuation] = ()
 ) -> pd.DataFrame:
@@ -221,10 +284,7 @@ def through_routes(
     for r in ends.itertuples(index=False):
         at[r.a].add(stroke[r.segment])
         at[r.b].add(stroke[r.segment])
-    graph = nx.Graph()
-    for r in ends.sort_values("length_m", ascending=False).itertuples(index=False):
-        if r.a != r.b:  # shortest parallel segment wins
-            graph.add_edge(r.a, r.b, length=r.length_m)
+    graph = road_graph(ends)
     betweenness = nx.betweenness_centrality(
         graph,
         k=min(BETWEENNESS_SOURCES, graph.number_of_nodes()),
@@ -254,6 +314,38 @@ def side(bearing: float) -> str:
     return SIDES[round(bearing / 90) % 4]
 
 
+def _leg_per_side(bearings: Sequence[float]) -> dict[str, int]:
+    """The index of each side's leg: when two legs are on one side, the one
+    nearer the side's compass axis."""
+    best: dict[str, tuple[float, int]] = {}
+    for i, bearing in enumerate(bearings):
+        off_axis = abs((bearing + 45) % 90 - 45)
+        if side(bearing) not in best or off_axis < best[side(bearing)][0]:
+            best[side(bearing)] = (off_axis, i)
+    return {leg_side: i for leg_side, (_, i) in best.items()}
+
+
+def one_way_legs(ends: pd.DataFrame) -> pd.DataFrame:
+    """Each intersection's leg on each side as ``two_way``, or one-way
+    ``towards`` or ``away`` from the intersection (from the Centreline's
+    ``oneway_dir_code``: 1 runs from ``a`` to ``b``, -1 from ``b`` to ``a``)."""
+    legs = defaultdict(list)  # intersection -> [(bearing, one-way)]
+    for r in ends.itertuples(index=False):
+        if r.a == r.b:
+            continue
+        code = 0 if pd.isna(r.oneway_dir_code) else r.oneway_dir_code
+        legs[r.a].append((r.a_bearing, {0: "two_way", 1: "away"}.get(code, "towards")))
+        legs[r.b].append((r.b_bearing, {0: "two_way", 1: "towards"}.get(code, "away")))
+    return pd.DataFrame(
+        [
+            (node, leg_side, here[i][1])
+            for node, here in legs.items()
+            for leg_side, i in _leg_per_side([b for b, _ in here]).items()
+        ],
+        columns=["centreline_intersection_id", "side", "one_way"],
+    )
+
+
 def street_neighbours(
     ends: pd.DataFrame, starts: set[int], neighbours: set[int]
 ) -> pd.DataFrame:
@@ -275,12 +367,8 @@ def street_neighbours(
         legs[r.b].append((r.street_name, r.a, km, r.b_bearing, r.a_bearing))
     out = []
     for start in sorted(starts & legs.keys()):
-        best: dict[str, tuple[float, int]] = {}
-        for i, (_, _, _, bearing, _) in enumerate(legs[start]):
-            off_axis = abs((bearing + 45) % 90 - 45)
-            if side(bearing) not in best or off_axis < best[side(bearing)][0]:
-                best[side(bearing)] = (off_axis, i)
-        for leg_side, (_, i) in best.items():
+        bearings = [bearing for _, _, _, bearing, _ in legs[start]]
+        for leg_side, i in _leg_per_side(bearings).items():
             name, first, km, _, arriving = legs[start][i]
             queue = [(km, first, arriving)]
             seen = {start}
@@ -305,3 +393,31 @@ def street_neighbours(
             "distance_km",
         ],
     )
+
+
+def road_neighbours(
+    ends: pd.DataFrame, starts: set[int], neighbours: set[int]
+) -> pd.DataFrame:
+    """``neighbours`` within ``NEIGHBOUR_MAX_KM`` by road of each of ``starts``,
+    any street (issue #33's area trend): one row per
+    (``centreline_intersection_id``, ``neighbour_id``), never the start itself."""
+    import networkx as nx
+
+    graph = nx.Graph()
+    graph.add_weighted_edges_from(  # shortest parallel segment added last, wins
+        (
+            (r.a, r.b, r.length_m)
+            for r in ends.sort_values("length_m", ascending=False).itertuples()
+            if r.a != r.b
+        ),
+        weight="length",
+    )
+    out = [
+        (start, node)
+        for start in sorted(starts & set(graph))
+        for node in nx.single_source_dijkstra_path_length(
+            graph, start, cutoff=NEIGHBOUR_MAX_KM * 1000, weight="length"
+        )
+        if node in neighbours and node != start
+    ]
+    return pd.DataFrame(out, columns=["centreline_intersection_id", "neighbour_id"])

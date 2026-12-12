@@ -14,7 +14,7 @@ from traffic_sim.fetch import fetch
 from traffic_sim.model_config import load_model_config
 from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
-from traffic_sim.split import split
+from traffic_sim.split import add_confirmation_set, split
 from traffic_sim.train import train
 
 # /data at the repo root (gitignored). The package lives at python/src/traffic_sim.
@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     examples_parser.add_argument(
         "--data-dir", type=Path, default=DATA_DIR, help="holds staged/ and marts/"
     )
-    examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "examples")
+    examples_parser.add_argument("--out-dir", type=Path, default=DATA_DIR / "marts")
     examples_parser.add_argument(
         "--split",
         type=Path,
@@ -74,10 +74,16 @@ def main(argv: list[str] | None = None) -> int:
         "split", help="draw the frozen location and time test sets (written once)"
     )
     split_parser.add_argument(
-        "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
+        "--examples", type=Path, default=DATA_DIR / "marts" / "examples.parquet"
     )
     split_parser.add_argument("--out", type=Path, default=REFERENCE_DIR / "split.yaml")
-    split_parser.add_argument("--seed", type=int, required=True)
+    seeds = split_parser.add_mutually_exclusive_group(required=True)
+    seeds.add_argument("--seed", type=int, help="draw the split file")
+    seeds.add_argument(
+        "--confirmation-seed",
+        type=int,
+        help="add the Confirmation Set to the existing split file at --out",
+    )
     split_parser.add_argument(
         "--force", action="store_true", help="overwrite an existing split file"
     )
@@ -88,16 +94,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     train_parser.add_argument("config", type=Path, help="a Model Config (YAML)")
     train_parser.add_argument(
-        "--examples", type=Path, default=DATA_DIR / "examples" / "examples.parquet"
+        "--examples", type=Path, default=DATA_DIR / "marts" / "examples.parquet"
     )
     train_parser.add_argument(
-        "--out-dir", type=Path, help="default: data/<the config's name>"
+        "--out-dir", type=Path, help="default: data/models/<the config's name>"
     )
     train_parser.add_argument("--mlflow-dir", type=Path, default=DATA_DIR / "mlflow")
     train_parser.add_argument(
         "--q50-only",
         action="store_true",
         help="feature selection: fit q50 alone and score validation only",
+    )
+    train_parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="with --q50-only: also score the Confirmation Set, once (issue #36)",
     )
 
     evaluate_parser = commands.add_parser(
@@ -126,6 +137,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{name}: {rows:,}")
             print(f"wrote {args.out_dir}")
             return 0
+        if args.command == "split" and args.confirmation_seed is not None:
+            drawn = add_confirmation_set(
+                args.examples, args.out, seed=args.confirmation_seed
+            )
+            print(f"Confirmation Set intersections: {len(drawn.confirmation.ids):,}")
+            print(f"wrote {args.out}")
+            return 0
         if args.command == "split":
             new_split = split(args.examples, args.out, seed=args.seed, force=args.force)
             print(f"location test intersections: {len(new_split.location_test_ids):,}")
@@ -133,9 +151,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out}")
             return 0
         if args.command == "train":
-            out_dir = args.out_dir or DATA_DIR / load_model_config(args.config).name
+            out_dir = args.out_dir or (
+                DATA_DIR / "models" / load_model_config(args.config).name
+            )
             run_id = train(
-                args.config, args.examples, out_dir, args.mlflow_dir, args.q50_only
+                args.config,
+                args.examples,
+                out_dir,
+                args.mlflow_dir,
+                args.q50_only,
+                args.confirm,
             )
             print(f"wrote {out_dir}; MLflow run {run_id}")
             return 0

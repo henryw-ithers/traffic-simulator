@@ -1,0 +1,91 @@
+# Model Config (ADR-0015): part 2a group 1, lanes (issue #31). The part 2a
+# base (lightgbm_part2a_base.yaml) plus the lane features, at the base's
+# learning rate and round cap. Single-group run (user story 33 on #25).
+#
+# Validation q50 (--q50-only, 2026-12-09, MLflow run b42c0275), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 1320:
+#   overall                          55.19 / 0.685  (n 375,084)  base 56.80 / 0.671
+#   unseen intersections             64.35 / 0.618  (n 209,976)  base 65.94 / 0.597
+#   2024 rows, other intersections   43.54 / 0.769  (n 165,108)  base 45.17 / 0.766
+# Alone it lowers validation MAE by 1.61 and unseen intersections by 1.59:
+# kept under #25's single-group rule (at least 0.5, and unseen not 0.5 worse).
+# Examples built after merging #29 and #33 (their columns aren't features here),
+# before the no-stopping hours skipped public holidays (merged with #35's
+# is_holiday): holiday counts are rare, so the result isn't rerun.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 5687373c), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7938:
+#   overall                          53.61 / 0.675  base 55.59 / 0.666
+#   unseen intersections             62.47 / 0.610  base 64.90 / 0.592
+#   2024 rows, other intersections   42.33 / 0.756  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# Alone it lowers validation MAE by 1.98 and unseen intersections by 2.42:
+# kept under #36's single-group rule (at least 1.0, unseen not 0.5 worse).
+name: lightgbm_part2a_lanes
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+  # group 1 (#31)
+  - approach_lanes
+  - through_lanes
+  - left_turn_lanes
+  - right_turn_lanes
+  - effective_lanes
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 8000
+early_stopping_rounds: 500
+early_stopping_min_rounds: 2000  # Henry, 2026-12-11 (#36)
+seed: 20261204
+split: ../../src/traffic_sim/reference/split.yaml
+# the sources and download dates of the examples; train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+  # Updated 2026-12-10 to today's examples, so #36 can rerun this config. Any
+  # result recorded above ran on the examples of its day, before some of these
+  # sources were added; this config's features don't read the ones it lacked.
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

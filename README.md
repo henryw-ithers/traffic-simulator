@@ -14,7 +14,7 @@ The second question is answered in simulation. The project uses [SUMO](https://e
 | Milestone | What it produces | Status |
 |---|---|---|
 | 1. Data pipeline | Turning Movement Counts, Centreline, signal locations and timing for the Study Area, in DuckDB and Parquet, with a coverage map | Done: [write-up](docs/results/milestone-1-data-pipeline.md) |
-| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Part 1 done: [write-up](docs/results/milestone-2-volume-model.md). Part 2, more features (#25): in progress |
+| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Part 1 done: [write-up](docs/results/milestone-2-volume-model.md). Part 2a (spec #25): seven more feature groups, from OpenStreetMap and City data, chosen on a new Confirmation Set; in progress |
 | 3. Simulation Area | A calibrated SUMO model of 4 to 8 signals, using the City's real timing | Not started |
 | 4. Learned Controller | An RL controller compared with the City's timing on Vehicle Delay | Not started |
 | 5. Sensing Levels | How much of that improvement survives with only the sensors Toronto's signals actually have | Not started |
@@ -99,7 +99,18 @@ uv run traffic-sim build    # build /data/staged/*.parquet and /data/marts/*.par
 uv run traffic-sim coverage # write the coverage summary, findings and map to /data/coverage/
 ```
 
-`fetch` skips files already downloaded; `--force` downloads them again under today's date. `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. `coverage` reads the marts and writes the Study Area coverage summary, the data-quality findings and the coverage map. Each command takes `--help`. The datasets, and the OSM scripts used for milestone 3, are described in [docs/data-sources.md](docs/data-sources.md).
+`fetch` skips files already downloaded; `--force` downloads them again under today's date. It also downloads OpenStreetMap (Geofabrik's Ontario extract, about 1 GB). It also downloads Geofabrik's January 1 snapshots of Ontario from 2014 (about 8 GB), which date OSM turn restrictions and one-way tags to the year ([ADR-0016](docs/adr/0016-openstreetmap-acquisition.md), amendment 2, and [data-sources.md](docs/data-sources.md#openstreetmap)). `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. `coverage` reads the marts and writes the Study Area coverage summary, the data-quality findings and the coverage map. Each command takes `--help`. The datasets, and the OSM scripts used for milestone 3, are described in [docs/data-sources.md](docs/data-sources.md).
+
+The Volume Model adds four:
+
+```bash
+uv run traffic-sim examples                  # one training example per count, approach, movement and hour, in /data/marts/
+uv run traffic-sim split --seed 20261204     # done once; the split is frozen in reference/split.yaml
+uv run traffic-sim train configs/lightgbm.yaml   # train, score the test sets into data/models/<config>/, log to data/mlflow/
+uv run traffic-sim evaluate PREDICTIONS      # metrics for any predictions table
+```
+
+`split` isn't rerun; it refuses to overwrite the frozen split. The exact commands behind each milestone 2 number are under Reproducing in the [write-up](docs/results/milestone-2-volume-model.md).
 
 ## Documentation
 
@@ -119,4 +130,6 @@ Contains information licensed under the Open Government Licence - Toronto. Map d
 
 ## License
 
-[MIT](LICENSE)
+[PolyForm Noncommercial 1.0.0](LICENSE), from 2026-12-08: free for personal, research, educational and other noncommercial use; commercial use needs written permission from Henry. Commits before this change were released under MIT, and copies made from them keep that licence.
+
+The data sources keep their own licences (above); the licence here covers the code only.

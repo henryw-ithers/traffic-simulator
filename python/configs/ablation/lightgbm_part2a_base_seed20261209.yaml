@@ -1,0 +1,78 @@
+# Noise check (Henry, 2026-12-09): the part 2a base with only the seed changed, to measure run-to-run spread for #36's keep threshold.
+# Model Config (ADR-0015): the part 2a base (issue #27). Part 1's final config
+# (configs/lightgbm.yaml) retrained without the Confirmation Set, which the
+# split file now records: its rows never reach a fit or early stopping, and
+# its intersections are never neighbours. Every part 2a comparison (#25) is
+# against this config's validation q50 result.
+#
+# Like-for-like: every part 2a comparison uses learning_rate 0.1 and
+# num_boost_round 8000 with early_stopping_rounds 100 (as below), part 1's final
+# settings, and changes only its features.
+#
+# Validation q50 (--q50-only, 2026-12-08, MLflow run b798ec44), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 1552:
+#   overall                          56.80 / 0.671  (n 375,084)
+#   unseen intersections             65.94 / 0.597  (n 209,976)
+#   2024 rows, other intersections   45.17 / 0.766  (n 165,108)
+# Part 1's final config scored 54.23 / 62.93 / 44.16 MAE: 2024 rows at the
+# Confirmation Set's intersections have left validation (181,344 to 165,108)
+# and its counts no longer train the model or feed neighbours.
+name: lightgbm_part2a_base_seed20261209
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 8000
+early_stopping_rounds: 100
+seed: 20261209
+split: ../../src/traffic_sim/reference/split.yaml
+# the sources and download dates of the examples; train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+  # Updated 2026-12-10 to today's examples, so #36 can rerun this config. Any
+  # result recorded above ran on the examples of its day, before some of these
+  # sources were added; this config's features don't read the ones it lacked.
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

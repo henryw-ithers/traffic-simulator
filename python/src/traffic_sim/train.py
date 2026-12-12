@@ -20,14 +20,18 @@ from pathlib import Path
 import duckdb
 import mlflow
 
-from traffic_sim.evaluate import evaluate
+from traffic_sim.evaluate import GEH_UNDER_5, evaluate
 from traffic_sim.historical_average import historical_average
 from traffic_sim.model_config import load_model_config
 from traffic_sim.quantile_lightgbm import quantile_lightgbm
 from traffic_sim.raw import BuildError
 from traffic_sim.split import (
+    CONFIRMATION,
+    VALIDATION,
     examples_provenance,
     examples_provenance_sql,
+    id_list,
+    load_split,
     provenance_text,
     require_examples,
 )
@@ -35,7 +39,32 @@ from traffic_sim.staging import sql_string
 
 EXPERIMENT = "volume-model"  # MLflow's word; not a GLOSSARY Experiment
 METRICS = ["n", "mae", "geh_under_5_share", "band_coverage"]
-Q50_ONLY_METRICS = {"validation_n", "validation_mae"}
+Q50_ONLY_METRICS = {
+    f"validation{half}_{name}"
+    for half in ("", "_unseen", "_next_year")
+    for name in ("n", "mae", "geh_under_5_share")
+}
+"""Validation overall and its two halves (``validation_halves``)."""
+CONFIRM_METRICS = {
+    f"{CONFIRMATION}_{name}" for name in ("n", "mae", "geh_under_5_share")
+}
+"""The Confirmation Set's, logged with ``confirm`` (issue #36)."""
+
+
+def validation_halves(predictions: Path, validation_ids: list[int]) -> dict:
+    """Validation's n, MAE and GEH share at its unseen intersections
+    (``validation_unseen_*``) and on its next-year rows elsewhere
+    (``validation_next_year_*``); empty if there are no validation rows."""
+    rows = duckdb.sql(f"""
+        SELECT centreline_intersection_id IN ({id_list(validation_ids)}) AS unseen,
+            count(*), avg(abs(q50 - volume)), avg(({GEH_UNDER_5})::INTEGER)
+        FROM read_parquet({sql_string(predictions)})
+        WHERE test_set = '{VALIDATION}' GROUP BY ALL""").fetchall()
+    return {
+        f"validation_{'unseen' if unseen else 'next_year'}_{name}": value
+        for unseen, *values in rows
+        for name, value in zip(["n", "mae", "geh_under_5_share"], values, strict=True)
+    }
 
 
 def train(
@@ -44,12 +73,16 @@ def train(
     out_dir: Path,
     mlflow_dir: Path,
     q50_only: bool = False,
+    confirm: bool = False,
 ) -> str:
     """Train, evaluate and log the Model Config at ``config_path``.
 
     ``q50_only`` (LightGBM, for feature selection) scores the q50 model on the
     validation set alone and logs only ``validation_n`` and ``validation_mae``,
-    with tag ``q50_only``. Returns the MLflow run ID. Raises BuildError on a bad
+    with tag ``q50_only``. ``confirm`` (with ``q50_only``, issue #36) also
+    scores that q50 model on the Confirmation Set, logging ``confirmation_n``,
+    ``confirmation_mae`` and ``confirmation_geh_under_5_share`` with tag
+    ``confirm``. Returns the MLflow run ID. Raises BuildError on a bad
     config or input.
     """
     config_path, out_dir = Path(config_path), Path(out_dir)
@@ -89,12 +122,15 @@ def train(
         )
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
-        importance, best = quantile_lightgbm(examples, config, predictions, q50_only)
+        importance, best, trained = quantile_lightgbm(
+            examples, config, predictions, q50_only, confirm
+        )
         importance_file = out_dir / "importance.parquet"
         con.register("importance", importance)
         write_with_provenance("importance", importance_file)
         artifacts.append(importance_file)
         params |= {f"best_iteration_{k}": v for k, v in best.items()}
+        params |= {f"rounds_trained_{k}": v for k, v in trained.items()}
     seconds = time.perf_counter() - started
 
     metrics_file = out_dir / "metrics.parquet"
@@ -110,9 +146,11 @@ def train(
         for test_set, *values in rows.fetchall()
         for name, value in zip(METRICS, values, strict=True)
     }
+    metrics |= validation_halves(predictions, load_split(config.split).validation_ids)
 
     if q50_only:
-        metrics = {k: v for k, v in metrics.items() if k in Q50_ONLY_METRICS}
+        kept = Q50_ONLY_METRICS | (CONFIRM_METRICS if confirm else set())
+        metrics = {k: v for k, v in metrics.items() if k in kept}
     params |= {
         "model": config.model,
         "seed": config.seed,
@@ -130,6 +168,7 @@ def train(
         params |= {
             "hp_num_boost_round": config.num_boost_round,
             "hp_early_stopping_rounds": config.early_stopping_rounds,
+            "hp_early_stopping_min_rounds": config.early_stopping_min_rounds,
         }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)
@@ -146,6 +185,7 @@ def train(
         mlflow.set_tags(
             {"config_sha256": digest, "config_name": config.name}
             | ({"q50_only": "true"} if q50_only else {})
+            | ({"confirm": "true"} if confirm else {})
         )
         mlflow.log_params(params)
         mlflow.log_metrics(metrics | {"training_seconds": seconds})

@@ -1,9 +1,20 @@
-"""Issue #20's leak audit of the point-in-time features on the real examples.
+"""Issue #20's leak audit of the point-in-time features on the real examples,
+with issue #33's area trends.
 
-(a) No ``street_neighbour_volume`` or ``last_volume`` comes from a count dated
-    on or after the example's date.
+(a) No ``street_neighbour_volume``, ``refit_street_neighbour_volume``,
+    ``last_volume``, ``area_trend`` or ``recent_area_trend`` comes from a count
+    dated on or after the example's date.
+    No ``next_signal_km`` comes from a signal activated on or after it (#34),
+    no ``turn_banned`` or ``right_on_red_banned`` (#30) from a turn
+    restriction known only on or after it, no ``turn_banned_via_slip_lane``
+    or ``turn_banned_at_divided_road`` set where ``turn_banned`` isn't, and
+    no turn graph feature (#32) from a graph with a restriction
+    known only on or after it.
 (b) None comes from a location test intersection, and no neighbour from a
-    validation intersection (the lag's source is the example's own
+    validation or Confirmation Set intersection (except a validation one in
+    the refit's), nor any area trend neighbour; ``area_trend`` and
+    ``growth_adjusted_last_volume`` are null at location test intersections
+    (the lag's source is the example's own
     intersection, so it must be null at location test intersections; at
     validation intersections selection blanks it, checked in (c)).
 (c) At predict time, through ``quantile_lightgbm.blank_history``: in
@@ -12,10 +23,14 @@
     location test intersections do. Validation's time half and time test rows
     (validation intersections included, which the refit learns from) keep
     history; they are reported only.
+(d) No one-way value (issue #29), which comes from today's Centreline, on an
+    example counted before a recorded layout change at its intersection.
+(e) No lane value (issue #31), from today's OpenStreetMap, on an example
+    counted before a recorded layout change at its intersection.
 
 Prints each check and exits 1 if any fails. Run from ``python/`` after
 ``traffic-sim examples``:
-``uv run python scripts/leak_audit.py ../data/examples/examples.parquet
+``uv run python scripts/leak_audit.py ../data/marts/examples.parquet
 configs/lightgbm.yaml``.
 """
 
@@ -27,6 +42,7 @@ import duckdb
 from traffic_sim.model_config import HISTORY_COLUMNS, load_model_config
 from traffic_sim.quantile_lightgbm import blank_history
 from traffic_sim.split import (
+    CONFIRMATION,
     LOCATION_TEST,
     TIME_TEST,
     TRAINING,
@@ -39,12 +55,16 @@ from traffic_sim.split import (
 
 
 def main(examples: Path, config_path: Path) -> int:
+    # The hourly mart beside the examples records each count's layout tags.
+    hourly = examples.parent / "turning_volumes_hourly.parquet"
     config = load_model_config(config_path)
     split = load_split(config.split)
     con = duckdb.connect()
     label_examples(con, examples, split).create_view("examples")
-    held_out = id_list(split.location_test_ids + split.validation_ids)
+    confirmation = split.confirmation.ids if split.confirmation else []
+    held_out = id_list(split.location_test_ids + split.validation_ids + confirmation)
     location_test = id_list(split.location_test_ids)
+    refit_held_out = id_list(split.location_test_ids + confirmation)
     counts = {
         "(a) neighbour source on or after the example date": """
             street_neighbour_volume IS NOT NULL
@@ -52,19 +72,79 @@ def main(examples: Path, config_path: Path) -> int:
         "(a) neighbour value without a source date": """
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_count_date IS NULL""",
+        "(a) refit neighbour source on or after the example date": """
+            refit_street_neighbour_volume IS NOT NULL
+            AND NOT refit_street_neighbour_count_date < count_date""",
+        "(a) refit neighbour value without a source date": """
+            refit_street_neighbour_volume IS NOT NULL
+            AND refit_street_neighbour_count_date IS NULL""",
         "(a) lag source on or after the example date": """
             last_volume IS NOT NULL AND NOT last_volume_count_date < count_date""",
         "(a) lag value without a source date": """
             last_volume IS NOT NULL AND last_volume_count_date IS NULL""",
-        "(b) neighbour at a location test or validation intersection": f"""
+        # Issue #30: a turn restriction counts only once known before the count.
+        "(a) turn restriction known on or after the example date": """
+            turn_banned IS NOT NULL AND turn_restriction_id IS NOT NULL
+            AND NOT turn_restriction_known_from < count_date""",
+        "(a) banned turn without a source restriction": """
+            turn_banned AND turn_restriction_id IS NULL""",
+        "(a) on-red rule known on or after the example date": """
+            right_on_red_banned IS NOT NULL
+            AND right_on_red_restriction_id IS NOT NULL
+            AND NOT right_on_red_restriction_known_from < count_date""",
+        "(a) on-red rule without a source restriction": """
+            right_on_red_banned AND right_on_red_restriction_id IS NULL""",
+        # Both describe the ban's relation, so follow turn_banned.
+        "(a) slip lane or divided road flag that doesn't follow turn_banned": """
+            (turn_banned_via_slip_lane OR turn_banned_at_divided_road)
+                IS DISTINCT FROM (turn_banned AND (turn_banned_via_slip_lane
+                    OR turn_banned_at_divided_road))
+            OR (turn_banned IS NULL) <> (turn_banned_via_slip_lane IS NULL)
+            OR (turn_banned IS NULL) <> (turn_banned_at_divided_road IS NULL)""",
+        # Issue #32: the turn graph holds only restrictions known before.
+        "(a) turn graph with a restriction known on or after the example date": """
+            turn_graph_known_from IS NOT NULL
+            AND NOT turn_graph_known_from < count_date""",
+        "(a) next signal activated on or after the example date": """
+            next_signal_km IS NOT NULL
+            AND NOT next_signal_activated < count_date""",
+        "(a) next signal without an activation date": """
+            next_signal_km IS NOT NULL AND next_signal_activated IS NULL""",
+        "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",
+        "(b) refit neighbour at a location test or Confirmation Set intersection": (
+            f"""refit_street_neighbour_volume IS NOT NULL
+            AND refit_street_neighbour_id IN ({refit_held_out})"""
+        ),
         "(b) lag at a location test intersection": f"""
             last_volume IS NOT NULL
             AND centreline_intersection_id IN ({location_test})""",
         "(b) lag at a location test intersection (by split_set)": f"""
             last_volume IS NOT NULL AND split_set = '{LOCATION_TEST}'""",
+        "(d) one-way value before a layout change": f"""
+            (approach_one_way IS NOT NULL OR exit_one_way IS NOT NULL)
+            AND count_id IN (SELECT count_id FROM read_parquet('{hourly.as_posix()}')
+                WHERE current_layout IS NOT DISTINCT FROM false)""",
+        "(e) lane value before a layout change": f"""
+            coalesce(approach_lanes, through_lanes, left_turn_lanes,
+                right_turn_lanes) IS NOT NULL
+            AND count_id IN (SELECT count_id FROM read_parquet('{hourly.as_posix()}')
+                WHERE current_layout IS NOT DISTINCT FROM false)""",
     }
+    for trend in ("area_trend", "recent_area_trend"):
+        counts |= {
+            f"(a) {trend} source on or after the example date": f"""
+                {trend} IS NOT NULL AND NOT {trend}_source_date < count_date""",
+            f"(a) {trend} value without a source date": f"""
+                {trend} IS NOT NULL AND {trend}_source_date IS NULL""",
+            f"(b) {trend} from a held-out or Confirmation Set intersection": f"""
+                list_has_any({trend}_neighbour_ids, [{held_out}])""",
+        }
+    counts["(b) area trend or growth-adjusted lag at a location test intersection"] = (
+        f"""(area_trend IS NOT NULL OR growth_adjusted_last_volume IS NOT NULL)
+            AND centreline_intersection_id IN ({location_test})"""
+    )
     failed = False
     [(rows, neighbours, lags)] = con.sql("""SELECT count(*),
         count(street_neighbour_volume), count(last_volume) FROM examples""").fetchall()
@@ -80,7 +160,7 @@ def main(examples: Path, config_path: Path) -> int:
     history = [c for c in HISTORY_COLUMNS if c in config.features]
     frame = con.sql(f"""SELECT split_set, never_counted,
             centreline_intersection_id AS intersection, {", ".join(history)}
-        FROM examples WHERE split_set <> '{UNUSED}'""").df()
+        FROM examples WHERE split_set NOT IN ('{UNUSED}', '{CONFIRMATION}')""").df()
     at_validation = frame.intersection.isin(split.validation_ids)
     location_test = frame.split_set == LOCATION_TEST
     train = frame.split_set == TRAINING

@@ -16,9 +16,11 @@ from traffic_sim.marts import (
     add_screening_fields,
     build_centreline_intersections_mart,
     build_count_locations_marts,
+    build_rapid_transit_stations_mart,
     build_signals_mart,
     build_turning_volumes_marts,
 )
+from traffic_sim.osm import stage_osm, stage_osm_history
 from traffic_sim.staging import (
     stage_centreline_intersections,
     stage_centreline_segments,
@@ -32,6 +34,7 @@ __all__ = ["LAYOUT_HISTORY_FILE", "STUDY_AREA_FILE", "build", "connect"]
 REFERENCE_DIR = Path(str(files("traffic_sim") / "reference"))
 STUDY_AREA_FILE = REFERENCE_DIR / "study_area.geojson"
 LAYOUT_HISTORY_FILE = REFERENCE_DIR / "layout_history.yaml"
+STATION_DATES_FILE = REFERENCE_DIR / "rapid_transit_station_dates.csv"
 
 
 def connect() -> duckdb.DuckDBPyConnection:
@@ -52,10 +55,12 @@ def build(
     out_dir: Path,
     study_area: Path = STUDY_AREA_FILE,
     layout_history: Path | None = None,
+    station_dates: Path | None = None,
 ) -> None:
     """Write ``out_dir/staged/*.parquet`` and ``out_dir/marts/*.parquet``.
 
-    ``layout_history`` defaults to ``LAYOUT_HISTORY_FILE``. Raises BuildError if
+    ``layout_history`` defaults to ``LAYOUT_HISTORY_FILE`` and ``station_dates``
+    to ``STATION_DATES_FILE``. Raises BuildError if
     a raw file is missing or lacks an expected column, or if the layout history
     is invalid.
     """
@@ -77,3 +82,8 @@ def build(
         build_turning_volumes_marts(con, staged_dir, marts_dir, study_area, events)
         add_screening_fields(con, marts_dir)
         stage_phase_events(con, raw_dir, staged_dir)
+        stage_osm(con, raw_dir, staged_dir, study_area)
+        stage_osm_history(con, raw_dir, staged_dir, study_area)
+        build_rapid_transit_stations_mart(
+            con, raw_dir, marts_dir, Path(station_dates or STATION_DATES_FILE)
+        )

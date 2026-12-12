@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from traffic_sim.cli import main
 from traffic_sim.model_config import ModelConfig, load_model_config
+from traffic_sim.quantile_lightgbm import mae_importance
 from traffic_sim.raw import BuildError
 from traffic_sim.split import Split
 from traffic_sim.train import train
@@ -113,6 +114,8 @@ def examples_frame() -> pd.DataFrame:
                             "layout_history_known": cid % 4 != 0,
                             "pandemic_period": year in (2020, 2021),
                             "last_volume": None if year == 2018 else round(volume),
+                            "street_neighbour_volume": round(volume * 0.9),
+                            "refit_street_neighbour_volume": round(volume * 0.9),
                             "volume": max(0, round(volume)),
                         })  # fmt: skip
     return pd.DataFrame(rows)
@@ -161,6 +164,10 @@ def read(path: Path) -> pd.DataFrame:
         ({"quantiles": [0.05, 0.5, 0.95]}, "quantiles"),
         ({"features": []}, "features"),
         ({"features": ["hour", "volume"]}, "volume"),
+        (
+            {"features": ["hour", "refit_street_neighbour_volume"]},
+            "refit_street_neighbour_volume",
+        ),
         ({"hyperparameters": {"objective": "l2"}}, "objective"),
         ({"hyperparameters": {"num_boost_round": 5}}, "num_boost_round"),
         ({"num_boost_round": 0}, "num_boost_round"),
@@ -213,6 +220,39 @@ def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
 
 
 # --- LightGBM -------------------------------------------------------------
+
+
+def run_rounds(run_dir: Path, name: str, **fields) -> tuple[pd.DataFrame, dict]:
+    config = write_config(run_dir / f"{name}.yaml", **fields)
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / name, run_dir / "mlflow",
+        q50_only=True,
+    )  # fmt: skip
+    preds = read(run_dir / name / "predictions.parquet")
+    return preds, mlflow.get_run(run_id).data.params
+
+
+def test_a_minimum_below_the_plain_early_stop_changes_nothing(run_dir: Path) -> None:
+    plain, plain_params = run_rounds(run_dir, "plain")
+    # patience 10, so plain early stopping can't stop before round 10
+    assert int(plain_params["rounds_trained_q50"]) >= 10
+    floored, params = run_rounds(run_dir, "floored", early_stopping_min_rounds=5)
+    pd.testing.assert_frame_equal(plain, floored)
+    for key in ("best_iteration_q50", "rounds_trained_q50"):
+        assert params[key] == plain_params[key]
+    assert params["hp_early_stopping_min_rounds"] == "5"
+    assert plain_params["hp_early_stopping_min_rounds"] == "0"
+
+
+def test_early_stopping_never_stops_before_the_minimum(run_dir: Path) -> None:
+    fields = {"early_stopping_rounds": 1, "num_boost_round": 60,
+              "hyperparameters": {"num_leaves": 7, "min_data_in_leaf": 5,
+                                  "learning_rate": 0.5}}  # fmt: skip
+    _, plain = run_rounds(run_dir, "plain", **fields)
+    assert int(plain["rounds_trained_q50"]) < 40  # plain stopping ends early
+    _, floored = run_rounds(run_dir, "floored", early_stopping_min_rounds=40, **fields)
+    assert int(floored["rounds_trained_q50"]) >= 40
+    assert int(floored["best_iteration_q50"]) <= int(floored["rounds_trained_q50"])
 
 
 def test_predicts_every_validation_and_test_row_in_order(run_dir: Path) -> None:
@@ -270,10 +310,12 @@ def test_pandemic_end_moves_the_weighted_window(run_dir: Path) -> None:
 LAG_FEATURES = [*FEATURES[:-1], "last_volume"]
 
 
-def change_last_volume(run_dir: Path, where: str, value: str) -> None:
+def change_last_volume(
+    run_dir: Path, where: str, value: str, column: str = "last_volume"
+) -> None:
     duckdb.connect().execute(f"""COPY (
         SELECT * REPLACE (CASE WHEN {where} THEN {value}
-            ELSE last_volume END AS last_volume)
+            ELSE {column} END AS {column})
         FROM '{run_dir / "examples.parquet"}') TO '{run_dir / "changed.parquet"}'
         (FORMAT parquet)""")
     (run_dir / "changed.parquet").replace(run_dir / "examples.parquet")
@@ -306,6 +348,30 @@ def test_time_test_rows_at_validation_intersections_keep_history(
     pd.testing.assert_frame_equal(
         before[~rows].drop(columns="last_volume"),
         after[~rows].drop(columns="last_volume"),
+    )
+
+
+def test_the_refit_reads_neighbours_at_validation_intersections_selection_doesnt(
+    run_dir: Path,
+) -> None:
+    features = [*FEATURES, "street_neighbour_volume"]
+    before = run_lightgbm(run_dir, "before", features=features)
+    # A time test row whose nearest neighbour is a validation intersection: only
+    # the refit's column has it (#28).
+    at_3 = "centreline_intersection_id = 3 AND count_date >= DATE '2025-01-01'"
+    change_last_volume(run_dir, at_3, "0", "refit_street_neighbour_volume")
+    after = run_lightgbm(run_dir, "after", features=features)
+    rows = (before.centreline_intersection_id == 3) & (before.test_set == "time_test")
+    assert rows.any()
+    assert not np.allclose(before.q50[rows], after.q50[rows])
+    # Selection never reads the refit's column.
+    change_last_volume(run_dir, "true", "0", "refit_street_neighbour_volume")
+    valid = before.test_set == "validation"
+    pd.testing.assert_frame_equal(
+        before[valid].drop(columns="refit_street_neighbour_volume"),
+        run_lightgbm(run_dir, "all", features=features)[valid].drop(
+            columns="refit_street_neighbour_volume"
+        ),
     )
 
 
@@ -395,6 +461,173 @@ def test_q50_only_scores_validation_alone_and_logs_its_mae(run_dir: Path) -> Non
     assert np.isclose(preds.q50, full.q50).mean() > 0.8
     run = mlflow.get_run(run_id)
     assert run.data.tags["q50_only"] == "true"
-    assert set(run.data.metrics) == {
-        "validation_n", "validation_mae", "training_seconds",
+    halves = [f"validation{half}_{name}" for half in ("", "_unseen", "_next_year")
+              for name in ("n", "mae", "geh_under_5_share")]  # fmt: skip
+    assert set(run.data.metrics) == {*halves, "training_seconds"}
+    # Unseen: intersection 3, 2018 to 2024; next year: 2024 at the nine others
+    # (11 and 12 too: validation is citywide). 12 rows per count.
+    assert run.data.metrics["validation_unseen_n"] == 7 * 12
+    assert run.data.metrics["validation_next_year_n"] == 9 * 12
+    unseen = preds.centreline_intersection_id == 3
+    error = (preds.q50 - preds.volume).abs()
+    assert np.isclose(run.data.metrics["validation_unseen_mae"], error[unseen].mean())
+    assert np.isclose(
+        run.data.metrics["validation_next_year_mae"], error[~unseen].mean()
+    )
+    m, c = preds.q50.clip(lower=0), preds.volume
+    geh_ok = (np.sqrt(2 * (m - c) ** 2 / (m + c)) < 5)[~unseen]
+    assert np.isclose(
+        run.data.metrics["validation_next_year_geh_under_5_share"], geh_ok.mean()
+    )
+
+
+# --- Confirmation Set (issue #27) ------------------------------------------
+
+AT_CONFIRMATION = "centreline_intersection_id = 4 AND count_date < DATE '2025-01-01'"
+
+
+def set_confirmation_volume(run_dir: Path, value: int) -> None:
+    duckdb.connect().execute(f"""COPY (
+        SELECT * REPLACE (CASE WHEN {AT_CONFIRMATION} THEN {value}
+            ELSE volume END AS volume)
+        FROM '{run_dir / "examples.parquet"}') TO '{run_dir / "changed.parquet"}'
+        (FORMAT parquet)""")
+    (run_dir / "changed.parquet").replace(run_dir / "examples.parquet")
+
+
+@pytest.mark.parametrize("q50_only", [False, True])
+def test_no_confirmation_set_row_reaches_any_fit_or_early_stopping(
+    run_dir: Path, q50_only: bool
+) -> None:
+    drawn = SPLIT.model_copy(
+        update={"confirmation": {"seed": 5, "share": 0.1,
+                                 "drawn": date(2026, 12, 8), "ids": [4]}}
+    )  # fmt: skip
+    (run_dir / "split.yaml").write_text(drawn.model_dump_json())
+    config = write_config(run_dir / "c.yaml")
+    runs = []
+    for value in (0, 100_000):
+        set_confirmation_volume(run_dir, value)
+        out = run_dir / str(value)
+        train(config, run_dir / "examples.parquet", out, run_dir / "mlflow", q50_only)
+        runs.append(read(out / "predictions.parquet"))
+    zeros, huge = runs
+    assert "confirmation" not in set(zeros.test_set)
+    at_4 = zeros.centreline_intersection_id == 4
+    # only intersection 4's time test rows are predicted there (full run)
+    assert set(zeros.test_set[at_4]) == (set() if q50_only else {"time_test"})
+    pd.testing.assert_frame_equal(
+        zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
+    )
+
+
+def with_confirmation_set(run_dir: Path) -> None:
+    drawn = SPLIT.model_copy(
+        update={"confirmation": {"seed": 5, "share": 0.1,
+                                 "drawn": date(2026, 12, 8), "ids": [4]}}
+    )  # fmt: skip
+    (run_dir / "split.yaml").write_text(drawn.model_dump_json())
+
+
+def test_confirm_scores_the_confirmation_set_with_the_selection_model(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    config = write_config(run_dir / "c.yaml", features=LAG_FEATURES)
+    examples, mlflow_dir = run_dir / "examples.parquet", run_dir / "mlflow"
+    plain = train(config, examples, run_dir / "plain", mlflow_dir, q50_only=True)
+    confirmed = train(
+        config, examples, run_dir / "confirmed", mlflow_dir, q50_only=True,
+        confirm=True,
+    )  # fmt: skip
+    preds = read(run_dir / "confirmed" / "predictions.parquet")
+    rows = preds.test_set == "confirmation"
+    # Intersection 4 before the cut-off: 2018 to 2024, 12 rows per count.
+    assert set(preds.centreline_intersection_id[rows]) == {4}
+    assert rows.sum() == 7 * 12
+    # Validation is scored as without --confirm.
+    pd.testing.assert_frame_equal(
+        read(run_dir / "plain" / "predictions.parquet"),
+        preds[~rows].reset_index(drop=True),
+    )
+    metrics = mlflow.get_run(confirmed).data.metrics
+    assert {k: v for k, v in metrics.items() if not k.startswith("confirmation")
+            and k != "training_seconds"} == {
+        k: v for k, v in mlflow.get_run(plain).data.metrics.items()
+        if k != "training_seconds"
     }  # fmt: skip
+    error = (preds.q50 - preds.volume).abs()[rows]
+    assert metrics["confirmation_n"] == 7 * 12
+    assert np.isclose(metrics["confirmation_mae"], error.mean())
+    assert "confirmation_geh_under_5_share" in metrics
+
+
+def confirm_run(run_dir: Path, name: str) -> pd.DataFrame:
+    config = write_config(run_dir / "c.yaml", features=LAG_FEATURES)
+    train(config, run_dir / "examples.parquet", run_dir / name, run_dir / "mlflow",
+          q50_only=True, confirm=True)  # fmt: skip
+    return read(run_dir / name / "predictions.parquet")
+
+
+def test_confirmation_set_rows_look_never_counted(run_dir: Path) -> None:
+    with_confirmation_set(run_dir)
+    before = confirm_run(run_dir, "before")
+    change_last_volume(run_dir, "centreline_intersection_id = 4", "0")
+    after = confirm_run(run_dir, "after")
+    pd.testing.assert_frame_equal(
+        before.drop(columns="last_volume"), after.drop(columns="last_volume")
+    )
+
+
+def test_confirm_keeps_confirmation_set_labels_out_of_every_fit(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    set_confirmation_volume(run_dir, 0)
+    zeros = confirm_run(run_dir, "zeros")
+    set_confirmation_volume(run_dir, 100_000)
+    huge = confirm_run(run_dir, "huge")
+    assert (zeros.test_set == "confirmation").any()
+    pd.testing.assert_frame_equal(zeros[["q50"]], huge[["q50"]])
+
+
+@pytest.mark.parametrize("q50_only", [False, True])
+def test_confirm_is_refused_outside_q50_only_or_without_a_confirmation_set(
+    run_dir: Path, q50_only: bool
+) -> None:
+    if not q50_only:
+        with_confirmation_set(run_dir)
+    config = write_config(run_dir / "c.yaml")
+    with pytest.raises(BuildError, match="--confirm"):
+        train(config, run_dir / "examples.parquet", run_dir / "out",
+              run_dir / "mlflow", q50_only=q50_only, confirm=True)  # fmt: skip
+
+
+def test_cli_confirm_flag(run_dir: Path, capsys) -> None:
+    with_confirmation_set(run_dir)
+    config = write_config(run_dir / "c.yaml")
+    assert main(["train", str(config), "--examples", str(run_dir / "examples.parquet"),
+                 "--out-dir", str(run_dir / "cli"), "--mlflow-dir",
+                 str(run_dir / "mlflow"), "--q50-only", "--confirm"]) == 0  # fmt: skip
+    preds = read(run_dir / "cli" / "predictions.parquet")
+    assert (preds.test_set == "confirmation").any()
+
+
+class _UsesOnlyA:
+    """A fitted model stand-in whose predictions read column ``a`` alone."""
+
+    def fit(self, x, y):  # scikit-learn's estimator checks look for it
+        return self
+
+    def predict(self, x: pd.DataFrame) -> np.ndarray:
+        return np.asarray(x["a"], dtype=float)
+
+
+def test_importance_of_an_unused_feature_is_zero_when_rows_are_sampled() -> None:
+    rng = np.random.default_rng(1)
+    x = pd.DataFrame({"a": rng.normal(size=400), "b": rng.normal(size=400)})
+    y = x["a"].to_numpy() + rng.normal(size=400)
+    importance = mae_importance(_UsesOnlyA(), x, y, ["a", "b"], seed=7, rows=50)
+    by_feature = importance.set_index("feature")
+    assert by_feature.loc["b", "mae_increase_mean"] == 0.0
+    assert by_feature.loc["a", "mae_increase_mean"] > 0.0
