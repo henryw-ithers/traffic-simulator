@@ -14,8 +14,11 @@ intersections too, so validation rehearses the location test; the refit learns
 from validation's counts, so there validation intersections keep their history
 (time test rows there included), and the same-street neighbour features come
 from the ``refit_`` columns, whose neighbours may be validation intersections.
-The three predictions are sorted per row so
-q10 <= q50 <= q90.
+With the Model Config's ``target_transform``
+``sqrt`` (issue #39) every model, selection and refit, learns the square root
+of the volume, and each prediction is clipped at 0 and squared back to
+vehicles before anything else reads it. The three predictions are sorted per
+row so q10 <= q50 <= q90.
 
 Permutation importance: the validation q50 model's increase in MAE on the
 validation set when one feature is shuffled (seeded).
