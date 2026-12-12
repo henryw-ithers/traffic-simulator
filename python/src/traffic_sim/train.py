@@ -2,8 +2,10 @@
 names, score it with ``evaluate`` and log the run to MLflow.
 
 Writes ``predictions.parquet``, ``metrics.parquet`` and, for LightGBM,
-``importance.parquet`` to the output folder, each with the examples' source
-datasets and download dates in a ``provenance`` column. The MLflow store is local:
+``importance.parquet`` and ``validation_curve.parquet`` (the q50 model's
+validation loss per round, issue #39) to the output folder, each with the
+examples' source datasets and download dates in a ``provenance`` column. The
+MLflow store is local:
 ``mlflow.db`` (SQLite) and ``artifacts/`` in the MLflow folder. Each run records
 the config file's SHA-256 (tag ``config_sha256``), its parameters, the
 whole-test-set metrics, the examples' provenance (parameter ``provenance``),
@@ -122,13 +124,16 @@ def train(
         )
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
-        importance, best, trained = quantile_lightgbm(
+        importance, best, trained, curve = quantile_lightgbm(
             examples, config, predictions, q50_only, confirm
         )
         importance_file = out_dir / "importance.parquet"
         con.register("importance", importance)
         write_with_provenance("importance", importance_file)
-        artifacts.append(importance_file)
+        curve_file = out_dir / "validation_curve.parquet"
+        con.register("curve", curve)
+        write_with_provenance("curve", curve_file)
+        artifacts += [importance_file, curve_file]
         params |= {f"best_iteration_{k}": v for k, v in best.items()}
         params |= {f"rounds_trained_{k}": v for k, v in trained.items()}
     seconds = time.perf_counter() - started

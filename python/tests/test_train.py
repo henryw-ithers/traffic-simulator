@@ -631,3 +631,31 @@ def test_importance_of_an_unused_feature_is_zero_when_rows_are_sampled() -> None
     by_feature = importance.set_index("feature")
     assert by_feature.loc["b", "mae_increase_mean"] == 0.0
     assert by_feature.loc["a", "mae_increase_mean"] > 0.0
+
+
+# --- Stopping rule and square-root target (issue #39) -----------------------
+
+
+def curve_of(run_dir: Path, name: str) -> pd.DataFrame:
+    return pd.read_parquet(run_dir / name / "validation_curve.parquet")
+
+
+def test_the_q50_validation_curve_is_saved_one_row_per_round(run_dir: Path) -> None:
+    config = write_config(run_dir / "curve.yaml")
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / "curve", run_dir / "mlflow",
+        q50_only=True,
+    )  # fmt: skip
+    preds = read(run_dir / "curve" / "predictions.parquet")
+    params = mlflow.get_run(run_id).data.params
+    curve = curve_of(run_dir, "curve")
+    rounds = int(params["rounds_trained_q50"])
+    assert list(curve["round"]) == list(range(1, rounds + 1))
+    assert curve.provenance.notna().all()
+    # q50's pinball loss is half the absolute error, so at the best round (the
+    # model the predictions come from) it is half the validation MAE.
+    best = int(params["best_iteration_q50"])
+    loss = curve.set_index("round").validation_pinball_loss
+    assert np.isclose(2 * loss[best], (preds.q50 - preds.volume).abs().mean())
+    logged = {a.path for a in mlflow.MlflowClient().list_artifacts(run_id)}
+    assert "validation_curve.parquet" in logged

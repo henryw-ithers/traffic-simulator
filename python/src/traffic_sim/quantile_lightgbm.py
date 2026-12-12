@@ -111,11 +111,14 @@ def quantile_lightgbm(
     out: Path,
     q50_only: bool = False,
     confirm: bool = False,
-) -> tuple[pd.DataFrame, dict[str, int], dict[str, int]]:
+) -> tuple[pd.DataFrame, dict[str, int], dict[str, int], pd.DataFrame]:
     """Write the predictions table to ``out``.
 
     Returns the permutation importance table, each quantile's best iteration
-    count and the rounds each selection fit trained. Raises BuildError if an
+    count, the rounds each selection fit trained and the validation curve: the
+    q50 selection model's validation loss (LightGBM's quantile metric, the
+    weighted pinball loss) at every round it trained, columns ``round`` and
+    ``validation_pinball_loss`` (issue #39). Raises BuildError if an
     input or feature is missing, or if ``confirm`` is set without ``q50_only``
     or a Confirmation Set.
     """
@@ -212,6 +215,13 @@ def quantile_lightgbm(
             predicted[test, i] = refit.predict(x_refit[test])
         if name == "q50":
             median_model = selected
+            losses = selected.evals_result_["valid_0"]["quantile"]
+            curve = pd.DataFrame(
+                {
+                    "round": np.arange(1, len(losses) + 1),
+                    "validation_pinball_loss": losses,
+                }
+            )
             if confirmation.any():
                 predicted[confirmation, i] = selected.predict(x[confirmation])
     if q50_only:
@@ -236,7 +246,7 @@ def quantile_lightgbm(
     importance = mae_importance(
         median_model, x[valid], y[valid.to_numpy()], config.features, config.seed
     )
-    return importance, best, trained
+    return importance, best, trained, curve
 
 
 def mae_importance(
