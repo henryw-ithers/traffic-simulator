@@ -7,7 +7,15 @@
 # Confirmation Set with `train --q50-only --confirm`, against the base run the
 # same way.
 #
-# RESULT
+# Validation q50 with --confirm (2026-12-12, MLflow run 86c5d70a), MAE in
+# vehicles per hour / share of rows with GEH < 5, best iteration 7971:
+#   overall                          47.70 / 0.731  base 55.59 / 0.666
+#   unseen intersections             57.02 / 0.671  base 64.90 / 0.592
+#   2024 rows, other intersections   35.85 / 0.807  base 43.75 / 0.761
+#   Confirmation Set                 63.46 / 0.626  base 68.11 / 0.578
+#                                    (n 177,276; base run 26fe2355)
+# Validation gain 7.88; Confirmation Set gain 4.65, at least half (3.94):
+# confirmed under spec #25's test.
 name: lightgbm_part2a_kept
 model: lightgbm
 features:

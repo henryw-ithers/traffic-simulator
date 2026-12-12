@@ -127,7 +127,23 @@ Three of the kept groups (lanes, one-ways, access and spacing) pass only the sin
 
 ## Confirmation
 
-CONFIRMATION
+The **Confirmation Set** is 10% of the training intersections, drawn with its own seed before part 2 (#27). None of its counts (177,276 rows before the test cut-off) has reached a fit, early stopping or any comparison above. It checks that the kept set's gain isn't an artefact of choosing on validation: if the gain came from validation's quirks, it would shrink on intersections no decision has touched. Spec #25's test: the kept set must keep **at least half of its validation gain** there. A shortfall goes to Henry, not adjusted.
+
+How it was scored (`train --q50-only --confirm`, new in #36): the same median model each run selects on validation (trained on training rows, early stopping on validation) also predicts the Confirmation Set's rows. Its intersections were never in training, so their history columns (last count, years since it) are blanked, as at validation's unseen intersections. The set was scored twice, once with the kept set and once with the base, since the gain is the difference between the two. Both runs were made after the keep decision above, and nothing was changed after them.
+
+| Run | MLflow | Best round | Validation MAE | Unseen MAE | Confirmation MAE | Confirmation GEH < 5 |
+|---|---|---:|---:|---:|---:|---:|
+| base | 26fe2355 | 4,937 | 55.59 | 64.90 | 68.11 | 0.578 |
+| kept set (groups 1, 3, 4, 6) | 86c5d70a | 7,971 | 47.70 | 57.02 | 63.46 | 0.626 |
+| gain (base minus kept) | | | 7.88 | 7.87 | **4.65** | +0.047 |
+
+The base's confirmation run reproduced its selection run exactly (validation MAE 55.5874, best round 4,937), as deterministic training should.
+
+**Result: confirmed.** The kept set lowers Confirmation Set MAE by 4.65 vehicles an hour. Half its validation gain is 3.94, so it keeps 59% of the gain and passes. The test passes against the unseen-intersection gain too (half of 7.87 is 3.94): the Confirmation Set's rows all look never counted, so that is the closer comparison.
+
+The gain is smaller there than on validation (4.65 against 7.88), and both models miss by more on the Confirmation Set (68.1 and 63.5) than at validation's unseen intersections (64.9 and 57.0). Some shrinkage is expected when the choice was made on validation. Why both models find the Confirmation Set harder wasn't investigated: that would mean studying its rows, which its single use rules out.
+
+The kept set also scores 0.20 better on validation than all seven groups (47.70 against 47.91), within noise: leaving out groups 2, 5 and 7 costs nothing.
 
 ## Known limits
 
