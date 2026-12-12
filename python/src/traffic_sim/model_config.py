@@ -62,8 +62,14 @@ SET_BY_CONFIG = {
     "verbosity",
     "num_boost_round",
     "early_stopping_rounds",
+    # bagging (``bagging_fraction``, ``bagging_freq``) draws from ``seed``
+    "bagging_seed",
 }
-"""LightGBM parameters train sets itself from the config's other fields."""
+"""LightGBM parameters train sets itself from the config's other fields.
+
+Any other LightGBM parameter passes through ``hyperparameters``, among them
+bagging, ``max_depth``, ``cat_smooth`` and ``min_data_per_group`` (issue #39),
+under the config's ``seed`` and ``deterministic``."""
 
 
 class ModelConfig(BaseModel):

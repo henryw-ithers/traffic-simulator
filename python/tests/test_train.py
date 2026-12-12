@@ -170,6 +170,7 @@ def read(path: Path) -> pd.DataFrame:
         ),
         ({"hyperparameters": {"objective": "l2"}}, "objective"),
         ({"hyperparameters": {"num_boost_round": 5}}, "num_boost_round"),
+        ({"hyperparameters": {"bagging_seed": 5}}, "bagging_seed"),
         ({"num_boost_round": 0}, "num_boost_round"),
         ({"pandemic_weight": 0}, "pandemic_weight"),
         ({"exclude_pandemic_period": True}, "exclude_pandemic_period"),
@@ -749,3 +750,27 @@ def test_sqrt_permutation_importance_is_in_vehicles(run_dir: Path) -> None:
     ]
     # In square-root units the top increase would be about 20 times smaller.
     assert top[1] > top[0] / 4
+
+
+PASS_THROUGH = {"bagging_fraction": 0.5, "bagging_freq": 1, "max_depth": 2,
+                "cat_smooth": 5.0, "min_data_per_group": 20}  # fmt: skip
+
+
+def test_bagging_depth_and_categorical_settings_reach_lightgbm_and_are_logged(
+    run_dir: Path,
+) -> None:
+    base = {"num_leaves": 7, "min_data_in_leaf": 5, "learning_rate": 0.1}
+    plain, _ = run_rounds(run_dir, "plain", hyperparameters=base)
+    for setting in (["bagging_fraction", "bagging_freq"], ["max_depth"]):
+        changed, params = run_rounds(
+            run_dir, setting[0],
+            hyperparameters=base | {k: PASS_THROUGH[k] for k in setting},
+        )  # fmt: skip
+        assert not np.allclose(plain.q50, changed.q50), setting
+        for key in setting:
+            assert params[f"hp_{key}"] == str(PASS_THROUGH[key])
+    # Bagging draws its rows from the Model Config's seed: reruns match.
+    every, params = run_rounds(run_dir, "all", hyperparameters=base | PASS_THROUGH)
+    again, _ = run_rounds(run_dir, "again", hyperparameters=base | PASS_THROUGH)
+    pd.testing.assert_frame_equal(every, again)
+    assert {f"hp_{key}" for key in PASS_THROUGH} <= set(params)
