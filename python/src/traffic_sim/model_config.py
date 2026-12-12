@@ -81,6 +81,10 @@ class ModelConfig(BaseModel):
     # lightgbm only: early stopping may not stop before this round (0: no
     # minimum; Henry, 2026-12-11, #36)
     early_stopping_min_rounds: int = Field(default=0, ge=0)
+    # lightgbm only: early stopping's minimum improvement, in vehicles of
+    # validation MAE; quantile_lightgbm converts it to the pinball-loss units
+    # early stopping measures (0: any improvement counts; issue #39)
+    early_stopping_min_improvement: float = Field(default=0.0, ge=0)
     quantiles: list[float] = BAND
     seed: int
     split: Path
@@ -117,14 +121,16 @@ class ModelConfig(BaseModel):
                     "num_boost_round",
                     "early_stopping_rounds",
                     "early_stopping_min_rounds",
+                    "early_stopping_min_improvement",
                 }
                 & self.model_fields_set
             ):
                 raise ValueError(
                     "historical_average takes no features, hyperparameters, "
                     "num_boost_round, early_stopping_rounds, "
-                    "early_stopping_min_rounds, pandemic_weight or "
-                    "history_mask_share (its grouping keys are fixed)"
+                    "early_stopping_min_rounds, early_stopping_min_improvement, "
+                    "pandemic_weight or history_mask_share (its grouping keys "
+                    "are fixed)"
                 )
         else:
             if not self.features:

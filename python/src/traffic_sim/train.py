@@ -5,12 +5,12 @@ Writes ``predictions.parquet``, ``metrics.parquet`` and, for LightGBM,
 ``importance.parquet`` and ``validation_curve.parquet`` (the q50 model's
 validation loss per round, issue #39) to the output folder, each with the
 examples' source datasets and download dates in a ``provenance`` column. The
-MLflow store is local:
-``mlflow.db`` (SQLite) and ``artifacts/`` in the MLflow folder. Each run records
-the config file's SHA-256 (tag ``config_sha256``), its parameters, the
-whole-test-set metrics, the examples' provenance (parameter ``provenance``),
-and the config, split file and tables as artifacts. If the Model Config pins a
-provenance, examples from any other sources are refused.
+MLflow store is local: ``mlflow.db`` (SQLite) and ``artifacts/`` in the MLflow
+folder. Each run records the config file's SHA-256 (tag ``config_sha256``),
+its parameters, the whole-test-set metrics, the examples' provenance
+(parameter ``provenance``), and the config, split file and tables as
+artifacts. If the Model Config pins a provenance, examples from any other
+sources are refused.
 """
 
 from __future__ import annotations
@@ -124,18 +124,17 @@ def train(
         )
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
-        importance, best, trained, curve = quantile_lightgbm(
-            examples, config, predictions, q50_only, confirm
-        )
+        fitted = quantile_lightgbm(examples, config, predictions, q50_only, confirm)
         importance_file = out_dir / "importance.parquet"
-        con.register("importance", importance)
+        con.register("importance", fitted.importance)
         write_with_provenance("importance", importance_file)
         curve_file = out_dir / "validation_curve.parquet"
-        con.register("curve", curve)
+        con.register("curve", fitted.curve)
         write_with_provenance("curve", curve_file)
         artifacts += [importance_file, curve_file]
-        params |= {f"best_iteration_{k}": v for k, v in best.items()}
-        params |= {f"rounds_trained_{k}": v for k, v in trained.items()}
+        params |= {f"best_iteration_{k}": v for k, v in fitted.best_iteration.items()}
+        params |= {f"rounds_trained_{k}": v for k, v in fitted.rounds_trained.items()}
+        params["early_stopping_min_delta"] = fitted.min_delta
     seconds = time.perf_counter() - started
 
     metrics_file = out_dir / "metrics.parquet"
@@ -174,6 +173,9 @@ def train(
             "hp_num_boost_round": config.num_boost_round,
             "hp_early_stopping_rounds": config.early_stopping_rounds,
             "hp_early_stopping_min_rounds": config.early_stopping_min_rounds,
+            "hp_early_stopping_min_improvement": (
+                config.early_stopping_min_improvement
+            ),
         }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)

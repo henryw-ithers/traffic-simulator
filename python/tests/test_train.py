@@ -659,3 +659,30 @@ def test_the_q50_validation_curve_is_saved_one_row_per_round(run_dir: Path) -> N
     assert np.isclose(2 * loss[best], (preds.q50 - preds.volume).abs().mean())
     logged = {a.path for a in mlflow.MlflowClient().list_artifacts(run_id)}
     assert "validation_curve.parquet" in logged
+
+
+def test_a_huge_minimum_improvement_keeps_round_one_as_the_best(
+    run_dir: Path,
+) -> None:
+    # No later round beats round 1 by 1,000 vehicles of MAE, so early stopping
+    # ends the fit after round 1 plus the patience (10).
+    _, params = run_rounds(run_dir, "huge", early_stopping_min_improvement=1000)
+    assert (params["best_iteration_q50"], params["rounds_trained_q50"]) == ("1", "11")
+    assert params["hp_early_stopping_min_improvement"] == "1000.0"
+
+
+def test_the_minimum_improvement_is_in_vehicles_of_validation_mae(
+    run_dir: Path,
+) -> None:
+    fields = {"early_stopping_rounds": 5, "num_boost_round": 400}
+    _, plain = run_rounds(run_dir, "plain", **fields)
+    _, params = run_rounds(run_dir, "floor", early_stopping_min_improvement=2, **fields)
+    # q50's pinball loss is half the MAE: 2 vehicles of MAE is 1 of loss.
+    assert float(params["early_stopping_min_delta"]) == 1.0
+    assert int(params["rounds_trained_q50"]) < int(plain["rounds_trained_q50"])
+    mae = 2 * curve_of(run_dir, "floor").validation_pinball_loss.to_numpy()
+    best = int(params["best_iteration_q50"])
+    # The fit stopped because the patience's rounds after the best brought
+    # less than 2 vehicles of MAE.
+    assert len(mae) == best + 5
+    assert mae[best:].min() >= mae[best - 1] - 2

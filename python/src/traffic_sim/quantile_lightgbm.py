@@ -29,6 +29,7 @@ intersections; they still never reach a fit or early stopping.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
@@ -85,13 +86,15 @@ def blank_history(
     return x
 
 
-def early_stopping_from(patience: int, min_rounds: int):
+def early_stopping_from(patience: int, min_rounds: int, min_delta: float = 0.0):
     """LightGBM's early stopping, except that it may not stop before round
     ``min_rounds``: the best iteration is still tracked from round 1, and a
-    stop the patience rule calls earlier is ignored until then. The callback's
+    stop the patience rule calls earlier is ignored until then. A round is a
+    new best only if it beats the last best by more than ``min_delta``
+    (LightGBM's ``min_delta``, in the metric's units). The callback's
     ``rounds`` is how many rounds the fit trained (LightGBM keeps only the
     trees up to the best iteration)."""
-    plain = lgb.early_stopping(patience, verbose=False)
+    plain = lgb.early_stopping(patience, verbose=False, min_delta=min_delta)
 
     def callback(env) -> None:
         callback.rounds = env.iteration + 1
@@ -105,20 +108,39 @@ def early_stopping_from(patience: int, min_rounds: int):
     return callback
 
 
+def pinball_min_delta(config: ModelConfig) -> float:
+    """Early stopping's ``min_delta`` for the Model Config's minimum
+    improvement, which is in vehicles of validation MAE.
+
+    Early stopping measures the (weighted) pinball loss, which for q50 is half
+    the absolute error: so ``min_delta`` is half the minimum improvement. The
+    q10 and q90 models, which have no MAE, stop on the same ``min_delta``.
+    """
+    return config.early_stopping_min_improvement / 2
+
+
+@dataclass(frozen=True)
+class LightGBMResult:
+    """What a ``quantile_lightgbm`` fit reports besides its predictions."""
+
+    importance: pd.DataFrame  # permutation importance (``mae_importance``)
+    best_iteration: dict[str, int]  # per quantile
+    rounds_trained: dict[str, int]  # per quantile, by its selection fit
+    # the q50 selection model's validation loss (LightGBM's quantile metric,
+    # the weighted pinball loss) at every round it trained, columns ``round``
+    # and ``validation_pinball_loss`` (issue #39)
+    curve: pd.DataFrame
+    min_delta: float  # early stopping's, from ``pinball_min_delta``
+
+
 def quantile_lightgbm(
     examples: Path,
     config: ModelConfig,
     out: Path,
     q50_only: bool = False,
     confirm: bool = False,
-) -> tuple[pd.DataFrame, dict[str, int], dict[str, int], pd.DataFrame]:
-    """Write the predictions table to ``out``.
-
-    Returns the permutation importance table, each quantile's best iteration
-    count, the rounds each selection fit trained and the validation curve: the
-    q50 selection model's validation loss (LightGBM's quantile metric, the
-    weighted pinball loss) at every round it trained, columns ``round`` and
-    ``validation_pinball_loss`` (issue #39). Raises BuildError if an
+) -> LightGBMResult:
+    """Write the predictions table to ``out``. Raises BuildError if an
     input or feature is missing, or if ``confirm`` is set without ``q50_only``
     or a Confirmation Set.
     """
@@ -187,6 +209,7 @@ def quantile_lightgbm(
         model = lgb.LGBMRegressor(n_estimators=n, alpha=alpha, **params)
         return model.fit(x[rows], y[rows], sample_weight=weight[rows], **kwargs)
 
+    min_delta = pinball_min_delta(config)
     predicted = np.zeros((len(frame), len(QUANTILE_COLUMNS)))
     best: dict[str, int] = {}
     trained: dict[str, int] = {}
@@ -195,7 +218,9 @@ def quantile_lightgbm(
     ):
         if q50_only and name != "q50":
             continue
-        stopping = early_stopping_from(patience, config.early_stopping_min_rounds)
+        stopping = early_stopping_from(
+            patience, config.early_stopping_min_rounds, min_delta
+        )
         selected = fit(
             x,
             train,
@@ -246,7 +271,7 @@ def quantile_lightgbm(
     importance = mae_importance(
         median_model, x[valid], y[valid.to_numpy()], config.features, config.seed
     )
-    return importance, best, trained, curve
+    return LightGBMResult(importance, best, trained, curve, min_delta)
 
 
 def mae_importance(
