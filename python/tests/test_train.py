@@ -175,6 +175,8 @@ def read(path: Path) -> pd.DataFrame:
         ({"exclude_pandemic_period": True}, "exclude_pandemic_period"),
         ({"pandemic_end": "2019-12-31"}, "pandemic_end"),
         ({"history_mask_share": 1}, "history_mask_share"),
+        ({"target_transform": "log"}, "target_transform"),
+        ({"early_stopping_min_improvement": -1}, "early_stopping_min_improvement"),
         ({"model": "historical_average"}, "features"),
     ],
 )
@@ -217,6 +219,12 @@ def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
             name="b", model="historical_average", seed=0, split="s.yaml",
             early_stopping_rounds=10,
         )  # fmt: skip
+    for field in ({"target_transform": "sqrt"}, {"early_stopping_min_improvement": 1}):
+        with pytest.raises(ValidationError, match=next(iter(field))):
+            ModelConfig(
+                name="b", model="historical_average", seed=0, split="s.yaml",
+                **field,
+            )  # fmt: skip
 
 
 # --- LightGBM -------------------------------------------------------------
@@ -277,12 +285,15 @@ def test_two_runs_with_the_same_config_and_seed_are_identical(run_dir: Path) -> 
     )
 
 
-def test_no_held_out_or_post_cut_off_label_reaches_training(run_dir: Path) -> None:
+@pytest.mark.parametrize("target_transform", ["none", "sqrt"])
+def test_no_held_out_or_post_cut_off_label_reaches_training(
+    run_dir: Path, target_transform: str
+) -> None:
     # Same features, wildly different held-out labels: predictions must not move.
     write_examples(run_dir / "examples.parquet", held_out_volume=0)
-    zeros = run_lightgbm(run_dir, "zeros")
+    zeros = run_lightgbm(run_dir, "zeros", target_transform=target_transform)
     write_examples(run_dir / "examples.parquet", held_out_volume=100_000)
-    huge = run_lightgbm(run_dir, "huge")
+    huge = run_lightgbm(run_dir, "huge", target_transform=target_transform)
     pd.testing.assert_frame_equal(
         zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
     )
@@ -686,3 +697,55 @@ def test_the_minimum_improvement_is_in_vehicles_of_validation_mae(
     # less than 2 vehicles of MAE.
     assert len(mae) == best + 5
     assert mae[best:].min() >= mae[best - 1] - 2
+
+
+def test_sqrt_predictions_are_squared_back_to_vehicles_and_ordered(
+    run_dir: Path,
+) -> None:
+    plain = run_lightgbm(run_dir, "plain")
+    rooted = run_lightgbm(run_dir, "rooted", target_transform="sqrt")
+    quantiles = rooted[["q10", "q50", "q90"]]
+    assert (quantiles >= 0).all().all()
+    assert ((rooted.q10 <= rooted.q50) & (rooted.q50 <= rooted.q90)).all()
+    assert not np.allclose(plain.q50, rooted.q50)
+    # In vehicles, not square-root units: the fixture's volumes are 20 to 600
+    # vehicles (square roots 4 to 25), and both models' MAE is about 12.
+    plain_mae = (plain.q50 - plain.volume).abs().mean()
+    rooted_mae = (rooted.q50 - rooted.volume).abs().mean()
+    assert rooted_mae < 2 * plain_mae
+    assert main(["evaluate", str(run_dir / "rooted" / "predictions.parquet")]) == 0
+
+
+def test_sqrt_q50_is_the_square_of_the_model_s_prediction(run_dir: Path) -> None:
+    preds, params = run_rounds(run_dir, "rooted", target_transform="sqrt")
+    loss = curve_of(run_dir, "rooted").set_index("round").validation_pinball_loss
+    best = int(params["best_iteration_q50"])
+    # The curve is in square-root units: half the mean absolute error between
+    # the square roots of the volume and of q50.
+    error = (np.sqrt(preds.q50) - np.sqrt(preds.volume)).abs().mean()
+    assert np.isclose(2 * loss[best], error)
+    assert params["hp_target_transform"] == "sqrt"
+
+
+def test_sqrt_minimum_improvement_is_converted_with_the_validation_volumes(
+    run_dir: Path,
+) -> None:
+    preds, params = run_rounds(
+        run_dir, "rooted", target_transform="sqrt", early_stopping_min_improvement=2
+    )
+    # To first order, a change of d in mean |sqrt(m) - sqrt(c)| is a change of
+    # 2 * mean(sqrt(c)) * d in MAE; pinball loss is half of either. Every
+    # fixture weight is 1, so the weighted mean is the plain one.
+    root_mean = np.sqrt(preds.volume).mean()
+    assert np.isclose(float(params["early_stopping_min_delta"]), 2 / 4 / root_mean)
+
+
+def test_sqrt_permutation_importance_is_in_vehicles(run_dir: Path) -> None:
+    run_lightgbm(run_dir, "plain")
+    run_lightgbm(run_dir, "rooted", target_transform="sqrt")
+    top = [
+        pd.read_parquet(run_dir / name / "importance.parquet").mae_increase_mean.max()
+        for name in ("plain", "rooted")
+    ]
+    # In square-root units the top increase would be about 20 times smaller.
+    assert top[1] > top[0] / 4

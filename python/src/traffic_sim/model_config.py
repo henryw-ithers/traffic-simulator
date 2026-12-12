@@ -85,6 +85,11 @@ class ModelConfig(BaseModel):
     # validation MAE; quantile_lightgbm converts it to the pinball-loss units
     # early stopping measures (0: any improvement counts; issue #39)
     early_stopping_min_improvement: float = Field(default=0.0, ge=0)
+    # lightgbm only: ``sqrt`` trains every quantile model on the square root of
+    # the volume and squares its predictions back (negatives clipped to 0)
+    # before any metric, band or prediction file; a quantile of the square
+    # root, squared, is the same quantile of the volume (issue #39)
+    target_transform: Literal["none", "sqrt"] = "none"
     quantiles: list[float] = BAND
     seed: int
     split: Path
@@ -117,6 +122,7 @@ class ModelConfig(BaseModel):
                 or self.hyperparameters
                 or self.pandemic_weight != 1
                 or self.history_mask_share
+                or self.target_transform != "none"
                 or {
                     "num_boost_round",
                     "early_stopping_rounds",
@@ -129,8 +135,8 @@ class ModelConfig(BaseModel):
                     "historical_average takes no features, hyperparameters, "
                     "num_boost_round, early_stopping_rounds, "
                     "early_stopping_min_rounds, early_stopping_min_improvement, "
-                    "pandemic_weight or history_mask_share (its grouping keys "
-                    "are fixed)"
+                    "pandemic_weight, history_mask_share or target_transform "
+                    "(its grouping keys are fixed)"
                 )
         else:
             if not self.features:

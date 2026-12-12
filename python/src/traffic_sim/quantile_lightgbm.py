@@ -108,15 +108,28 @@ def early_stopping_from(patience: int, min_rounds: int, min_delta: float = 0.0):
     return callback
 
 
-def pinball_min_delta(config: ModelConfig) -> float:
+def pinball_min_delta(
+    config: ModelConfig, volume: np.ndarray, weight: np.ndarray
+) -> float:
     """Early stopping's ``min_delta`` for the Model Config's minimum
-    improvement, which is in vehicles of validation MAE.
+    improvement, which is in vehicles of validation MAE; ``volume`` and
+    ``weight`` are the validation rows' volumes and early-stopping weights.
 
-    Early stopping measures the (weighted) pinball loss, which for q50 is half
-    the absolute error: so ``min_delta`` is half the minimum improvement. The
-    q10 and q90 models, which have no MAE, stop on the same ``min_delta``.
+    Early stopping measures the weighted pinball loss, which for q50 is half
+    the absolute error: with target ``none``, ``min_delta`` is half the
+    minimum improvement. With ``sqrt`` the loss is in square-root units. To
+    first order, |m - c| = |sqrt(m) - sqrt(c)| * (sqrt(m) + sqrt(c)), about
+    2 * sqrt(c) * |sqrt(m) - sqrt(c)|; taking the error in square roots as
+    unrelated to sqrt(c), the MAE is about 2 * mean(sqrt(c)) times the mean
+    error in square roots. So an improvement of d vehicles of MAE is one of
+    d / (2 * mean(sqrt(c))) in square roots, and half that in pinball loss:
+    ``min_delta = d / (4 * mean(sqrt(c)))``, the mean weighted like the loss.
+    The q10 and q90 models, which have no MAE, stop on the same ``min_delta``.
     """
-    return config.early_stopping_min_improvement / 2
+    min_delta = config.early_stopping_min_improvement / 2
+    if config.target_transform == "sqrt" and min_delta:
+        min_delta /= 2 * np.average(np.sqrt(volume), weights=weight)
+    return float(min_delta)
 
 
 @dataclass(frozen=True)
@@ -190,6 +203,8 @@ def quantile_lightgbm(
     x = matrix(validation_ids | confirmation_ids, train, False)
     x_refit = matrix(set(), fit_sets, True) if test.any() else x
     y = frame.volume.to_numpy(dtype=float)
+    if config.target_transform == "sqrt" and (y[fit_sets] < 0).any():
+        raise BuildError("target_transform sqrt needs non-negative volumes")
     weight = np.ones(len(frame))
     pandemic = frame.count_date.between(
         pd.Timestamp(PANDEMIC_START), pd.Timestamp(config.pandemic_end)
@@ -203,13 +218,23 @@ def quantile_lightgbm(
     params |= {"objective": "quantile", "random_state": config.seed,
                "deterministic": True, "verbosity": -1}  # fmt: skip
 
+    # the target the models learn, and the way back to vehicles
+    if config.target_transform == "sqrt":
+        target = np.sqrt(y, where=fit_sets.to_numpy(), out=np.zeros_like(y))
+
+        def to_volume(p: np.ndarray) -> np.ndarray:
+            return np.square(np.clip(p, 0, None))
+
+    else:
+        target, to_volume = y, np.asarray
+
     def fit(
         x: pd.DataFrame, rows: pd.Series, alpha: float, n: int, **kwargs
     ) -> lgb.LGBMRegressor:
         model = lgb.LGBMRegressor(n_estimators=n, alpha=alpha, **params)
-        return model.fit(x[rows], y[rows], sample_weight=weight[rows], **kwargs)
+        return model.fit(x[rows], target[rows], sample_weight=weight[rows], **kwargs)
 
-    min_delta = pinball_min_delta(config)
+    min_delta = pinball_min_delta(config, y[valid], weight[valid])
     predicted = np.zeros((len(frame), len(QUANTILE_COLUMNS)))
     best: dict[str, int] = {}
     trained: dict[str, int] = {}
@@ -227,17 +252,17 @@ def quantile_lightgbm(
             alpha,
             rounds,
             eval_X=(x[valid],),
-            eval_y=(y[valid],),
+            eval_y=(target[valid],),
             eval_sample_weight=[weight[valid]],
             callbacks=[stopping],
         )
         trained[name] = stopping.rounds
         # best_iteration_ is 0 if early stopping never triggered a best
         best[name] = selected.best_iteration_ or rounds
-        predicted[valid, i] = selected.predict(x[valid])
+        predicted[valid, i] = to_volume(selected.predict(x[valid]))
         if test.any():
             refit = fit(x_refit, fit_sets, alpha, best[name])
-            predicted[test, i] = refit.predict(x_refit[test])
+            predicted[test, i] = to_volume(refit.predict(x_refit[test]))
         if name == "q50":
             median_model = selected
             losses = selected.evals_result_["valid_0"]["quantile"]
@@ -248,7 +273,9 @@ def quantile_lightgbm(
                 }
             )
             if confirmation.any():
-                predicted[confirmation, i] = selected.predict(x[confirmation])
+                predicted[confirmation, i] = to_volume(
+                    selected.predict(x[confirmation])
+                )
     if q50_only:
         predicted[:, [0, 2]] = predicted[:, [1]]
     predicted.sort(axis=1)
@@ -269,7 +296,12 @@ def quantile_lightgbm(
         """)
 
     importance = mae_importance(
-        median_model, x[valid], y[valid.to_numpy()], config.features, config.seed
+        median_model,
+        x[valid],
+        y[valid.to_numpy()],
+        config.features,
+        config.seed,
+        to_volume=to_volume,
     )
     return LightGBMResult(importance, best, trained, curve, min_delta)
 
@@ -281,8 +313,11 @@ def mae_importance(
     features: list[str],
     seed: int,
     rows: int = IMPORTANCE_ROWS,
+    to_volume=np.asarray,
 ) -> pd.DataFrame:
     """Permutation importance: how much MAE rises when one feature is shuffled.
+    ``to_volume`` turns the model's predictions into vehicles (the square for
+    a ``sqrt`` target), so the MAE is in vehicles.
 
     The unshuffled model and every shuffle are scored on the same seeded sample
     of ``rows`` rows. (scikit-learn's ``max_samples`` scores the unshuffled
@@ -295,7 +330,9 @@ def mae_importance(
         model,
         x,
         y,
-        scoring=lambda model, xs, ys: -np.mean(np.abs(model.predict(xs) - ys)),
+        scoring=lambda model, xs, ys: -np.mean(
+            np.abs(to_volume(model.predict(xs)) - ys)
+        ),
         n_repeats=IMPORTANCE_REPEATS,
         random_state=seed,
     )

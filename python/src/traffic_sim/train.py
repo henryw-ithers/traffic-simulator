@@ -176,6 +176,7 @@ def train(
             "hp_early_stopping_min_improvement": (
                 config.early_stopping_min_improvement
             ),
+            "hp_target_transform": config.target_transform,
         }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)
