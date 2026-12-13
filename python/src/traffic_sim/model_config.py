@@ -114,6 +114,12 @@ class ModelConfig(BaseModel):
     # case it meets at validation and location test intersections
     history_mask_share: float = Field(default=0.0, ge=0, lt=1)
 
+    @property
+    def sqrt_target(self) -> bool:
+        """Whether the models learn the square root of the volume
+        (``target_transform`` ``sqrt``)."""
+        return self.target_transform == "sqrt"
+
     @model_validator(mode="after")
     def _check(self) -> ModelConfig:
         if self.pandemic_end < PANDEMIC_START:

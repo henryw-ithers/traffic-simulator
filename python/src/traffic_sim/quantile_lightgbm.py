@@ -97,7 +97,7 @@ def blank_history(
 def volume_from(config: ModelConfig):
     """The way from a model's predictions back to vehicles: with
     ``target_transform`` ``sqrt``, clipped at 0 and squared."""
-    if config.target_transform == "sqrt":
+    if config.sqrt_target:
         return lambda p: np.square(np.clip(p, 0, None))
     return np.asarray
 
@@ -143,7 +143,7 @@ def pinball_min_delta(
     The q10 and q90 models, which have no MAE, stop on the same ``min_delta``.
     """
     min_delta = config.early_stopping_min_improvement / 2
-    if config.target_transform == "sqrt" and min_delta:
+    if config.sqrt_target and min_delta:
         min_delta /= 2 * np.average(np.sqrt(volume), weights=weight)
     return float(min_delta)
 
@@ -222,7 +222,7 @@ def quantile_lightgbm(
     x = matrix(validation_ids | confirmation_ids, train, False)
     x_refit = matrix(set(), fit_sets, True) if test.any() else x
     y = frame.volume.to_numpy(dtype=float)
-    if config.target_transform == "sqrt" and (y[fit_sets] < 0).any():
+    if config.sqrt_target and (y[fit_sets] < 0).any():
         raise BuildError("target_transform sqrt needs non-negative volumes")
     weight = np.ones(len(frame))
     pandemic = frame.count_date.between(
@@ -239,7 +239,7 @@ def quantile_lightgbm(
 
     # the target the models learn, and the way back to vehicles
     to_volume = volume_from(config)
-    if config.target_transform == "sqrt":
+    if config.sqrt_target:
         target = np.sqrt(y, where=fit_sets.to_numpy(), out=np.zeros_like(y))
     else:
         target = y
