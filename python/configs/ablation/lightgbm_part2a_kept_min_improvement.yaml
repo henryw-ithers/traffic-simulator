@@ -6,7 +6,10 @@
 # the first measurement of how much the kept set gains after round 8,000
 # (47.70 validation MAE at 8,000, MLflow run 86c5d70a).
 #
-# Result: not run yet (Henry approves each run).
+# Result (2026-12-12, MLflow run 0436f956): validation MAE 47.78, GEH < 5
+# share 0.732 (unseen intersections 57.12 / 0.671, 2024 rows 35.89 / 0.809);
+# stopped by itself at round 7,366, best round 6,866: the cap of 8,000 was not
+# holding the kept set back.
 name: lightgbm_part2a_kept_min_improvement
 model: lightgbm
 features:

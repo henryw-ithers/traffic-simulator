@@ -1,7 +1,7 @@
 # Part 2a feature selection: single groups, bundles, drop-one and confirmation
 
 **Dates:** runs 2026-12-10 to 2026-12-12
-**Issue:** [#36](https://github.com/henryw-ithers/traffic-simulator/issues/36) (milestone 2 part 2a, spec [#25](https://github.com/henryw-ithers/traffic-simulator/issues/25))
+**Issues:** [#36](https://github.com/henryw-ithers/traffic-simulator/issues/36) and the tuning step [#39](https://github.com/henryw-ithers/traffic-simulator/issues/39) (milestone 2 part 2a, spec [#25](https://github.com/henryw-ithers/traffic-simulator/issues/25))
 **Examples:** the leak-audited examples built from commit 9509324 (sources: Toronto Centreline, intersection file, signals and TMCs downloaded 2026-12-04; TTC GTFS 2026-12-08; Geofabrik Ontario extract 2026-12-08 and its yearly snapshots 2026-12-09). Every config pins this provenance, and `train` refuses any other examples. OpenStreetMap data © OpenStreetMap contributors, ODbL 1.0.
 
 ## What this is
@@ -147,11 +147,39 @@ The gain is smaller there than on validation (4.65 against 7.88), and both model
 
 The kept set also scores 0.20 better on validation than all seven groups (47.70 against 47.91), within noise: leaving out groups 2, 5 and 7 costs nothing.
 
+## Stopping rule and square-root target (#39)
+
+After the keep decision, Henry added a small tuning step before #37 (2026-12-12, [#39](https://github.com/henryw-ithers/traffic-simulator/issues/39)). It answers two questions about the kept set, on validation only; the Confirmation Set isn't scored again. A wider search of LightGBM settings, with Optuna, waits until part 2b's features are chosen, because the best settings depend on the feature set.
+
+**The new stopping rule.** Patience 500 and the 2,000-round minimum stay. Two things are added:
+
+- **Minimum improvement 0.05:** a round only counts as a new best if it lowers validation MAE by more than 0.05 vehicles. So a run stops once 500 rounds bring less than 0.05 between them, about a twelfth of the 0.6 noise width.
+- **Cap raised to 30,000 rounds,** a safety net.
+
+Every run now saves its validation error at every round (`validation_curve.parquet`).
+
+**The square-root target.** The model learns the square root of each count, and its predictions are squared back. A miss in square roots is about half the GEH, so this trains on something close to GEH while keeping the median's meaning. Henry's rule, fixed before the run: adopt it if the validation GEH < 5 share rises by at least 0.005 (the share's noise width) and validation MAE rises by less than 0.6.
+
+Both runs are `--q50-only`, validation only. Validation's average count is 144 vehicles an hour, so an MAE of 47.7 is a miss of about 33% of the average count.
+
+| Run | MLflow | Stopped / best round | Validation MAE | GEH < 5 | Unseen MAE | Unseen GEH < 5 | 2024 MAE | 2024 GEH < 5 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| kept set, 8,000 cap (#36) | 86c5d70a | 8,000 / 7,971 | 47.70 | 0.731 | 57.02 | 0.671 | 35.85 | 0.807 |
+| reference: new stopping rule | 0436f956 | 7,366 / 6,866 | 47.78 | 0.732 | 57.12 | 0.671 | 35.89 | 0.809 |
+| square-root target | 12a4cd35 | 3,758 / 3,258 | **47.64** | **0.753** | 57.23 | **0.695** | **35.45** | **0.828** |
+
+**More rounds don't help.** The reference run stopped by itself at round 7,366, far below the cap. Its saved curve shows the gains fading: validation error (weighted as early stopping weights it) fell by about 1.1 between rounds 1,000 and 2,000, about 0.2 between rounds 4,000 and 5,000, about 0.1 between rounds 5,000 and 6,000, and by less than 0.05 per 500 rounds after round 6,866. Its MAE (47.78) matches the 8,000-round run (47.70) within noise. The 8,000-round cap wasn't holding the kept set back, and #36's comparisons were close to convergence.
+
+**Result: the square-root target is adopted.** The GEH < 5 share rose by 0.021 (2.1 percentage points), four times the 0.005 the rule asked for, and validation MAE fell by 0.13. The share rose in both halves of validation: by 0.023 at unseen intersections and by 0.019 on 2024 rows. MAE at unseen intersections rose by 0.11 (0.2%), well inside the noise. The run also reached its best in half the rounds and took 48 minutes against 1 hour 46. The final config for #37 is [`lightgbm_part2a_kept_sqrt.yaml`](../../python/configs/ablation/lightgbm_part2a_kept_sqrt.yaml).
+
+Two details of the stopping rule: the 0.05 is measured on the weighted validation error early stopping uses (pandemic-period rows count half), not the unweighted MAE reported above. And with a minimum improvement, the kept round is the last one that beat the best by more than 0.05, so a model can sit up to about 0.05 above its lowest point. Both are well inside the noise.
+
 ## Known limits
 
-- **The 8,000-round cap binds.** Most runs' best round is within 500 of 8,000 (the five runs that log their rounds trained, all groups and four drop-ones, all trained the full 8,000), so they were still improving slowly when the cap stopped them. The comparisons are at the same round budget, not at convergence. The base stopped by itself at round 5,437. A higher cap or a lower learning rate would change every number here and wasn't part of #36.
+- **The 8,000-round cap binds.** Most runs' best round is within 500 of 8,000 (the five runs that log their rounds trained, all groups and four drop-ones, all trained the full 8,000), so they were still improving slowly when the cap stopped them. The comparisons are at the same round budget, not at convergence. The base stopped by itself at round 5,437. A higher cap or a lower learning rate would change every number here and wasn't part of #36. #39 later measured the higher cap for the kept set: it gains nothing beyond noise (see above).
 - **The noise estimate is from patience 100.** The 0.6 noise width came from four seeds at patience 100, where one run stopped early. Runs at patience 500 and with the minimum may vary less. It wasn't remeasured.
 - **One seed per run.** Every comparison is a single run, so differences under about 0.6 (most drop-one costs, both bundles against their best group) can't be told apart from chance.
 - **Single-group results are reruns.** The single-group numbers recorded with each group (#29 to #35) were at patience 100 on earlier example builds. The ones here replace them for selection. The base and the seven single-group configs were rerun at patience 500 because the single-group rule compares each group with the base, and those comparisons are only fair under the same settings and the same examples. The #36 plan in the issue comments didn't list these reruns.
 - **How the Confirmation Set was scored wasn't fixed in advance.** The choices in "Confirmation" above were made while building `--confirm`, following the existing selection design, without Henry ruling on them first: the median model selected on validation is the one scored, history is blanked at Confirmation Set intersections, the base is scored too, and the half-gain test uses overall validation MAE. The result passes whichever validation gain the test uses (overall or unseen intersections).
-- **Whether more rounds would help is unmeasured.** Early stopping ends a run only after 500 rounds with no new low, so a run that reached the cap was still setting new lows near round 8,000. How much a higher cap would gain is unknown: no run saved its curve of validation error by round. Measuring it would take one run of the kept set with a higher cap that logs that curve.
+- **More rounds were measured only for the kept set.** #39's reference run, with a 30,000-round cap and a saved curve, showed the kept set gains nothing beyond noise past round 8,000. The other #36 runs weren't rerun, so whether the cap held any of them back is inferred, not measured.
+- **Features were chosen before the target changed.** The groups were selected with the plain target, and the square-root target was adopted afterwards. They aren't re-selected under it. The LightGBM settings themselves (tree size, leaf size, bagging and so on) aren't tuned until part 2b's Optuna search.

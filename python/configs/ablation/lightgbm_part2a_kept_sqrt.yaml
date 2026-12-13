@@ -6,7 +6,10 @@
 # rises by at least 0.005 and validation MAE rises by less than 0.6 against
 # the reference run; otherwise keep none.
 #
-# Result: not run yet (Henry approves each run).
+# Result (2026-12-12, MLflow run 12a4cd35): validation MAE 47.64, GEH < 5
+# share 0.753 (unseen intersections 57.23 / 0.695, 2024 rows 35.45 / 0.828);
+# best round 3,258. Against the reference: share +0.021, MAE -0.13, so sqrt
+# is adopted under the rule. This is the final config for #37.
 name: lightgbm_part2a_kept_sqrt
 model: lightgbm
 features:
