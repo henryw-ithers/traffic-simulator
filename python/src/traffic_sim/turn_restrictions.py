@@ -41,6 +41,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from traffic_sim.compass import side_sql
 from traffic_sim.layout_history import LayoutEvent
 from traffic_sim.marts import load_layout_events, projected
 from traffic_sim.network_features import LOOK_AHEAD_M
@@ -284,7 +285,7 @@ def locate_restrictions(
             LEFT JOIN ({history}) AS h ON h.osm_id = b.osm_relation_id
         )
         SELECT d.osm_relation_id, d.centreline_intersection_id,
-            'NESW'[CAST(round(d.from_bearing / 90) AS INTEGER) % 4 + 1] AS approach,
+            {side_sql('d.from_bearing')} AS approach,
             unnest(MAP {{{covered}}}[d.kind]) AS movement,
             d.rule,
             coalesce(max(e.start_date), d.mapped_by) AS known_from,

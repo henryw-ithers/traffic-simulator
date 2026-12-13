@@ -45,6 +45,7 @@ import pandas as pd
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from traffic_sim.compass import leg_per_side, side
 from traffic_sim.marts import projected
 from traffic_sim.raw import BuildError
 
@@ -69,7 +70,6 @@ MERGE_DEG = 60.0
 BETWEENNESS_SOURCES = 1000  # of about 32,600; about 0.15 s each
 BETWEENNESS_SEED = 20261205
 NEIGHBOUR_MAX_KM = 2.0
-SIDES = "NESW"
 
 
 class Continuation(BaseModel):
@@ -313,22 +313,6 @@ def through_routes(
     )
 
 
-def side(bearing: float) -> str:
-    """The compass side, N, E, S or W, a road leaving at ``bearing`` is on."""
-    return SIDES[round(bearing / 90) % 4]
-
-
-def _leg_per_side(bearings: Sequence[float]) -> dict[str, int]:
-    """The index of each side's leg: when two legs are on one side, the one
-    nearer the side's compass axis."""
-    best: dict[str, tuple[float, int]] = {}
-    for i, bearing in enumerate(bearings):
-        off_axis = abs((bearing + 45) % 90 - 45)
-        if side(bearing) not in best or off_axis < best[side(bearing)][0]:
-            best[side(bearing)] = (off_axis, i)
-    return {leg_side: i for leg_side, (_, i) in best.items()}
-
-
 def one_way_legs(ends: pd.DataFrame) -> pd.DataFrame:
     """Each intersection's leg on each side as ``two_way``, or one-way
     ``towards`` or ``away`` from the intersection (from the Centreline's
@@ -344,7 +328,7 @@ def one_way_legs(ends: pd.DataFrame) -> pd.DataFrame:
         [
             (node, leg_side, here[i][1])
             for node, here in legs.items()
-            for leg_side, i in _leg_per_side([b for b, _ in here]).items()
+            for leg_side, i in leg_per_side([b for b, _ in here]).items()
         ],
         columns=["centreline_intersection_id", "side", "one_way"],
     )
@@ -372,7 +356,7 @@ def street_neighbours(
     out = []
     for start in sorted(starts & legs.keys()):
         bearings = [bearing for _, _, _, bearing, _ in legs[start]]
-        for leg_side, i in _leg_per_side(bearings).items():
+        for leg_side, i in leg_per_side(bearings).items():
             name, first, km, _, arriving = legs[start][i]
             queue = [(km, first, arriving)]
             seen = {start}

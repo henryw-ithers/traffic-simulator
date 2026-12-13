@@ -44,6 +44,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from traffic_sim import pipeline
+from traffic_sim.compass import exit_side_sql
 from traffic_sim.lanes import approach_lanes
 from traffic_sim.layout_history import load_layout_history
 from traffic_sim.marts import FULL_TRAFFIC_SIGNAL, ROAD_CLASS_CODES, projected
@@ -125,11 +126,8 @@ FILTERS = [
     ("before_current_layout", "current_layout IS NOT DISTINCT FROM false"),
 ]
 
-# A movement's exit side from its approach side, as steps clockwise round NESW:
-# through goes straight across, left turns one step clockwise (a southbound car
-# from the N approach turning left heads east), right one step anticlockwise.
-EXIT_SIDE = """'NESW'[(instr('NESW', approach) - 1
-    + CASE movement WHEN 'through' THEN 2 WHEN 'left' THEN 1 ELSE 3 END) % 4 + 1]"""
+EXIT_SIDE = exit_side_sql()
+"""A movement's exit side from its approach side (``compass.TURN_STEPS``)."""
 
 
 def neighbour_cte(name: str, allowed: str) -> str:

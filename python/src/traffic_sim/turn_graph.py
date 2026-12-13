@@ -43,14 +43,20 @@ from random import Random
 import duckdb
 import pandas as pd
 
-from traffic_sim.network_features import MERGE_DEG, _deflection, _leg_per_side, side
+from traffic_sim.compass import (
+    STEP_MOVEMENTS,
+    exit_side,
+    leg_per_side,
+    side,
+    turn_steps,
+)
+from traffic_sim.network_features import MERGE_DEG, _deflection
 from traffic_sim.pipeline import REFERENCE_DIR
 from traffic_sim.staging import sql_string
 
 SPEED_DEFAULTS_FILE = REFERENCE_DIR / "speed_defaults_by_road_class.csv"
 TURN_GRAPH_SOURCES = 500  # of about 83,000 directed segments; 14 graphs, 2 weights
 TURN_GRAPH_SEED = 20261209
-MOVEMENTS = {1: "left", 2: "through", 3: "right"}  # sides clockwise from the approach
 MPH = re.compile(r"^(\d+)\s*mph$")
 
 
@@ -118,9 +124,9 @@ class TurnGraph:
             approach = side(self.bearing[(segment, end)])
             for j in leaving[end]:
                 if self.nodes[j][0] != segment:
-                    exit_side = side(self.bearing[(self.nodes[j][0], end)])
-                    steps = ("NESW".index(exit_side) - "NESW".index(approach)) % 4
-                    self.turns.append((i, j, end, approach, MOVEMENTS.get(steps)))
+                    leaving_side = side(self.bearing[(self.nodes[j][0], end)])
+                    steps = turn_steps(approach, leaving_side)
+                    self.turns.append((i, j, end, approach, STEP_MOVEMENTS.get(steps)))
         self.partner = partner
 
     def allowed(self, banned: set[tuple[int, str, str]]) -> list[int]:
@@ -236,12 +242,11 @@ def turn_graph_features(
     movements = []  # (intersection, approach, movement, node in, node out)
     for node in sorted(intersections & legs.keys()):
         here = legs[node]
-        sides = _leg_per_side([bearing for bearing, _ in here])
+        sides = leg_per_side([bearing for bearing, _ in here])
         per_side = {leg_side: here[i][1] for leg_side, i in sides.items()}
         for approach, segment in per_side.items():
-            for steps, movement in MOVEMENTS.items():
-                exit_side = "NESW"[("NESW".index(approach) + steps) % 4]
-                exit_segment = per_side.get(exit_side)
+            for steps, movement in STEP_MOVEMENTS.items():
+                exit_segment = per_side.get(exit_side(approach, steps))
                 if exit_segment is None:
                     continue
                 inbound = graph.index.get((segment, far[(segment, node)]))

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import duckdb
 
-from traffic_sim.examples import EXIT_SIDE
+from traffic_sim.compass import exit_side_sql, side_sql
 from traffic_sim.layout_history import load_layout_history
 from traffic_sim.network_features import segment_ends
 from traffic_sim.pipeline import LAYOUT_HISTORY_FILE, connect
@@ -50,7 +50,7 @@ def main(data_dir: Path, examples: Path, out: Path) -> None:
                 SELECT segment, b, b_bearing, false FROM ends
             )
             SELECT e.centreline_intersection_id,
-                'NESW'[CAST(round(e.bearing / 90) AS INTEGER) % 4 + 1] AS side,
+                {side_sql('e.bearing')} AS side,
                 -- 1 runs from the segment's from end to its to end; -1 the reverse.
                 bool_or(coalesce(s.oneway_dir_code, 0) = 0
                     OR (s.oneway_dir_code = 1) <> e.is_from_end) AS can_arrive,
@@ -63,7 +63,7 @@ def main(data_dir: Path, examples: Path, out: Path) -> None:
             CREATE TEMP TABLE checked AS
             WITH x AS (
                 SELECT centreline_intersection_id, count_date, year, hour, approach,
-                    movement, volume, {EXIT_SIDE} AS exit_side
+                    movement, volume, {exit_side_sql()} AS exit_side
                 FROM read_parquet({sql_string(examples)})
             ),
             banned AS (

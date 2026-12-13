@@ -31,13 +31,14 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from traffic_sim.compass import SIDE_NAMES, SIDES, TURN_STEPS, exit_side, off_axis, side
 from traffic_sim.marts import ROAD_CLASS_CODES, projected
-from traffic_sim.network_features import segment_ends, side
+from traffic_sim.network_features import segment_ends
 from traffic_sim.staging import sql_string
 
-CURB = {"N": "West", "E": "North", "S": "East", "W": "South"}
-"""The curb traffic on each approach keeps to: a southbound car on the N
-approach drives along the street's west side."""
+CURB = {a: SIDE_NAMES[exit_side(a, TURN_STEPS["right"])] for a in SIDES}
+"""The curb traffic on each approach keeps to, the side a right turn leaves on:
+a southbound car on the N approach drives along the street's west side."""
 
 ON_CARRIAGEWAY = {
     "lane", "yes", "parallel", "diagonal", "perpendicular", "half_on_kerb", "marked"
@@ -58,7 +59,7 @@ def legs(con: duckdb.DuckDBPyConnection, segments: str) -> pd.DataFrame:
     ``approach`` (N, E, S or W) and ``centreline_segment_id``."""
     ends = segment_ends(con, segments, ROAD_CLASS_CODES)
     rows = [
-        (node, side(bearing), abs((bearing + 45) % 90 - 45), r.segment)
+        (node, side(bearing), off_axis(bearing), r.segment)
         for r in ends.itertuples(index=False) if r.a != r.b
         for node, bearing in ((r.a, r.a_bearing), (r.b, r.b_bearing))
     ]  # fmt: skip
