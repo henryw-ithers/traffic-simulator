@@ -230,7 +230,6 @@ def test_boosting_rounds_are_typed_fields_for_lightgbm_only() -> None:
             )  # fmt: skip
 
 
-
 @pytest.mark.parametrize("transform, learns_sqrt", [("none", False), ("sqrt", True)])
 def test_the_config_says_whether_models_learn_the_square_root(
     tmp_path: Path, transform: str, learns_sqrt: bool
@@ -238,6 +237,7 @@ def test_the_config_says_whether_models_learn_the_square_root(
     config = write_config(tmp_path / "c.yaml", target_transform=transform)
     assert load_model_config(config).sqrt_target is learns_sqrt
     assert load_model_config(write_config(tmp_path / "d.yaml")).sqrt_target is False
+
 
 # --- LightGBM -------------------------------------------------------------
 

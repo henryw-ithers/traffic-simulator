@@ -38,6 +38,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from heapq import heappop, heappush
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 import pandas as pd
@@ -46,6 +47,9 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from traffic_sim.marts import projected
 from traffic_sim.raw import BuildError
+
+if TYPE_CHECKING:
+    import networkx as nx
 
 NETWORK_CODES = (
     "road_class_code BETWEEN 201200 AND 201899 AND road_class_code % 100 = 0"
@@ -230,7 +234,7 @@ def strokes(
     return stroke, length, dict(merges)
 
 
-def road_graph(ends: pd.DataFrame):
+def road_graph(ends: pd.DataFrame) -> nx.Graph:
     """The network as an undirected graph of intersections, edges weighted by
     ``length`` in metres."""
     import networkx as nx  # the data extra; only examples needs it

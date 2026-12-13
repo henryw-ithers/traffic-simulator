@@ -32,6 +32,7 @@ intersections; they still never reach a fit or early stopping.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -94,7 +95,7 @@ def blank_history(
     return x
 
 
-def volume_from(config: ModelConfig):
+def volume_from(config: ModelConfig) -> Callable[[np.ndarray], np.ndarray]:
     """The way from a model's predictions back to vehicles: with
     ``target_transform`` ``sqrt``, clipped at 0 and squared."""
     if config.sqrt_target:
@@ -102,7 +103,9 @@ def volume_from(config: ModelConfig):
     return np.asarray
 
 
-def early_stopping_from(patience: int, min_rounds: int, min_delta: float = 0.0):
+def early_stopping_from(
+    patience: int, min_rounds: int, min_delta: float = 0.0
+) -> Callable[[lgb.callback.CallbackEnv], None]:
     """LightGBM's early stopping, except that it may not stop before round
     ``min_rounds``: the best iteration is still tracked from round 1, and a
     stop the patience rule calls earlier is ignored until then. A round is a
@@ -112,7 +115,7 @@ def early_stopping_from(patience: int, min_rounds: int, min_delta: float = 0.0):
     trees up to the best iteration)."""
     plain = lgb.early_stopping(patience, verbose=False, min_delta=min_delta)
 
-    def callback(env) -> None:
+    def callback(env: lgb.callback.CallbackEnv) -> None:
         callback.rounds = env.iteration + 1
         try:
             plain(env)
@@ -325,13 +328,13 @@ def quantile_lightgbm(
 
 
 def mae_importance(
-    model,
+    model: lgb.LGBMRegressor,
     x: pd.DataFrame,
     y: np.ndarray,
     features: list[str],
     seed: int,
     rows: int = IMPORTANCE_ROWS,
-    to_volume=np.asarray,
+    to_volume: Callable[[np.ndarray], np.ndarray] = np.asarray,
 ) -> pd.DataFrame:
     """Permutation importance: how much MAE rises when one feature is shuffled.
     ``to_volume`` turns the model's predictions into vehicles (the square for
