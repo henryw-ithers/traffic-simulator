@@ -86,8 +86,9 @@ def train(
     """Train, evaluate and log the Model Config at ``config_path``.
 
     ``q50_only`` (LightGBM, for feature selection) scores the q50 model on the
-    validation set alone and logs only ``validation_n`` and ``validation_mae``,
-    with tag ``q50_only``. ``confirm`` (with ``q50_only``, issue #36) also
+    validation set alone and logs only validation's metrics
+    (``Q50_ONLY_METRICS``): its n, MAE and GEH share, overall and in its two
+    halves (``validation_halves``), with tag ``q50_only``. ``confirm`` (with ``q50_only``, issue #36) also
     scores that q50 model on the Confirmation Set, logging ``confirmation_n``,
     ``confirmation_mae`` and ``confirmation_geh_under_5_share`` with tag
     ``confirm``. Returns the MLflow run ID. Raises BuildError on a bad
