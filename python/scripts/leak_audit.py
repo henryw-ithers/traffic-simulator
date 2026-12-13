@@ -25,13 +25,20 @@ with issue #33's area trends.
     history; they are reported only.
 (d) No one-way value (issue #29), which comes from today's Centreline, on an
     example counted before a recorded layout change at its intersection.
-(e) No lane value (issue #31), from today's OpenStreetMap, on an example
-    counted before a recorded layout change at its intersection.
+(e) No lane value (issue #31), ``effective_lanes`` included (issue #37), from
+    today's OpenStreetMap, on an example counted before a recorded layout
+    change at its intersection.
+(f) No network value from today's Centreline (the through routes, the turn
+    graph's, ``expressway_ramp_km``; issue #37) on an example counted before a
+    recorded layout change at its intersection.
+(g) Every feature in the Model Config is listed in ``FEATURE_CHECKS``, with
+    the checks above that cover it or why it has no dated source (issue #37),
+    so a new feature can't go unaudited.
 
 Prints each check and exits 1 if any fails. Run from ``python/`` after
 ``traffic-sim examples``:
 ``uv run python scripts/leak_audit.py ../data/marts/examples.parquet
-configs/lightgbm.yaml``.
+configs/ablation/lightgbm_part2a_kept_sqrt.yaml`` (part 2a's final config).
 """
 
 import sys
@@ -52,6 +59,73 @@ from traffic_sim.split import (
     label_examples,
     load_split,
 )
+
+FROM_THE_COUNT = "from the count itself (its date, hour, approach, movement)"
+TODAYS_MAP = (
+    "today's Centreline, signals or intersection file; describes the current "
+    "intersection (accepted in part 1, docs/data-sources.md)"
+)
+FEATURE_CHECKS = {
+    "hour": FROM_THE_COUNT,
+    "day_of_week": FROM_THE_COUNT,
+    "month": FROM_THE_COUNT,
+    "year": FROM_THE_COUNT,
+    "is_peak": FROM_THE_COUNT,
+    "is_holiday": FROM_THE_COUNT,
+    "pandemic_period": FROM_THE_COUNT,
+    "is_school_day": "from the count date and the committed school calendar",
+    "approach": FROM_THE_COUNT,
+    "movement": FROM_THE_COUNT,
+    "highest_road_class": TODAYS_MAP,
+    "lowest_road_class": TODAYS_MAP,
+    "leg_count": TODAYS_MAP,
+    "road_class_group": TODAYS_MAP,
+    "signal_system": TODAYS_MAP,
+    "control_mode": TODAYS_MAP,
+    "is_signalized": TODAYS_MAP,
+    "longitude": TODAYS_MAP,
+    "latitude": TODAYS_MAP,
+    "layout_history_known": "the committed layout history file",
+    "years_since_last_count": "(c)",
+    "street_neighbour_volume": "(a), (b)",
+    "street_neighbour_km": "(a), (b): the same neighbour as its volume",
+    "rapid_transit_km": "stations open on the count date (part 1)",
+    "last_volume": "(a), (b), (c)",
+    "years_since_last_volume": "(a), (b), (c): the same count as last_volume",
+    "area_trend": "(a), (b), (c)",
+    "growth_adjusted_last_volume": "(b), (c); last_volume times area_trend",
+    "recent_area_trend": "(a), (b)",
+    "through_route_km": "(f)",
+    "crossing_route_km": "(f)",
+    "betweenness": "(f)",
+    "approach_lanes": "(e)",
+    "through_lanes": "(e)",
+    "left_turn_lanes": "(e)",
+    "right_turn_lanes": "(e)",
+    "effective_lanes": "(e)",
+    "approach_one_way": "(d)",
+    "exit_one_way": "(d)",
+    "turn_banned": "(a)",
+    "turn_banned_via_slip_lane": "(a)",
+    "turn_banned_at_divided_road": "(a)",
+    "right_on_red_banned": "(a)",
+    "onward_route_km": "(a) turn graph date, (f)",
+    "movement_betweenness": "(a) turn graph date, (f)",
+    "movement_betweenness_time": "(a) turn graph date, (f)",
+    "expressway_ramp_km": "(f)",
+    "next_signal_km": "(a)",
+}
+"""Every feature an example offers, with the checks that cover it or why it
+has no dated source (g)."""
+NETWORK_TODAY = [
+    "through_route_km",
+    "crossing_route_km",
+    "betweenness",
+    "onward_route_km",
+    "movement_betweenness",
+    "movement_betweenness_time",
+    "expressway_ramp_km",
+]
 
 
 def main(examples: Path, config_path: Path) -> int:
@@ -128,7 +202,11 @@ def main(examples: Path, config_path: Path) -> int:
                 WHERE current_layout IS NOT DISTINCT FROM false)""",
         "(e) lane value before a layout change": f"""
             coalesce(approach_lanes, through_lanes, left_turn_lanes,
-                right_turn_lanes) IS NOT NULL
+                right_turn_lanes, effective_lanes) IS NOT NULL
+            AND count_id IN (SELECT count_id FROM read_parquet('{hourly.as_posix()}')
+                WHERE current_layout IS NOT DISTINCT FROM false)""",
+        "(f) network value from today's Centreline before a layout change": f"""
+            coalesce({", ".join(NETWORK_TODAY)}) IS NOT NULL
             AND count_id IN (SELECT count_id FROM read_parquet('{hourly.as_posix()}')
                 WHERE current_layout IS NOT DISTINCT FROM false)""",
     }
@@ -146,6 +224,16 @@ def main(examples: Path, config_path: Path) -> int:
             AND centreline_intersection_id IN ({location_test})"""
     )
     failed = False
+    unaudited = [f for f in config.features if f not in FEATURE_CHECKS]
+    failed |= bool(unaudited)
+    not_audited = f"; not: {', '.join(unaudited)}" if unaudited else ""
+    print(
+        f"{'FAIL' if unaudited else 'pass'} (g) every feature of {config.name} "
+        f"is audited: {len(config.features) - len(unaudited)} of "
+        f"{len(config.features)}{not_audited}"
+    )
+    for feature in config.features:
+        print(f"  {feature}: {FEATURE_CHECKS.get(feature, 'NOT AUDITED')}")
     [(rows, neighbours, lags)] = con.sql("""SELECT count(*),
         count(street_neighbour_volume), count(last_volume) FROM examples""").fetchall()
     print(f"{rows} examples; {neighbours} with a neighbour, {lags} with a lag")
