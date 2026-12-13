@@ -13,8 +13,8 @@ from traffic_sim.examples import examples
 from traffic_sim.fetch import fetch
 from traffic_sim.model_config import load_model_config
 from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
-from traffic_sim.quantile_lightgbm import predict
 from traffic_sim.raw import BuildError
+from traffic_sim.saved_model import predict
 from traffic_sim.split import add_confirmation_set, split
 from traffic_sim.train import train
 

@@ -14,7 +14,7 @@ sources are refused.
 
 A full LightGBM run (not ``q50_only``) also saves the refit models that
 predicted the test sets in ``model/`` under the output folder and as MLflow
-artifacts under ``model/`` (``quantile_lightgbm.save_models``); ``traffic-sim
+artifacts under ``model/`` (``saved_model.save_models``); ``traffic-sim
 predict`` reads them (issue #37).
 """
 
@@ -30,8 +30,9 @@ import mlflow
 from traffic_sim.evaluate import GEH_UNDER_5, evaluate
 from traffic_sim.historical_average import historical_average
 from traffic_sim.model_config import load_model_config
-from traffic_sim.quantile_lightgbm import quantile_lightgbm, save_models
+from traffic_sim.quantile_lightgbm import quantile_lightgbm
 from traffic_sim.raw import BuildError
+from traffic_sim.saved_model import save_models
 from traffic_sim.split import (
     CONFIRMATION,
     VALIDATION,
