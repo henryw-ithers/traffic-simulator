@@ -14,7 +14,7 @@ The second question is answered in simulation. The project uses [SUMO](https://e
 | Milestone | What it produces | Status |
 |---|---|---|
 | 1. Data pipeline | Turning Movement Counts, Centreline, signal locations and timing for the Study Area, in DuckDB and Parquet, with a coverage map | Done: [write-up](docs/results/milestone-1-data-pipeline.md) |
-| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Part 1 done: [write-up](docs/results/milestone-2-volume-model.md). Part 2a (spec #25): seven more feature groups, from OpenStreetMap and City data, chosen on a new Confirmation Set; in progress |
+| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Part 1 done: [write-up](docs/results/milestone-2-volume-model.md). Part 2a done: [write-up](docs/results/milestone-2-part-2a.md), four of seven new feature groups kept and confirmed. Part 2b (more features, band calibration) next |
 | 3. Simulation Area | A calibrated SUMO model of 4 to 8 signals, using the City's real timing | Not started |
 | 4. Learned Controller | An RL controller compared with the City's timing on Vehicle Delay | Not started |
 | 5. Sensing Levels | How much of that improvement survives with only the sensors Toronto's signals actually have | Not started |
@@ -29,7 +29,9 @@ Each finished milestone gets a short write-up in `docs/results/` with its charts
 
 ### Milestone 2 result
 
-**At signalized Study Area intersections it never saw, in weekday peak hours, the LightGBM Volume Model's median prediction is off by 89 vehicles per hour on average, against 153 for a historical-average baseline.** Predicting counts from 2025 onward at intersections it did see, it's off by 42 against the baseline's 71 on the same slice. Its 10th to 90th percentile band holds 75% of counts at never-seen intersections and 81% of the later counts, against the 80% it targets. Both test sets were scored once, after every choice was made on validation. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-2-volume-model.md).
+**At signalized Study Area intersections it never saw, in weekday peak hours, the Volume Model's median prediction misses by 78 vehicles an hour on average, 41% of the average count there, against 153 (81%) for a historical-average baseline; 61% of its predictions are a good match by the traffic engineer's GEH < 5 test, against the baseline's 37%.** Part 1's model missed by 89 (47%), with 50% good matches. Predicting counts from 2025 onward at intersections it did see, it misses by 37 (28%) on the same slice, against the baseline's 74 (55%).
+
+Part 2a added four groups of network and OpenStreetMap features: lanes, one-way streets, a turn graph with per-movement routes, and distances to expressway ramps and the next signal. The turn graph did most of the work. Its 10th to 90th percentile band got worse: it holds 70% of counts at never-seen intersections and 76% of later counts, against the 80% it targets (part 1: 75% and 81%); calibrating it is planned for part 2b. Both test sets were scored once, after every choice was made on validation. Method, numbers and limitations are in the [part 2a write-up](docs/results/milestone-2-part-2a.md) and, for the split, baseline and model, the [part 1 write-up](docs/results/milestone-2-volume-model.md).
 
 ## How it works
 
