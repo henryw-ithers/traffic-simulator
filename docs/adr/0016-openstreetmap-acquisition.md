@@ -1,4 +1,4 @@
-# ADR-0016: OpenStreetMap from dated Geofabrik extracts, with history from ohsome
+# ADR-0016: OpenStreetMap from dated Geofabrik extracts, with history from yearly Geofabrik snapshots
 
 **Status:** Accepted (Henry, 2026-12-08)
 **Date:** 2026-12-08
