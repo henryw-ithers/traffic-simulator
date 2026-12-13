@@ -805,3 +805,63 @@ def test_the_issue_39_run_configs_differ_from_the_kept_set_only_in_stopping() ->
         changed = {"name", "num_boost_round", "early_stopping_min_improvement",
                    "target_transform"}  # fmt: skip
         assert config.model_dump(exclude=changed) == kept.model_dump(exclude=changed)
+
+
+# --- Saved model and predict (issue #37) ----------------------------------
+
+KEYS = ["count_id", "hour", "approach", "movement"]
+
+
+def predict_saved(run_dir: Path, name: str) -> pd.DataFrame:
+    out = run_dir / f"{name}_predicted.parquet"
+    model_dir = run_dir / name / "model"
+    args = ["predict", str(model_dir), "--examples", str(run_dir / "examples.parquet")]
+    assert main([*args, "--out", str(out)]) == 0
+    return read(out)
+
+
+@pytest.mark.parametrize("target_transform", ["none", "sqrt"])
+def test_predict_from_the_saved_model_reproduces_the_run_s_test_predictions(
+    run_dir: Path, target_transform: str
+) -> None:
+    trained = run_lightgbm(run_dir, "full", target_transform=target_transform)
+    predicted = predict_saved(run_dir, "full")
+    # every examples row is predicted, test rows exactly as the refit did
+    assert len(predicted) == len(examples_frame())
+    tests = trained[trained.test_set.isin(["location_test", "time_test"])]
+    both = tests.merge(predicted, on=KEYS, suffixes=("", "_saved"))
+    assert len(both) == len(tests)
+    for q in ("q10", "q50", "q90"):
+        np.testing.assert_allclose(both[f"{q}_saved"], both[q], rtol=1e-12)
+    assert ((predicted.q10 <= predicted.q50) & (predicted.q50 <= predicted.q90)).all()
+    if target_transform == "sqrt":  # squared back from clipped square roots
+        assert (predicted[["q10", "q50", "q90"]] >= 0).all().all()
+
+
+def test_a_full_run_logs_its_saved_model_to_mlflow(run_dir: Path) -> None:
+    config = write_config(run_dir / "saved.yaml")
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / "out", run_dir / "mlflow"
+    )
+    logged = {a.path for a in mlflow.MlflowClient().list_artifacts(run_id, "model")}
+    files = ["q10.txt", "q50.txt", "q90.txt", "config.yaml", "split.yaml"]
+    assert logged == {f"model/{name}" for name in files}
+    # the saved config is the run's, byte for byte
+    assert (run_dir / "out" / "model" / "config.yaml").read_bytes() == (
+        config.read_bytes()
+    )
+
+
+def test_q50_only_saves_no_model_and_predict_refuses_a_folder_without_one(
+    run_dir: Path, capsys
+) -> None:
+    config = write_config(run_dir / "q50.yaml")
+    train(
+        config, run_dir / "examples.parquet", run_dir / "q50", run_dir / "mlflow",
+        q50_only=True,
+    )  # fmt: skip
+    assert not (run_dir / "q50" / "model").exists()
+    args = ["predict", str(run_dir / "q50" / "model"), "--examples"]
+    out = str(run_dir / "out.parquet")
+    assert main([*args, str(run_dir / "examples.parquet"), "--out", out]) == 1
+    assert "no saved model" in capsys.readouterr().err

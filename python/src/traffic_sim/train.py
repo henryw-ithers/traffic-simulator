@@ -11,6 +11,11 @@ its parameters, the whole-test-set metrics, the examples' provenance
 (parameter ``provenance``), and the config, split file and tables as
 artifacts. If the Model Config pins a provenance, examples from any other
 sources are refused.
+
+A full LightGBM run (not ``q50_only``) also saves the refit models that
+predicted the test sets in ``model/`` under the output folder and as MLflow
+artifacts under ``model/`` (``quantile_lightgbm.save_models``); ``traffic-sim
+predict`` reads them (issue #37).
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ import mlflow
 from traffic_sim.evaluate import GEH_UNDER_5, evaluate
 from traffic_sim.historical_average import historical_average
 from traffic_sim.model_config import load_model_config
-from traffic_sim.quantile_lightgbm import quantile_lightgbm
+from traffic_sim.quantile_lightgbm import quantile_lightgbm, save_models
 from traffic_sim.raw import BuildError
 from traffic_sim.split import (
     CONFIRMATION,
@@ -39,6 +44,7 @@ from traffic_sim.split import (
 )
 from traffic_sim.staging import sql_string
 
+MODEL_DIR = "model"  # a full LightGBM run's saved refit models (issue #37)
 EXPERIMENT = "volume-model"  # MLflow's word; not a GLOSSARY Experiment
 METRICS = ["n", "mae", "geh_under_5_share", "band_coverage"]
 Q50_ONLY_METRICS = {
@@ -111,6 +117,7 @@ def train(
     predictions = out_dir / "predictions.parquet"
     artifacts = [config_path, config.split, predictions]
     params: dict[str, object] = {}
+    model_dir: Path | None = None
 
     started = time.perf_counter()
     if config.model == "historical_average":
@@ -135,6 +142,9 @@ def train(
         params |= {f"best_iteration_{k}": v for k, v in fitted.best_iteration.items()}
         params |= {f"rounds_trained_{k}": v for k, v in fitted.rounds_trained.items()}
         params["early_stopping_min_delta"] = fitted.min_delta
+        if fitted.refit_models:
+            model_dir = out_dir / MODEL_DIR
+            save_models(fitted.refit_models, config_path, config.split, model_dir)
     seconds = time.perf_counter() - started
 
     metrics_file = out_dir / "metrics.parquet"
@@ -199,4 +209,6 @@ def train(
         mlflow.log_metrics(metrics | {"training_seconds": seconds})
         for path in artifacts:
             mlflow.log_artifact(str(path))
+        if model_dir is not None:
+            mlflow.log_artifacts(str(model_dir), MODEL_DIR)
     return run.info.run_id

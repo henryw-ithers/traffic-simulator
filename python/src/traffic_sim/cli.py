@@ -1,5 +1,5 @@
 """Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples``,
-``split``, ``train`` and ``evaluate``."""
+``split``, ``train``, ``evaluate`` and ``predict``."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from traffic_sim.examples import examples
 from traffic_sim.fetch import fetch
 from traffic_sim.model_config import load_model_config
 from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
+from traffic_sim.quantile_lightgbm import predict
 from traffic_sim.raw import BuildError
 from traffic_sim.split import add_confirmation_set, split
 from traffic_sim.train import train
@@ -120,6 +121,21 @@ def main(argv: list[str] | None = None) -> int:
         "--out", type=Path, help="default: metrics.parquet next to the predictions"
     )
 
+    predict_parser = commands.add_parser(
+        "predict",
+        help="predict a table of examples' rows with a full train run's saved model",
+    )
+    predict_parser.add_argument(
+        "model_dir", type=Path, help="a full train run's model/ folder"
+    )
+    predict_parser.add_argument(
+        "--examples",
+        type=Path,
+        required=True,
+        help="rows to predict, with the examples' columns",
+    )
+    predict_parser.add_argument("--out", type=Path, required=True)
+
     args = parser.parse_args(argv)
     if args.command == "fetch":
         fetch(args.raw_dir, force=args.force)
@@ -163,6 +179,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.confirm,
             )
             print(f"wrote {out_dir}; MLflow run {run_id}")
+            return 0
+        if args.command == "predict":
+            rows = predict(args.model_dir, args.examples, args.out)
+            print(f"predicted {rows:,} rows; wrote {args.out}")
             return 0
         if args.command == "evaluate":
             out = args.out or args.predictions.with_name("metrics.parquet")
