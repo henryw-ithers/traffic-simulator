@@ -59,4 +59,4 @@ Share of examples (one row per hourly movement) whose lane features came from ea
 | Study Area | 1,180,476 | 78.9% | 5.2% | 11.3% | 83.5% |
 | All (citywide) | 2,689,512 | 50.2% | 2.5% | 5.0% | 92.5% |
 
-Outside the Study Area there's no OpenStreetMap road and no researched rule, so those rows take the defaults. `turn:lanes` gives turn-lane counts for 10.3% of Study Area examples. On weekdays at approaches with a researched rule, effective lanes average 1.67 to 1.72 in the 07:00, 08:00, 16:00 and 17:00 hours against 1.07 to 1.13 at midday.
+Outside the Study Area (1,509,036 examples), 27.6% have lanes from OpenStreetMap, and almost none have parking from a tag (0.3%) or a researched rule (0.1%); the rest take the defaults. (Corrected 2026-12-13: this sentence said outside rows had no OpenStreetMap road, which the table above contradicts.) `turn:lanes` gives turn-lane counts for 10.3% of Study Area examples. On weekdays at approaches with a researched rule, effective lanes average 1.67 to 1.72 in the 07:00, 08:00, 16:00 and 17:00 hours against 1.07 to 1.13 at midday.
