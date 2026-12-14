@@ -180,6 +180,22 @@ The rush-hour file holds 189 Study Area entries of Chapter 950, Schedule XIV (No
 
 The dates are in [`python/src/traffic_sim/reference/rapid_transit_station_dates.csv`](../python/src/traffic_sim/reference/rapid_transit_station_dates.csv) (`line, station, opened, closed, longitude, latitude, source`), each row with its source and accessed date. A station not in it, or with a blank date, was open before the first TMC in 1984, or is still open. Locations are given only for Line 3 Scarborough, which closed on 2023-07-24 and isn't in the GTFS; its five stations other than Kennedy come from their Wikipedia pages. The dates (Wikipedia, accessed 2026-12-05) are: Line 3 1985-03-24 to 2023-07-24; North York Centre 1987-06-18; Sheppard West (as Downsview) 1996-03-30; Line 4 2002-11-22 (a cited TTC flyer says the 24th); the Vaughan extension 2017-12-17; Line 6 2025-12-07; Line 5 2026-02-08, the start of its phased opening, for every station. A dated station the GTFS doesn't have, and that has no location in the file, fails the build, so a renamed station can't lose its dates silently. On the 2026-12-08 GTFS the list reproduces the earlier hand-derived file's 117 GTFS stations, at the same locations to within 0.1 m.
 
+### Weather
+
+Issue #48 (part 2b, #40). `traffic-sim fetch` downloads Environment and Climate Change Canada's climate data through the [climate site's bulk CSV download](https://climate.weather.gc.ca/climate_data/bulk_data_e.html) (no key), one request at a time with a one-second pause:
+
+- `eccc-climate-hourly`: `hourly_<station>_<YYYY>_<MM>.csv`, one per station-month, for Toronto Lester B. Pearson Int'l A (station 5097, climate ID 6158733) from January 1984 to July 2013, its successor Toronto Intl A (51459, 6158731) from June 2013, and Toronto City (31688, 6158355, Philosopher's Walk) from December 2013;
+- `eccc-climate-daily`: `daily_<station>_<YYYY>.csv`, one per station-year, for Pearson 5097 from 1984 to 2013 and 51459 from 2013.
+
+A file downloaded after its month or year ended is skipped unless `--force`; one downloaded while its period was still running is fetched again. `traffic-sim build` stages the latest download of each file (`staged/climate_hourly.parquet`, `staged/climate_daily.parquet`) and writes `marts/weather_hourly.parquet`, one row per Toronto clock hour; it is skipped if no climate file is downloaded, and the examples' weather columns are then blank. Built in `traffic_sim/weather.py` and `traffic_sim/examples/weather.py`.
+
+ECCC stamps hours in local standard time (EST, UTC-5) all year, and an hourly row's precipitation amount is for the hour ending at its stamp. A count hour starting at 08:00 Toronto time takes the row that closes it, 09:00 Toronto time: 09:00 EST in winter and 08:00 EST under daylight saving. When clocks fall back, two EST rows land on the same Toronto hour and the earlier is kept. The four columns, citywide:
+
+- `temperature_c`: Pearson's temperature at the hour's end. Station 5097 until its last hour, `PEARSON_HANDOVER` in `traffic_sim/weather.py`, then 51459.
+- `rain_or_snow_falling`: Pearson's weather description at the hour's end names rain, drizzle, snow, snow grains or pellets, ice pellets or hail (`FALLING`); blowing or drifting snow, fog, haze and thunderstorms alone don't count. A Pearson hour with no description reads as not falling. Since 2013 Pearson describes the weather every third hour (01:00, 04:00 … 22:00 EST) plus any hour when something is falling, so a blank there is usually, but not certainly, dry. Blank when Pearson has no row for the hour.
+- `rain_mm`: Toronto City's hourly precipitation amount (all precipitation, as measured by its gauge) in the hour. Pearson's hourly data has none. Blank before December 2013, when Toronto City's hourly precipitation starts, and when the hour is missing.
+- `snow_on_ground_cm`: Pearson's daily snow on the ground on the count's date, from the station of that date.
+
 ## Volume Model predictions and metrics
 
 `traffic-sim evaluate PREDICTIONS` reads a predictions table (Parquet, one row per test example, any number of models) and writes `metrics.parquet` beside it (or to `--out`). Both are derived from the TMCs and live under `/data`, never in the repo.

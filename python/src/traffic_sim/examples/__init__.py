@@ -18,7 +18,9 @@ its relations on the connection and gives its CTEs:
 - ``one_way``: one-way approach and exit legs (issue #29);
 - ``turn_restrictions``: turn bans and right on red (issue #30);
 - ``turn_graph``: the turn graph's movement features (issue #32);
-- ``access_spacing``: expressway access and signal spacing (issue #34).
+- ``access_spacing``: expressway access and signal spacing (issue #34);
+- ``weather``: temperature, rain or snow falling, rain amount and snow on the
+  ground, citywide for the count's hour (issue #48).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
@@ -26,7 +28,7 @@ area trend come from counts before D, the rapid-transit distance from stations
 open on D, the signal spacing from signals activated before D, and the turn
 restrictions and turn graph from restrictions known before D. The
 through-route, one-way and ramp features come from today's Centreline, and the
-lane features from today's OpenStreetMap.
+lane features from today's OpenStreetMap. The weather is the count's own hour.
 """
 
 from __future__ import annotations
@@ -88,6 +90,7 @@ from traffic_sim.examples.turn_restrictions import (
     all_day_bans,
     turn_restriction_tables,
 )
+from traffic_sim.examples.weather import WEATHER, weather_cte
 from traffic_sim.layout_history import load_layout_history
 from traffic_sim.network_features import load_continuations, segment_ends
 from traffic_sim.pipeline import REFERENCE_DIR, connect
@@ -186,6 +189,12 @@ def examples(
     # Looked up at call time so tests can point the default at a fixture.
     events = load_layout_history(Path(layout_history or pipeline.LAYOUT_HISTORY_FILE))
     first_seen = data_dir / FIRST_SEEN
+    weather = data_dir / WEATHER
+    weather_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet({sql_string(weather)}))"
+        if weather.is_file()
+        else ""
+    )
     history_sources = (
         f", (SELECT any_value(provenance) FROM read_parquet("
         f"{sql_string(first_seen)}))"
@@ -251,6 +260,7 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["segment_ways"]}),
                 (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
                 {history_sources}
+                {weather_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -274,6 +284,10 @@ def examples(
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
+                {weather_cte(
+                    f"read_parquet({sql_string(weather)})"
+                    if weather.is_file() else None
+                )},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -347,6 +361,8 @@ def examples(
                     rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
+                    w.temperature_c, w.rain_or_snow_falling, w.rain_mm,
+                    w.snow_on_ground_cm,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -419,6 +435,7 @@ def examples(
                     ON tg.centreline_intersection_id = h.centreline_intersection_id
                     AND tg.approach = h.approach AND tg.movement = h.movement
                     AND h.count_date > tg.after AND h.count_date <= tg.until
+                LEFT JOIN weather AS w ON w.hour_start = h.hour_start
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
