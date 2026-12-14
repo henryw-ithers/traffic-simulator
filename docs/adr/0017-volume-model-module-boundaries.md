@@ -1,6 +1,6 @@
 # ADR-0017: Module boundaries for the Volume Model's code
 
-**Status:** Proposed
+**Status:** Accepted (Henry, 2026-12-14)
 **Date:** 2026-12-13
 **Deciders:** Henry
 **Builds on:** [ADR-0011](0011-volume-model-and-demand.md) (the Volume Model), [ADR-0015](0015-model-configs.md) (Model Configs)
@@ -42,4 +42,4 @@ Each module has one reason to change. Behaviour doesn't change: the refactor was
 
 ## Action items
 
-1. [ ] Henry: review and accept or amend this ADR.
+1. [x] Henry: review and accept or amend this ADR. Accepted 2026-12-14.
