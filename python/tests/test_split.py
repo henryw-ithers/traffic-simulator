@@ -232,3 +232,68 @@ def test_confirmation_labels_take_every_pre_cut_off_row_there(
         (5, "2019-05-07"): ("training", False),
     }
     assert {key: got[key] for key in expected} == expected
+
+
+# --- Replacing the Confirmation Set (issue #41) ----------------------------
+
+
+def test_replacing_a_confirmation_set_needs_the_explicit_option(
+    examples_path: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "s.yaml"
+    split(examples_path, out, seed=7)
+    add_confirmation_set(examples_path, out, seed=11)
+    frozen = out.read_bytes()
+    assert main(["split", "--examples", str(examples_path), "--out", str(out),
+                 "--confirmation-seed", "12"]) == 1  # fmt: skip
+    assert out.read_bytes() == frozen
+    assert main(["split", "--examples", str(examples_path), "--out", str(out),
+                 "--confirmation-seed", "12", "--force"]) == 1  # fmt: skip
+    assert out.read_bytes() == frozen
+    assert main(["split", "--examples", str(examples_path), "--out", str(out),
+                 "--confirmation-seed", "12",
+                 "--replace-confirmation-set"]) == 0  # fmt: skip
+    assert load_split(out).confirmation.seed == 12
+
+
+def test_replacing_returns_the_old_set_to_training_and_keeps_the_rest(
+    examples_path: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "s.yaml"
+    drawn = split(examples_path, out, seed=7)
+    head = out.read_bytes()
+    old = add_confirmation_set(examples_path, out, seed=11)
+    before = labels(examples_path, old)
+    new = add_confirmation_set(examples_path, out, seed=13, replace=True)
+
+    # The file: the split's lines byte for byte, then one Confirmation Set
+    # recording both seeds and the draw date.
+    assert out.read_bytes().startswith(head)
+    assert out.read_text().count("confirmation:") == 1
+    assert load_split(out) == new
+    assert new.model_dump(exclude={"confirmation"}) == drawn.model_dump(
+        exclude={"confirmation"}
+    )
+    assert (new.confirmation.seed, new.confirmation.previous_seed) == (13, 11)
+    assert (new.confirmation.share, new.confirmation.drawn) == (0.1, date.today())
+
+    # The new draw is a fresh 10% of the same pool: the old set is back in it.
+    fresh = tmp_path / "fresh.yaml"
+    split(examples_path, fresh, seed=7)
+    assert (
+        new.confirmation.ids
+        == add_confirmation_set(examples_path, fresh, seed=13).confirmation.ids
+    )
+    [old_id], [new_id] = old.confirmation.ids, new.confirmation.ids
+    assert old_id != new_id
+
+    after = labels(examples_path, new)
+    assert after[(old_id, "2019-05-07")] == ("training", False)
+    assert after[(old_id, "2024-05-07")] == ("validation", False)
+    assert after[(new_id, "2019-05-07")] == ("confirmation", False)
+    assert after[(new_id, "2024-05-07")] == ("confirmation", False)
+    # Every other row keeps its label: validation intersections, the location
+    # test set and the time test set are unchanged.
+    for key, label in before.items():
+        if key[0] not in (old_id, new_id) or key[1] == "2025-05-06":
+            assert after[key] == label, key
