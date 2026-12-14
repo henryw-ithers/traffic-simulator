@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from centreline_fixtures import write_centreline
+from gtfs_fixtures import write_gtfs
+from osm_fixtures import write_extract
 from test_build_count_locations import INTERSECTIONS
 from test_build_signals import STUDY_AREA, query, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
@@ -48,6 +50,8 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_centreline(raw_dir, intersections=INTERSECTIONS)
     write_tmc_fixture(raw_dir)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir)
     build(raw_dir, tmp_path / "out", study_area=study_area)
     return tmp_path / "out"
 

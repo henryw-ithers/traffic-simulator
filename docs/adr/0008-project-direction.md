@@ -79,5 +79,5 @@ Each milestone ends with a short write-up in `docs/results/`: the question, the 
 ## Action items
 
 1. [x] Henry: review and accept or amend this ADR. Accepted 2026-11-19.
-2. [ ] Rewrite README, AGENTS.md, validation.md, data-sources.md and learning-roadmap.md to match.
-3. [ ] Create `docs/results/` with the write-up template when milestone 1 finishes.
+2. [x] Rewrite README, AGENTS.md, validation.md, data-sources.md and learning-roadmap.md to match.
+3. [x] Create `docs/results/` with the write-up template when milestone 1 finishes.

@@ -1,12 +1,14 @@
-"""Audit corridor data quality and write ``docs/osm-lane-audit.md``.
+"""Audit data quality on the v0.1 named route and write ``docs/osm-lane-audit.md``.
 
-Answers the questions the network file format design (ADR-0007) and the
-validation plan depend on:
+The named route is the old v0.1 scope: Bloor St, Dufferin St, Bathurst St,
+St Clair Ave, Eglinton Ave W and Allen Rd, inside ``BBOX``. Answers the
+questions the network file format design (ADR-0007) and the validation plan
+depend on:
 
-- How complete is OSM lane/turn/speed tagging on the v0.1 corridor?
-- Which signals on the corridor exist, on what control system and mode?
-- Which corridor intersections have turning movement counts, and how recent?
-- Did the 2014-2017 Bluetooth travel-time program cover the corridor?
+- How complete is OSM lane/turn/speed tagging on the named-route streets?
+- Which signals on them exist, on what control system and mode?
+- Which of their intersections have turning movement counts, and how recent?
+- Did the 2014-2017 Bluetooth travel-time program cover the audit box?
 
 Inputs are produced by ``fetch_corridor_osm.py`` and the old Toronto Open Data
 fetch script; rerun those first (both cache into ``/data``). The second was
@@ -42,7 +44,7 @@ REPORT_PATH = REPO_ROOT / "docs" / "osm-lane-audit.md"
 # Keep in sync with fetch_corridor_osm.py: (west, south, east, north).
 BBOX = (-79.475, 43.650, -79.395, 43.745)
 
-CORRIDOR_PATTERN = re.compile(
+NAMED_ROUTE_PATTERN = re.compile(
     r"eglinton|allen|st\.? clair|bathurst|dufferin|bloor", re.IGNORECASE
 )
 MAJOR_HIGHWAY_TYPES = {
@@ -98,6 +100,8 @@ def tag_coverage_rows(edges: gpd.GeoDataFrame, label: str) -> str:
 
 
 def osm_sections(lines: list[str]) -> None:
+    # The file name is the one fetch_corridor_osm.py writes; it keeps the old
+    # scope's name so this script still finds it.
     graph = ox.load_graphml(OSM_DIR / "corridor.graphml")
     nodes, edges = ox.convert.graph_to_gdfs(graph)
 
@@ -105,7 +109,7 @@ def osm_sections(lines: list[str]) -> None:
     is_major = highway_text.map(
         lambda h: any(part in MAJOR_HIGHWAY_TYPES for part in h.split(";"))
     )
-    is_corridor = edges["name"].map(as_text).str.contains(CORRIDOR_PATTERN)
+    on_named_route = edges["name"].map(as_text).str.contains(NAMED_ROUTE_PATTERN)
 
     lines += [
         "## OSM extract overview",
@@ -121,9 +125,9 @@ def osm_sections(lines: list[str]) -> None:
         "|---|---|---|---|---|",
         tag_coverage_rows(edges, "All edges"),
         tag_coverage_rows(edges[is_major], "Major roads (motorway..tertiary)"),
-        tag_coverage_rows(edges[is_corridor], "Corridor-named streets"),
+        tag_coverage_rows(edges[on_named_route], "Named-route streets"),
         "",
-        "### Corridor streets, individually",
+        "### Named-route streets, individually",
         "",
         "| Street match | Edges | `lanes` | `turn:lanes*` | `maxspeed` |",
         "|---|---|---|---|---|",
@@ -160,7 +164,7 @@ def osm_sections(lines: list[str]) -> None:
 
 def signals_section(lines: list[str]) -> None:
     west, south, east, north = BBOX
-    corridor_signals = []
+    named_route_signals = []
     with (OPEN_DIR / "traffic_signals.csv").open(encoding="utf-8-sig") as handle:
         for row in csv.DictReader(handle):
             try:
@@ -173,29 +177,29 @@ def signals_section(lines: list[str]) -> None:
                 row.get(k) or ""
                 for k in ("MAIN_STREET", "SIDE1_STREET", "SIDE2_STREET")
             )
-            if CORRIDOR_PATTERN.search(streets):
-                corridor_signals.append(row)
+            if NAMED_ROUTE_PATTERN.search(streets):
+                named_route_signals.append(row)
 
     modes = Counter(
         (row.get("SIGNALSYSTEM") or "?", row.get("CONTROL_MODE") or "?")
-        for row in corridor_signals
+        for row in named_route_signals
     )
     lines += [
-        "## Corridor traffic signals (Toronto Open Data: Traffic Signals Tabular)",
+        "## Named-route traffic signals (Toronto Open Data: Traffic Signals Tabular)",
         "",
-        f"- {len(corridor_signals)} signals in-bbox on corridor-named streets",
+        f"- {len(named_route_signals)} signals in-bbox on named-route streets",
         "- System / control-mode distribution: "
         + ", ".join(f"`{sys_}/{mode}` x{n}" for (sys_, mode), n in modes.most_common()),
         "",
-        "### Key corridor junctions",
+        "### Key named-route junctions",
         "",
         "| PX | Junction | System | Control mode | Transit preempt |",
         "|---|---|---|---|---|",
     ]
-    for row in corridor_signals:
+    for row in named_route_signals:
         main = row.get("MAIN_STREET") or ""
         side = row.get("SIDE1_STREET") or ""
-        if CORRIDOR_PATTERN.search(main) and CORRIDOR_PATTERN.search(side):
+        if NAMED_ROUTE_PATTERN.search(main) and NAMED_ROUTE_PATTERN.search(side):
             lines.append(
                 f"| {row.get('PX')} | {main} / {side} "
                 f"| {row.get('SIGNALSYSTEM')} | {row.get('CONTROL_MODE')} "
@@ -225,7 +229,7 @@ def control_mode_legend_section(lines: list[str]) -> None:
 
 def tmc_section(lines: list[str]) -> None:
     west, south, east, north = BBOX
-    corridor_counts = []
+    named_route_counts = []
     with (OPEN_DIR / "tmc_most_recent_summary.csv").open(
         encoding="utf-8-sig"
     ) as handle:
@@ -236,27 +240,29 @@ def tmc_section(lines: list[str]) -> None:
                 continue
             if not (west <= lon <= east and south <= lat <= north):
                 continue
-            if CORRIDOR_PATTERN.search(row.get("location_name") or ""):
-                corridor_counts.append(row)
+            if NAMED_ROUTE_PATTERN.search(row.get("location_name") or ""):
+                named_route_counts.append(row)
 
     years = Counter(
-        (row.get("latest_count_date") or "????")[:4] for row in corridor_counts
+        (row.get("latest_count_date") or "????")[:4] for row in named_route_counts
     )
     lines += [
-        "## Corridor turning movement counts (most recent per intersection)",
+        "## Named-route turning movement counts (most recent per intersection)",
         "",
-        f"- {len(corridor_counts)} counted corridor locations in-bbox",
+        f"- {len(named_route_counts)} counted named-route locations in-bbox",
         "- Latest-count year distribution: "
         + ", ".join(f"{year}: {n}" for year, n in sorted(years.items(), reverse=True)),
         "",
-        "### Key corridor junctions",
+        "### Key named-route junctions",
         "",
         "| Location | Latest count | Duration (h) | Total vehicles |",
         "|---|---|---|---|",
     ]
-    for row in sorted(corridor_counts, key=lambda r: r.get("latest_count_date") or ""):
+    for row in sorted(
+        named_route_counts, key=lambda r: r.get("latest_count_date") or ""
+    ):
         name = row.get("location_name") or ""
-        if len(CORRIDOR_PATTERN.findall(name)) >= 2:
+        if len(NAMED_ROUTE_PATTERN.findall(name)) >= 2:
             lines.append(
                 f"| {name} | {row.get('latest_count_date')} "
                 f"| {row.get('count_duration')} | {row.get('total_vehicle')} |"
@@ -266,8 +272,8 @@ def tmc_section(lines: list[str]) -> None:
 
 def bluetooth_section(lines: list[str]) -> None:
     routes = gpd.read_file(f"zip://{OPEN_DIR / 'bluetooth_routes_wgs84.zip'}")
-    corridor_poly = box(*BBOX)
-    hits = routes[routes.geometry.intersects(corridor_poly)]
+    audit_box = box(*BBOX)
+    hits = routes[routes.geometry.intersects(audit_box)]
     name_column = next(
         (c for c in routes.columns if re.search(r"name|route|id", c, re.IGNORECASE)),
         routes.columns[0],
@@ -275,9 +281,9 @@ def bluetooth_section(lines: list[str]) -> None:
     lines += [
         "## Bluetooth travel-time route coverage (2014-2017 program)",
         "",
-        f"- {len(routes)} routes citywide; {len(hits)} intersect the corridor bbox",
+        f"- {len(routes)} routes citywide; {len(hits)} intersect the audit bbox",
         f"- Route attributes available: {', '.join(routes.columns)}",
-        "- Corridor-intersecting routes: "
+        "- Routes intersecting the audit bbox: "
         + (", ".join(sorted(str(v) for v in hits[name_column])) or "(none)"),
         "",
     ]
@@ -285,7 +291,7 @@ def bluetooth_section(lines: list[str]) -> None:
 
 def main() -> int:
     lines = [
-        "# Corridor data audit — OSM tagging, signals, counts, travel times",
+        "# Named-route data audit — OSM tagging, signals, counts, travel times",
         "",
         f"Generated {date.today().isoformat()} by `python/scripts/audit_osm_lanes.py`",
         "from data fetched by `fetch_corridor_osm.py` and the old",

@@ -67,6 +67,12 @@ SLICES = {
     "headline": "(is_signalized AND is_peak)::VARCHAR",
 }
 
+# a negative prediction is a flow of 0 for GEH
+GEH_UNDER_5 = """CASE WHEN greatest(q50, 0) + volume = 0 THEN 0
+    ELSE sqrt(2 * (greatest(q50, 0) - volume) ^ 2 / (greatest(q50, 0) + volume))
+    END < 5"""
+"""SQL: the row's GEH (q50 against volume) is under 5."""
+
 
 def evaluate(predictions: Path, out: Path) -> None:
     """Write the metrics table for ``predictions`` to ``out``.
@@ -93,11 +99,7 @@ def evaluate(predictions: Path, out: Path) -> None:
                     model, test_set, never_counted, road_class_group,
                     years_since_last_count, is_peak, is_signalized,
                     abs(q50 - volume) AS error,
-                    -- a negative prediction is a flow of 0 for GEH
-                    CASE WHEN greatest(q50, 0) + volume = 0 THEN 0
-                        ELSE sqrt(2 * (greatest(q50, 0) - volume) ^ 2
-                                  / (greatest(q50, 0) + volume))
-                    END < 5 AS geh_under_5,
+                    {GEH_UNDER_5} AS geh_under_5,
                     volume BETWEEN q10 AND q90 AS in_band
                 FROM {source}
             )

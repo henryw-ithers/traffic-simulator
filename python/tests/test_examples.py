@@ -10,12 +10,13 @@ movements), so each kept or dropped count is 12 rows.
   dropped) and 2023.
 - Intersection 300: no layout history, no signal, one Collector leg; a 2018
   count, then counts either side of the pandemic period's edges (2020-03-16,
-  2020-03-17 and 2021-12-31).
+  2020-03-17, 2022-12-31 and 2023-01-01).
 - A 2020 count with retired Centreline ID 999, nowhere near an intersection.
 """
 
 import csv
 import json
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -23,11 +24,14 @@ import pytest
 import yaml
 
 from centreline_fixtures import intersection_row, segment_row, write_centreline
+from gtfs_fixtures import write_gtfs
+from osm_fixtures import write_extract
 from test_build_signals import STUDY_AREA, signal_row, write_signals
 from timing_fixtures import write_timing_fixture
 from tmc_fixtures import tmc_row, write_tmc
 from traffic_sim.cli import main
 from traffic_sim.examples import examples
+from traffic_sim.model_config import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.pipeline import build
 
 INTERSECTIONS = [
@@ -95,7 +99,8 @@ COUNTS = [
     count("6", "2020-06-02", "999", -79.33),  # retired ID, unmatched
     count("7", "2020-03-16", "300", -79.36),  # the day before the pandemic period
     count("8", "2020-03-17", "300", -79.36),  # its first day
-    count("9", "2021-12-31", "300", -79.36),  # its last day
+    count("9", "2022-12-31", "300", -79.36),  # its last day
+    count("10", "2023-01-01", "300", -79.36),  # the day after
 ]
 
 
@@ -124,6 +129,8 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     rows.append(tmc_row(COUNTS[2], "09:00", "09:15", n_appr_cars_t=5))  # partial
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21", rows)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, [("1", "Union Station - Subway Platform", -79.38, 43.645)])
     history = tmp_path / "layout_history.yaml"
     history.write_text(yaml.safe_dump(EVENTS))
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
@@ -142,8 +149,8 @@ def read_examples(made: Path) -> list[dict]:
 
 def test_filters_keep_only_usable_full_hours(made: Path) -> None:
     rows = read_examples(made)
-    assert sorted({row["count_id"] for row in rows}) == [3, 4, 5, 7, 8, 9]
-    assert len(rows) == 72
+    assert sorted({row["count_id"] for row in rows}) == [3, 4, 5, 7, 8, 9, 10]
+    assert len(rows) == 84
     assert {row["hour"] for row in rows} == {8}
 
 
@@ -213,13 +220,16 @@ def test_features_of_an_unsignalized_intersection_without_history(made: Path) ->
     assert row["road_class_group"] == "collector"
 
 
-def test_pandemic_period_runs_from_the_emergency_to_the_end_of_2021(
+def test_pandemic_period_runs_from_the_emergency_to_the_model_configs_end(
     made: Path,
 ) -> None:
     rows = read_examples(made)
     assert {
-        c: row_for(rows, c, "N", "through")["pandemic_period"] for c in (3, 5, 7, 8, 9)
-    } == {3: False, 5: False, 7: False, 8: True, 9: True}
+        c: row_for(rows, c, "N", "through")["pandemic_period"]
+        for c in (3, 4, 5, 7, 8, 9, 10)
+    } == {3: True, 4: False, 5: False, 7: False, 8: True, 9: True, 10: False}
+    assert PANDEMIC_START == date(2020, 3, 17)
+    assert PANDEMIC_END == date(2022, 12, 31)
 
 
 def test_provenance_names_every_source(made: Path) -> None:
@@ -227,7 +237,12 @@ def test_provenance_names_every_source(made: Path) -> None:
         SELECT list_sort(list_distinct([p.dataset FOR p IN provenance]))
         FROM '{made / "examples.parquet"}' WHERE count_id = 3 LIMIT 1
         """).fetchall()
-    assert {"toronto-centreline-tcl", "traffic-signals-tabular"} <= set(datasets)
+    expected = {
+        "toronto-centreline-tcl",
+        "traffic-signals-tabular",
+        "ttc-routes-and-schedules",
+    }
+    assert expected <= set(datasets)
     with (made / "examples_dropped.csv").open(newline="", encoding="utf-8") as f:
         assert all(
             "toronto-centreline-tcl" in r["provenance"] for r in csv.DictReader(f)
@@ -241,4 +256,88 @@ def test_command_prints_rows_dropped_and_examples(
     assert main(["examples", "--data-dir", str(data_dir), "--out-dir", str(made)]) == 0
     printed = capsys.readouterr().out
     assert "partial_hour: 12" in printed
-    assert "examples: 72" in printed
+    assert "examples: 84" in printed
+
+
+# Calendar (issue #35): one count a day at intersection 300, each on a date
+# whose holiday or school status is worked out by hand.
+CALENDAR_DAYS = {
+    "2007-02-19": (False, None),  # third Monday of Feb, before Family Day began
+    "2008-02-18": (True, None),  # the first Family Day; no school year on file
+    "2018-05-21": (True, None),  # Victoria Day (Monday before May 25)
+    "2018-09-04": (False, True),  # first day of the fixture school year
+    "2018-09-08": (False, False),  # a Saturday
+    "2018-10-08": (True, False),  # Thanksgiving (second Monday of October)
+    "2019-01-07": (False, True),  # first Monday after winter break
+    "2019-03-12": (False, False),  # March break
+    "2019-04-19": (True, False),  # Good Friday (Easter 2019 was April 21)
+    "2019-04-22": (False, False),  # Easter Monday: schools shut, not statutory
+    "2019-05-07": (False, True),
+    "2019-06-28": (False, False),  # after the last day
+    "2019-08-05": (False, False),  # Civic Holiday: not statutory; summer
+    # New Year's Day fell on a Saturday: observed Monday, but schools reopened.
+    "2011-01-03": (True, True),
+    "2021-12-27": (True, None),  # Christmas fell on a Saturday: observed Monday
+    "2021-12-28": (True, None),  # Boxing Day fell on a Sunday: observed Tuesday
+    # COVID-19 closures to in-person classes (reference/school_closures.csv).
+    "2021-01-05": (False, False),  # remote learning after the winter break
+    "2021-02-16": (False, True),  # Toronto schools back in person
+    "2021-04-07": (False, False),  # Toronto Public Health's Section 22 order
+}
+
+SCHOOL_CALENDAR = [
+    "school_year,first_day,last_day,winter_break_start,winter_break_end,"
+    "march_break_start,march_break_end,source",
+    "2018-2019,2018-09-04,2019-06-27,2018-12-24,2019-01-04,2019-03-11,2019-03-15,"
+    "https://www.tdsb.on.ca/example",
+    "2010-2011,2010-09-07,2011-06-29,2010-12-20,2010-12-31,2011-03-14,2011-03-18,"
+    "https://www.tdsb.on.ca/example",
+    "2020-2021,2020-09-15,2021-06-29,2020-12-21,2021-01-01,2021-04-12,2021-04-16,"
+    "https://www.tdsb.on.ca/example",
+]
+
+
+@pytest.fixture(scope="module")
+def calendar_rows(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
+    """Examples for ``CALENDAR_DAYS``, keyed by count date (north through)."""
+    tmp_path = tmp_path_factory.mktemp("calendar")
+    study_area = tmp_path / "study_area.geojson"
+    study_area.write_text(json.dumps(STUDY_AREA))
+    data_dir = tmp_path / "data"
+    raw_dir = data_dir / "raw"
+    write_signals(raw_dir, [signal_row("0002", -79.37, 43.65, "TransSuite", "SA1")])
+    write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
+    counts = [count(str(i), day, "300", -79.36) for i, day in enumerate(CALENDAR_DAYS)]
+    write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21",
+              [row for c in counts for row in full_hour(c)])  # fmt: skip
+    write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir, [("1", "Union Station - Subway Platform", -79.38, 43.645)])
+    history = tmp_path / "layout_history.yaml"
+    history.write_text("[]")
+    build(raw_dir, data_dir, study_area=study_area, layout_history=history)
+    calendar = tmp_path / "school_calendar.csv"
+    calendar.write_text("\n".join(SCHOOL_CALENDAR) + "\n")
+    examples(data_dir, tmp_path / "examples", school_calendar=calendar)
+    rows = read_examples(tmp_path / "examples")
+    return {
+        str(r["count_date"]): r
+        for r in rows
+        if (r["approach"], r["movement"]) == ("N", "through")
+    }
+
+
+def test_is_holiday_follows_ontario_statutory_holidays(
+    calendar_rows: dict[str, dict],
+) -> None:
+    assert {day: r["is_holiday"] for day, r in calendar_rows.items()} == {
+        day: holiday for day, (holiday, _) in CALENDAR_DAYS.items()
+    }
+
+
+def test_is_school_day_from_the_school_calendar_file(
+    calendar_rows: dict[str, dict],
+) -> None:
+    assert {day: r["is_school_day"] for day, r in calendar_rows.items()} == {
+        day: school for day, (_, school) in CALENDAR_DAYS.items()
+    }

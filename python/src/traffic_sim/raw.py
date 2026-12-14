@@ -62,7 +62,19 @@ TMC = Source(
     resource_pattern=r"tmc_raw_data_\d{4}_\d{4}\.csv",
 )
 
-SOURCES: tuple[Source, ...] = (TRAFFIC_SIGNALS, CENTRELINE, INTERSECTIONS, TMC)
+# TTC Routes and Schedules (GTFS); its subway and LRT stops give the station list.
+TTC_GTFS_ZIP = Resource(
+    "opendata_ttc_schedules.zip", "cfb6b2b8-6191-41e3-bda1-b175c51148cb"
+)
+TTC_GTFS = Source("ttc-routes-and-schedules", (TTC_GTFS_ZIP,))
+
+SOURCES: tuple[Source, ...] = (
+    TRAFFIC_SIGNALS,
+    CENTRELINE,
+    INTERSECTIONS,
+    TMC,
+    TTC_GTFS,
+)
 
 # Archived by content hash rather than skipped once downloaded, so it isn't in
 # SOURCES (ADR-0014). Each check is logged to SIGNAL_TIMING_CHECKS.
@@ -71,6 +83,27 @@ TIMING_ZIP = Resource(
 )
 SIGNAL_TIMING = Source("traffic-signal-timing", (TIMING_ZIP,))
 SIGNAL_TIMING_CHECKS = "checks.csv"
+
+
+# OpenStreetMap (ADR-0016), outside Toronto Open Data, so not in SOURCES. The
+# resource ID is unused: Geofabrik has a fixed URL.
+GEOFABRIK_URL = (
+    "https://download.geofabrik.de/north-america/canada/ontario/ontario-latest.osm.pbf"
+)
+ONTARIO_PBF = Resource("ontario-latest.osm.pbf", "")
+GEOFABRIK = Source("geofabrik-ontario", (ONTARIO_PBF,))
+
+
+# Geofabrik's January 1 snapshots of Ontario (ADR-0016 amendment 2), which date
+# OSM tags to the year. Published from 2014; a snapshot never changes.
+GEOFABRIK_SNAPSHOT_URL = "https://download.geofabrik.de/north-america/canada/ontario/"
+FIRST_SNAPSHOT_YEAR = 2014
+SNAPSHOTS = Source("geofabrik-ontario-snapshots", ())
+
+
+def snapshot(year: int) -> Resource:
+    """The January 1 snapshot of ``year``: ``ontario-YY0101.osm.pbf``."""
+    return Resource(f"ontario-{year % 100:02}0101.osm.pbf", "")
 
 
 @dataclass(frozen=True)

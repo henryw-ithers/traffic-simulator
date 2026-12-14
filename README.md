@@ -14,7 +14,7 @@ The second question is answered in simulation. The project uses [SUMO](https://e
 | Milestone | What it produces | Status |
 |---|---|---|
 | 1. Data pipeline | Turning Movement Counts, Centreline, signal locations and timing for the Study Area, in DuckDB and Parquet, with a coverage map | Done: [write-up](docs/results/milestone-1-data-pipeline.md) |
-| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Part 1 done: [write-up](docs/results/milestone-2-volume-model.md). Part 2, more features (#25): in progress |
+| 2. Volume Model | Turning-volume predictions with uncertainty, evaluated on held-out intersections and time periods | Part 1 done: [write-up](docs/results/milestone-2-volume-model.md). Part 2a done: [write-up](docs/results/milestone-2-part-2a.md), four of seven new feature groups kept and confirmed. Part 2b (more features, band calibration) next |
 | 3. Simulation Area | A calibrated SUMO model of 4 to 8 signals, using the City's real timing | Not started |
 | 4. Learned Controller | An RL controller compared with the City's timing on Vehicle Delay | Not started |
 | 5. Sensing Levels | How much of that improvement survives with only the sensors Toronto's signals actually have | Not started |
@@ -29,7 +29,9 @@ Each finished milestone gets a short write-up in `docs/results/` with its charts
 
 ### Milestone 2 result
 
-**At signalized Study Area intersections it never saw, in weekday peak hours, the LightGBM Volume Model's median prediction is off by 89 vehicles per hour on average, against 153 for a historical-average baseline.** Predicting counts from 2025 onward at intersections it did see, it's off by 42 against the baseline's 71 on the same slice. Its 10th to 90th percentile band holds 75% of counts at never-seen intersections and 81% of the later counts, against the 80% it targets. Both test sets were scored once, after every choice was made on validation. Data downloaded 2026-12-04; method, numbers and limitations are in the [write-up](docs/results/milestone-2-volume-model.md).
+**At signalized Study Area intersections it never saw, in weekday peak hours, the Volume Model's median prediction misses by 78 vehicles an hour on average, 41% of the average count there, against 153 (81%) for a historical-average baseline; 61% of its predictions are a good match by the traffic engineer's GEH < 5 test, against the baseline's 37%.** Part 1's model missed by 89 (47%), with 50% good matches. Predicting counts from 2025 onward at intersections it did see, it misses by 37 (28%) on the same slice, against the baseline's 74 (55%).
+
+Part 2a added four groups of network and OpenStreetMap features: lanes, one-way streets, a turn graph with per-movement routes, and distances to expressway ramps and the next signal. The turn graph did most of the work. Its 10th to 90th percentile band got worse: it holds 70% of counts at never-seen intersections and 76% of later counts, against the 80% it targets (part 1: 75% and 81%); calibrating it is planned for part 2b. Both test sets were scored once, after every choice was made on validation. Method, numbers and limitations are in the [part 2a write-up](docs/results/milestone-2-part-2a.md) and, for the split, baseline and model, the [part 1 write-up](docs/results/milestone-2-volume-model.md).
 
 ## How it works
 
@@ -99,7 +101,18 @@ uv run traffic-sim build    # build /data/staged/*.parquet and /data/marts/*.par
 uv run traffic-sim coverage # write the coverage summary, findings and map to /data/coverage/
 ```
 
-`fetch` skips files already downloaded; `--force` downloads them again under today's date. `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. `coverage` reads the marts and writes the Study Area coverage summary, the data-quality findings and the coverage map. Each command takes `--help`. The datasets, and the OSM scripts used for milestone 3, are described in [docs/data-sources.md](docs/data-sources.md).
+`fetch` skips files already downloaded; `--force` downloads them again under today's date. It also downloads OpenStreetMap (Geofabrik's Ontario extract, about 1 GB). It also downloads Geofabrik's January 1 snapshots of Ontario from 2014 (about 8 GB), which date OSM turn restrictions and one-way tags to the year ([ADR-0016](docs/adr/0016-openstreetmap-acquisition.md), amendment 2, and [data-sources.md](docs/data-sources.md#openstreetmap)). `build` works from the raw files on disk and needs no network, apart from DuckDB downloading its spatial extension the first time. It reads the latest download of each file and the Study Area polygon in `python/src/traffic_sim/reference/study_area.geojson`. `coverage` reads the marts and writes the Study Area coverage summary, the data-quality findings and the coverage map. Each command takes `--help`. The datasets, and the OSM scripts used for milestone 3, are described in [docs/data-sources.md](docs/data-sources.md).
+
+The Volume Model adds four:
+
+```bash
+uv run traffic-sim examples                  # one training example per count, approach, movement and hour, in /data/marts/
+uv run traffic-sim split --seed 20261204     # done once; the split is frozen in reference/split.yaml
+uv run traffic-sim train configs/lightgbm.yaml   # train, score the test sets into data/models/<config>/, log to data/mlflow/
+uv run traffic-sim evaluate PREDICTIONS      # metrics for any predictions table
+```
+
+`split` isn't rerun; it refuses to overwrite the frozen split. The exact commands behind each milestone 2 number are under Reproducing in the [write-up](docs/results/milestone-2-volume-model.md).
 
 ## Documentation
 
@@ -119,4 +132,6 @@ Contains information licensed under the Open Government Licence - Toronto. Map d
 
 ## License
 
-[MIT](LICENSE)
+[PolyForm Noncommercial 1.0.0](LICENSE), from 2026-12-08: free for personal, research, educational and other noncommercial use; commercial use needs written permission from Henry. Commits before this change were released under MIT, and copies made from them keep that licence.
+
+The data sources keep their own licences (above); the licence here covers the code only.

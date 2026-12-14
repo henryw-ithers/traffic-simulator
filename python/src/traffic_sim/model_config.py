@@ -11,7 +11,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from traffic_sim.examples import PANDEMIC_START
+from traffic_sim.examples import PANDEMIC_END, PANDEMIC_START
 from traffic_sim.raw import BuildError
 from traffic_sim.split import DatasetDownload
 
@@ -27,16 +27,32 @@ NOT_FEATURES = {
     # Sources of point-in-time features, kept for the leak audit.
     "street_neighbour_id",
     "street_neighbour_count_date",
+    # The refit's neighbours, which may be validation intersections (#28);
+    # quantile_lightgbm swaps them in for the refit, never in selection.
+    "refit_street_neighbour_volume",
+    "refit_street_neighbour_km",
+    "refit_street_neighbour_id",
+    "refit_street_neighbour_count_date",
     "last_volume_count_date",
+    "area_trend_source_date",
+    "area_trend_neighbour_ids",
+    "recent_area_trend_source_date",
+    "recent_area_trend_neighbour_ids",
+    # Which source filled the lane features (issue #31).
+    "lanes_source",
+    "parking_source",
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 
-# Henry, 2026-12-07: traffic recovered only after 2022 (matched repeat counts
-# were 0.82 to 0.91 of 2017-19 levels from 2020 to 2023). The examples'
-# pandemic_period column still ends 2021-12-31.
-PANDEMIC_END = date(2022, 12, 31)
 
-HISTORY_COLUMNS = ["years_since_last_count", "last_volume", "years_since_last_volume"]
+HISTORY_COLUMNS = [
+    "years_since_last_count",
+    "last_volume",
+    "years_since_last_volume",
+    # anchored on this intersection's last count (issue #33)
+    "area_trend",
+    "growth_adjusted_last_volume",
+]
 
 SET_BY_CONFIG = {
     "objective",
@@ -46,8 +62,14 @@ SET_BY_CONFIG = {
     "verbosity",
     "num_boost_round",
     "early_stopping_rounds",
+    # bagging (``bagging_fraction``, ``bagging_freq``) draws from ``seed``
+    "bagging_seed",
 }
-"""LightGBM parameters train sets itself from the config's other fields."""
+"""LightGBM parameters train sets itself from the config's other fields.
+
+Any other LightGBM parameter passes through ``hyperparameters``, among them
+bagging, ``max_depth``, ``cat_smooth`` and ``min_data_per_group`` (issue #39),
+under the config's ``seed`` and ``deterministic``."""
 
 
 class ModelConfig(BaseModel):
@@ -62,6 +84,18 @@ class ModelConfig(BaseModel):
     # on validation
     num_boost_round: int = Field(default=1000, gt=0)
     early_stopping_rounds: int = Field(default=50, gt=0)
+    # lightgbm only: early stopping may not stop before this round (0: no
+    # minimum; Henry, 2026-12-11, #36)
+    early_stopping_min_rounds: int = Field(default=0, ge=0)
+    # lightgbm only: early stopping's minimum improvement, in vehicles of
+    # validation MAE; quantile_lightgbm converts it to the pinball-loss units
+    # early stopping measures (0: any improvement counts; issue #39)
+    early_stopping_min_improvement: float = Field(default=0.0, ge=0)
+    # lightgbm only: ``sqrt`` trains every quantile model on the square root of
+    # the volume and squares its predictions back (negatives clipped to 0)
+    # before any metric, band or prediction file; a quantile of the square
+    # root, squared, is the same quantile of the volume (issue #39)
+    target_transform: Literal["none", "sqrt"] = "none"
     quantiles: list[float] = BAND
     seed: int
     split: Path
@@ -80,6 +114,12 @@ class ModelConfig(BaseModel):
     # case it meets at validation and location test intersections
     history_mask_share: float = Field(default=0.0, ge=0, lt=1)
 
+    @property
+    def sqrt_target(self) -> bool:
+        """Whether the models learn the square root of the volume
+        (``target_transform`` ``sqrt``)."""
+        return self.target_transform == "sqrt"
+
     @model_validator(mode="after")
     def _check(self) -> ModelConfig:
         if self.pandemic_end < PANDEMIC_START:
@@ -94,12 +134,21 @@ class ModelConfig(BaseModel):
                 or self.hyperparameters
                 or self.pandemic_weight != 1
                 or self.history_mask_share
-                or {"num_boost_round", "early_stopping_rounds"} & self.model_fields_set
+                or self.target_transform != "none"
+                or {
+                    "num_boost_round",
+                    "early_stopping_rounds",
+                    "early_stopping_min_rounds",
+                    "early_stopping_min_improvement",
+                }
+                & self.model_fields_set
             ):
                 raise ValueError(
                     "historical_average takes no features, hyperparameters, "
-                    "num_boost_round, early_stopping_rounds, pandemic_weight or "
-                    "history_mask_share (its grouping keys are fixed)"
+                    "num_boost_round, early_stopping_rounds, "
+                    "early_stopping_min_rounds, early_stopping_min_improvement, "
+                    "pandemic_weight, history_mask_share or target_transform "
+                    "(its grouping keys are fixed)"
                 )
         else:
             if not self.features:

@@ -1,0 +1,82 @@
+# Model Config (ADR-0015): part 2a bundle "network rules" (issue #36), declared
+# in spec #25 before any result: the part 2a base (lightgbm_part2a_base.yaml)
+# plus groups 2 (turn restrictions), 3 (one-way streets), 4 (turn graph).
+# Same learning rate (0.1), round cap (8,000) and early stopping (500 rounds,
+# Henry 2026-12-09) as the part 2a base; only the features differ.
+#
+# #36 run (early stopping 500 rounds, 2,000-round minimum): validation q50
+# (--q50-only, 2026-12-10, MLflow run 89c535ae), MAE in vehicles per hour /
+# share of rows with GEH < 5, best iteration 7973:
+#   overall                          47.75 / 0.730  base 55.59 / 0.666
+#   unseen intersections             56.85 / 0.669  base 64.90 / 0.592
+#   2024 rows, other intersections   36.17 / 0.808  base 43.75 / 0.761
+# Run before the 2,000-round minimum existed (2026-12-11); it doesn't bind here:
+# this fit trained past round 5,000, so the run is unchanged and kept.
+# 7.84 below the base, 0.20 below group 4 (turn graph) alone: within noise
+# (about 0.6) of the turn graph alone. Bundles don't enter #36's keep rule.
+name: lightgbm_part2a_bundle_network_rules
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+  - turn_banned
+  - right_on_red_banned
+  - turn_banned_via_slip_lane
+  - turn_banned_at_divided_road
+  - approach_one_way
+  - exit_one_way
+  - onward_route_km
+  - movement_betweenness
+  - movement_betweenness_time
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 8000
+early_stopping_rounds: 500
+early_stopping_min_rounds: 2000  # Henry, 2026-12-11 (#36)
+seed: 20261204
+split: ../../src/traffic_sim/reference/split.yaml
+# the sources and download dates of the examples; train refuses any others
+provenance:
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

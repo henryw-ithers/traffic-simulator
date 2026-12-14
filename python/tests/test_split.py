@@ -16,6 +16,7 @@ from traffic_sim.raw import BuildError
 from traffic_sim.split import (
     CUT_OFF,
     Split,
+    add_confirmation_set,
     label_examples,
     load_split,
     split,
@@ -160,3 +161,74 @@ def test_refuses_to_overwrite_without_force(
     assert main(["split", "--examples", str(examples_path), "--out", str(out),
                  "--seed", "7", "--force"]) == 0  # fmt: skip
     assert load_split(out).seed == 7
+
+
+# --- Confirmation Set (issue #27) ------------------------------------------
+
+
+def test_confirmation_set_is_added_leaving_the_split_byte_for_byte(
+    examples_path: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "s.yaml"
+    drawn = split(examples_path, out, seed=7)
+    before = out.read_bytes()
+    assert main(["split", "--examples", str(examples_path), "--out", str(out),
+                 "--confirmation-seed", "11"]) == 0  # fmt: skip
+    assert out.read_bytes().startswith(before)
+    loaded = load_split(out)
+    assert loaded.model_dump(exclude={"confirmation"}) == drawn.model_dump(
+        exclude={"confirmation"}
+    )
+    confirmation = loaded.confirmation
+    assert confirmation is not None
+    assert (confirmation.seed, confirmation.share) == (11, 0.1)
+    assert confirmation.drawn == date.today()
+    # 18 intersections counted before the cut-off, less 2 location test and
+    # 2 validation: 10% of 14 rounds to 1, never a held-out intersection.
+    assert len(confirmation.ids) == 1
+    assert not set(confirmation.ids) & set(
+        drawn.location_test_ids + drawn.validation_ids
+    )
+
+
+def test_confirmation_set_is_seeded_and_frozen(
+    examples_path: Path, tmp_path: Path
+) -> None:
+    for name in ("a", "b"):
+        split(examples_path, tmp_path / f"{name}.yaml", seed=7)
+        add_confirmation_set(examples_path, tmp_path / f"{name}.yaml", seed=11)
+    assert (tmp_path / "a.yaml").read_text() == (tmp_path / "b.yaml").read_text()
+    frozen = (tmp_path / "a.yaml").read_bytes()
+    with pytest.raises(BuildError, match="Confirmation Set"):
+        add_confirmation_set(examples_path, tmp_path / "a.yaml", seed=12)
+    assert (tmp_path / "a.yaml").read_bytes() == frozen
+
+
+def test_confirmation_labels_take_every_pre_cut_off_row_there(
+    examples_path: Path,
+) -> None:
+    drawn = Split(
+        seed=1,
+        location_share=0.25,
+        cut_off=date(2025, 1, 1),
+        validation_share=0.1,
+        validation_cut_off=date(2024, 1, 1),
+        drawn=date(2026, 12, 4),
+        location_test_ids=[1, 2],
+        validation_ids=[3, 101],
+        provenance=[],
+        confirmation={"seed": 5, "share": 0.1, "drawn": date(2026, 12, 8),
+                      "ids": [4, 102]},
+    )  # fmt: skip
+    got = labels(examples_path, drawn)
+    expected = {
+        (4, "2019-05-07"): ("confirmation", False),
+        (4, "2024-05-07"): ("confirmation", False),  # not validation by date
+        (4, "2025-05-06"): ("time_test", False),  # the test sets are unchanged
+        (102, "2024-05-07"): ("confirmation", False),
+        (102, "2025-05-06"): ("unused", False),
+        (3, "2019-05-07"): ("validation", False),
+        (5, "2024-05-07"): ("validation", False),
+        (5, "2019-05-07"): ("training", False),
+    }
+    assert {key: got[key] for key in expected} == expected

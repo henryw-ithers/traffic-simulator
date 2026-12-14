@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from centreline_fixtures import write_centreline
+from gtfs_fixtures import write_gtfs
+from osm_fixtures import write_extract
 from test_build_signals import FIXTURE_SIGNALS, query, study_area, write_signals
 from timing_fixtures import (
     TIMING_HEADER,
@@ -36,6 +38,8 @@ def built(tmp_path: Path, study_area: Path) -> Path:
     raw_dir = tmp_path / "raw"
     write_other_sources(raw_dir)
     write_timing_fixture(raw_dir)
+    write_extract(raw_dir)
+    write_gtfs(raw_dir)
     # A later snapshot after the City refreshed the feed.
     refreshed = [timing_row("137", "2", "2026-12-05T14:00:00Z", "Begin Green")]
     write_timing_fixture(raw_dir, "2026-12-05", timing_zip(refreshed))
