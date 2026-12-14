@@ -37,6 +37,7 @@ Every file carries a `provenance` column naming the source datasets and download
 | OpenStreetMap | [ODbL 1.0](https://www.openstreetmap.org/copyright) | "© OpenStreetMap contributors". Share-alike: a published derived database, such as a SUMO network built from OSM, must be ODbL-compatible. |
 | Geofabrik extracts | ODbL 1.0 (OpenStreetMap data) | "© OpenStreetMap contributors"; Geofabrik redistributes OSM data under the same licence. |
 | Geofabrik January 1 snapshots | ODbL 1.0 (OpenStreetMap data) | "© OpenStreetMap contributors". Public, no login; no contributor user names. |
+| Environment and Climate Change Canada climate data (`eccc-climate-hourly`, `eccc-climate-daily`) | [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada), per the Open Government Portal's "Hourly Climate Observations" record | "Contains information licensed under the Open Government Licence – Canada." Data source: Environment and Climate Change Canada. The climate site's older "Limited Use" page and the MSC data servers' end-use licence also exist; the spec (#40) takes the Open Government Portal record as the basis. |
 | Ontario Road Network | [Open Government Licence – Ontario](https://www.ontario.ca/page/open-government-licence-ontario) | Attribution per the licence. Not fetched yet. |
 
 ## Road network

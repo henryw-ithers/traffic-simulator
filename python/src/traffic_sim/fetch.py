@@ -12,6 +12,12 @@ one on disk. Every check is appended to ``<raw_dir>/<source>/checks.csv``.
 OpenStreetMap (ADR-0016) follows the skip-unless-forced rule: Geofabrik's
 Ontario extract. Its January 1 snapshots (amendment 2), from 2014 to this year,
 never change, so each is downloaded once, even with ``force``.
+
+Environment and Climate Change Canada's climate data (#48) is one small CSV per
+station-month or station-year, fetched one at a time with a pause between
+requests. A file is skipped once downloaded after its period ended, unless
+``force`` is set; one downloaded while its period was still running is fetched
+again.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ import hashlib
 import json
 import re
 import shutil
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -27,6 +34,8 @@ from datetime import date
 from pathlib import Path
 
 from traffic_sim.raw import (
+    CLIMATE_RECORDS,
+    CLIMATE_URL,
     FIRST_SNAPSHOT_YEAR,
     GEOFABRIK,
     GEOFABRIK_SNAPSHOT_URL,
@@ -37,8 +46,10 @@ from traffic_sim.raw import (
     SNAPSHOTS,
     SOURCES,
     TIMING_ZIP,
+    ClimatePeriod,
     Resource,
     Source,
+    climate_periods,
     download_folder,
     downloads,
     snapshot,
@@ -48,6 +59,9 @@ CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 
 HttpGet = Callable[[str], bytes]
 HttpDownload = Callable[[str, Path], None]
+
+PAUSE_SECONDS = 1.0
+"""The pause between climate requests, to download politely (tests set 0)."""
 
 
 def http_get(url: str) -> bytes:
@@ -173,6 +187,33 @@ def fetch_snapshots(raw_dir: Path, today: date, download: HttpDownload) -> None:
         print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
 
 
+def climate_url(period: ClimatePeriod) -> str:
+    """The bulk CSV of one station-month (``timeframe`` 1, hourly) or
+    station-year (2, daily)."""
+    query = {
+        "format": "csv",
+        "stationID": period.record.station_id,
+        "Year": period.year,
+        "Month": period.month or 1,
+        "Day": 1,
+        "timeframe": 1 if period.month else 2,
+    }
+    return f"{CLIMATE_URL}?{urllib.parse.urlencode(query)}"
+
+
+def fetch_climate(raw_dir: Path, today: date, force: bool, get: HttpGet) -> None:
+    for record in CLIMATE_RECORDS:
+        for period in climate_periods(record, today):
+            found = downloads(raw_dir, record.source, period.resource)
+            if not force and any(f.download_date > period.last_day for f in found):
+                continue
+            url = climate_url(period)
+            print(f"fetching {url} ...")
+            dest = download_folder(raw_dir, record.source, today)
+            write_whole(dest / period.resource.filename, get(url))
+            time.sleep(PAUSE_SECONDS)
+
+
 def fetch(
     raw_dir: Path,
     force: bool = False,
@@ -189,3 +230,4 @@ def fetch(
     archive_signal_timing(raw_dir, today, get)
     fetch_extract(raw_dir, today, force, download)
     fetch_snapshots(raw_dir, today, download)
+    fetch_climate(raw_dir, today, force, get)
