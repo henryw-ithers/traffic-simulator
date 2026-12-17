@@ -60,6 +60,20 @@ CONFIRM_METRICS = {
 """The Confirmation Set's, logged with ``confirm`` (issue #36)."""
 
 
+def use_mlflow(mlflow_dir: Path) -> str:
+    """Point MLflow at the local store in ``mlflow_dir`` (``mlflow.db`` and
+    ``artifacts/``) and return the ID of its ``EXPERIMENT``, created if new."""
+    mlflow_dir = Path(mlflow_dir).resolve()
+    mlflow_dir.mkdir(parents=True, exist_ok=True)
+    mlflow.set_tracking_uri(f"sqlite:///{(mlflow_dir / 'mlflow.db').as_posix()}")
+    experiment = mlflow.get_experiment_by_name(EXPERIMENT)
+    if experiment:
+        return experiment.experiment_id
+    return mlflow.create_experiment(
+        EXPERIMENT, artifact_location=(mlflow_dir / "artifacts").as_uri()
+    )
+
+
 def validation_halves(predictions: Path, validation_ids: list[int]) -> dict:
     """Validation's n, MAE and GEH share at its unseen intersections
     (``validation_unseen_*``) and on its next-year rows elsewhere
@@ -141,7 +155,9 @@ def train(
         )
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
-        fitted = quantile_lightgbm(examples, config, predictions, q50_only, confirm)
+        fitted = quantile_lightgbm(
+            examples, config, predictions, "q50" if q50_only else None, confirm
+        )
         importance_file = out_dir / "importance.parquet"
         con.register("importance", fitted.importance)
         write_with_provenance("importance", importance_file)
@@ -222,18 +238,9 @@ def train(
             "early_stopping_rounds_used": config.scaled_early_stopping_rounds,
             "early_stopping_min_rounds_used": config.scaled_early_stopping_min_rounds,
         }
-    mlflow_dir = Path(mlflow_dir).resolve()
-    mlflow_dir.mkdir(parents=True, exist_ok=True)
-    mlflow.set_tracking_uri(f"sqlite:///{(mlflow_dir / 'mlflow.db').as_posix()}")
-    experiment = mlflow.get_experiment_by_name(EXPERIMENT)
-    experiment_id = (
-        experiment.experiment_id
-        if experiment
-        else mlflow.create_experiment(
-            EXPERIMENT, artifact_location=(mlflow_dir / "artifacts").as_uri()
-        )
-    )
-    with mlflow.start_run(experiment_id=experiment_id, run_name=config.name) as run:
+    with mlflow.start_run(
+        experiment_id=use_mlflow(mlflow_dir), run_name=config.name
+    ) as run:
         mlflow.set_tags(
             {"config_sha256": digest, "config_name": config.name}
             | ({"q50_only": "true"} if q50_only else {})

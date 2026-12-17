@@ -26,11 +26,14 @@ model's increase in MAE on the validation set when one feature is shuffled
 ``saved_model``; ``predict`` prepares rows with this module's
 ``labelled_examples`` and ``feature_matrix``, as the refit did.
 
-``q50_only`` is for feature selection: it fits the q50 model alone, writes
-validation rows only (q10 and q90 set to q50), and never refits or predicts
-the test sets. With ``confirm`` (issue #36) it also predicts the Confirmation
-Set's rows with that q50 model, history blanked as at validation's unseen
-intersections; they still never reach a fit or early stopping.
+``only`` fits one quantile's selection model alone, writes validation rows
+only (all three columns set to its prediction), and never refits or predicts
+the test sets: ``q50`` for feature selection, any quantile for the settings
+search (``search``, issue #51), which also passes its own LightGBM
+``callbacks`` and skips ``importance``. With ``only`` ``q50`` and ``confirm``
+(issue #36) it also predicts the Confirmation Set's rows with that q50 model,
+history blanked as at validation's unseen intersections; they still never
+reach a fit or early stopping.
 
 Band calibration (issue #50): with the Model Config's ``calibrate_band``,
 conformalized quantile regression widens the q10 to q90 band, in square
@@ -39,14 +42,14 @@ before and one for rows it sees as never counted (``counted_before``). Each
 is set on its group's validation rows from the selection models
 (``conformal_widenings``), and applied unchanged to the refit's test sets
 (``widen``); the saved model keeps them for ``predict``. ``confirm`` without
-``q50_only`` is the confirm step for the calibrated band: selection's three
+``only`` is the confirm step for the calibrated band: selection's three
 models predict validation and the Confirmation Set, and no test set is
 opened. No Confirmation Set or test label reaches a widening.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -307,19 +310,21 @@ def feature_matrix(
 class LightGBMResult:
     """What a ``quantile_lightgbm`` fit reports besides its predictions."""
 
-    importance: pd.DataFrame  # permutation importance (``mae_importance``)
+    # permutation importance (``mae_importance``); None without a q50 model or
+    # with ``importance`` False
+    importance: pd.DataFrame | None
     best_iteration: dict[str, int]  # per quantile
     rounds_trained: dict[str, int]  # per quantile, by its selection fit
-    # the q50 selection model's validation loss (LightGBM's quantile metric,
-    # the weighted pinball loss) at every round it trained, columns ``round``
-    # and ``validation_pinball_loss`` (issue #39)
+    # the q50 (or ``only``) selection model's validation loss (LightGBM's
+    # quantile metric, the weighted pinball loss) at every round it trained,
+    # columns ``round`` and ``validation_pinball_loss`` (issue #39)
     curve: pd.DataFrame
     min_delta: float  # early stopping's, from ``pinball_min_delta``
     # per quantile, the refit model that predicted the test sets; empty with
-    # ``q50_only``, ``confirm`` or without test rows (issue #37)
+    # ``only``, ``confirm`` or without test rows (issue #37)
     refit_models: dict[str, lgb.Booster]
     # the band's widenings, with the Model Config's ``calibrate_band`` and
-    # not ``q50_only`` (issue #50)
+    # not ``only`` (issue #50)
     widenings: Widenings | None = None
 
 
@@ -327,20 +332,24 @@ def quantile_lightgbm(
     examples: Path,
     config: ModelConfig,
     out: Path,
-    q50_only: bool = False,
+    only: str | None = None,
     confirm: bool = False,
+    importance: bool = True,
+    callbacks: Sequence[Callable[[lgb.callback.CallbackEnv], None]] = (),
 ) -> LightGBMResult:
     """Write the predictions table to ``out``, with each row's calibration
     group in ``counted_before`` (``counted_before``).
 
     With the Model Config's ``calibrate_band`` (issue #50, not with
-    ``q50_only``), the selection models' validation band sets the two
+    ``only``), the selection models' validation band sets the two
     ``conformal_widenings``, which widen every band written: validation's,
     the Confirmation Set's and, unchanged, the refit's test sets'.
-    ``confirm`` without ``q50_only`` fits selection's three models, predicts
+    ``confirm`` without ``only`` fits selection's three models, predicts
     validation and the Confirmation Set, and neither refits nor predicts a
     test set. Raises BuildError if an input or feature is missing, or if
-    ``confirm`` is set without a Confirmation Set.
+    ``confirm`` is set without a Confirmation Set. ``only`` fits that
+    quantile's selection model alone; ``callbacks`` join early stopping in
+    the selection fits.
     """
     require_examples(examples)
     split = load_split(config.split)
@@ -362,7 +371,7 @@ def quantile_lightgbm(
     if (frame.count_date[fit_sets] >= pd.Timestamp(split.cut_off)).any():
         raise BuildError("a training or validation example is on or after the cut-off")
     train, valid = frame.split_set == TRAINING, frame.split_set == VALIDATION
-    test = ~fit_sets & (not q50_only) & (not confirm)
+    test = ~fit_sets & (only is None) & (not confirm)
     confirmation = frame.split_set == CONFIRMATION
 
     # selection: validation (and the Confirmation Set) look unseen
@@ -411,7 +420,7 @@ def quantile_lightgbm(
     for i, (name, alpha) in enumerate(
         zip(QUANTILE_COLUMNS, config.quantiles, strict=True)
     ):
-        if q50_only and name != "q50":
+        if only and name != only:
             continue
         stopping = early_stopping_from(
             patience, config.scaled_early_stopping_min_rounds, min_delta
@@ -424,7 +433,7 @@ def quantile_lightgbm(
             eval_X=(x[valid],),
             eval_y=(target[valid],),
             eval_sample_weight=[weight[valid]],
-            callbacks=[stopping],
+            callbacks=[stopping, *callbacks],
         )
         trained[name] = stopping.rounds
         # best_iteration_ is 0 if early stopping never triggered a best
@@ -436,8 +445,7 @@ def quantile_lightgbm(
             refit = fit(x_refit, fit_sets, alpha, best[name])
             predicted[test, i] = to_volume(refit.predict(x_refit[test]))
             refit_models[name] = refit.booster_
-        if name == "q50":
-            median_model = selected
+        if name == (only or "q50"):
             losses = selected.evals_result_["valid_0"]["quantile"]
             curve = pd.DataFrame(
                 {
@@ -445,8 +453,10 @@ def quantile_lightgbm(
                     "validation_pinball_loss": losses,
                 }
             )
-    if q50_only:
-        predicted[:, [0, 2]] = predicted[:, [1]]
+        if name == "q50":
+            median_model = selected
+    if only:
+        predicted[:] = predicted[:, [QUANTILE_COLUMNS.index(only)]]
     predicted.sort(axis=1)
 
     # the calibration group as each model saw the row: the refit's test rows
@@ -456,7 +466,7 @@ def quantile_lightgbm(
         test, counted_before(frame, set()), counted_before(frame, unseen)
     )
     widenings = None
-    if config.calibrate_band and not q50_only:
+    if config.calibrate_band and not only:
         in_valid = valid.to_numpy()
         widenings = conformal_widenings(
             predicted[in_valid],
@@ -482,14 +492,16 @@ def quantile_lightgbm(
         ) TO {sql_string(out)} (FORMAT parquet)
         """)
 
-    importance = mae_importance(
-        median_model,
-        x[valid],
-        y[valid.to_numpy()],
-        config.features,
-        config.seed,
-        to_volume=to_volume,
-    )
+    shuffled = None
+    if importance and "q50" in best:
+        shuffled = mae_importance(
+            median_model,
+            x[valid],
+            y[valid.to_numpy()],
+            config.features,
+            config.seed,
+            to_volume=to_volume,
+        )
     return LightGBMResult(
-        importance, best, trained, curve, min_delta, refit_models, widenings
+        shuffled, best, trained, curve, min_delta, refit_models, widenings
     )
