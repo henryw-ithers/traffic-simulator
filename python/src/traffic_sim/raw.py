@@ -68,12 +68,19 @@ TTC_GTFS_ZIP = Resource(
 )
 TTC_GTFS = Source("ttc-routes-and-schedules", (TTC_GTFS_ZIP,))
 
+# The City's bikeways today, with install and upgrade years (issue #47).
+CYCLING_NETWORK_CSV = Resource(
+    "cycling-network-4326.csv", "264ec41d-7a88-4953-9675-0bfc7a527496"
+)
+CYCLING_NETWORK = Source("cycling-network", (CYCLING_NETWORK_CSV,))
+
 SOURCES: tuple[Source, ...] = (
     TRAFFIC_SIGNALS,
     CENTRELINE,
     INTERSECTIONS,
     TMC,
     TTC_GTFS,
+    CYCLING_NETWORK,
 )
 
 # Archived by content hash rather than skipped once downloaded, so it isn't in

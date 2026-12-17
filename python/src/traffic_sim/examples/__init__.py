@@ -19,15 +19,20 @@ its relations on the connection and gives its CTEs:
 - ``turn_restrictions``: turn bans and right on red (issue #30);
 - ``turn_graph``: the turn graph's movement features (issue #32);
 - ``access_spacing``: expressway access and signal spacing (issue #34);
+- ``bike_lanes``: the approach's bike facility type (issue #47);
+- ``businesses``: businesses within 500 m (issue #43);
 - ``population``: people in the touching census blocks and their density
   (issue #45).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
-open on D, the signal spacing from signals activated before D, and the turn
-restrictions and turn graph from restrictions known before D, and the
-population from the latest census taken on or before D. The
+open on D, the signal spacing from signals activated before D, the turn
+restrictions and turn graph from restrictions known before D, the bike
+facility from bikeways installed (and last changed) before D's year, the
+business count from the latest OpenStreetMap January 1 snapshot on or before
+D (blank before the first, in 2014), and the population from the latest
+census taken on or before D (blank before May 2011). The
 through-route, one-way and ramp features come from today's Centreline, and the
 lane features from today's OpenStreetMap.
 """
@@ -46,6 +51,18 @@ from traffic_sim.examples.access_spacing import (
     signal_spacing_tables,
 )
 from traffic_sim.examples.area_trend import area_trend_ctes, area_trend_tables
+from traffic_sim.examples.bike_lanes import (
+    BIKE_FACILITY_TYPES_FILE,
+    CYCLING_NETWORK,
+    bike_facility_sql,
+    bike_lane_tables,
+    bike_lanes_cte,
+)
+from traffic_sim.examples.businesses import (
+    BUSINESSES,
+    business_tables,
+    businesses_cte,
+)
 from traffic_sim.examples.calendar import (
     PANDEMIC,
     PANDEMIC_END,
@@ -104,6 +121,7 @@ from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
 
 __all__ = [
+    "BIKE_FACILITY_TYPES_FILE",
     "CONTINUATIONS_FILE",
     "EXIT_SIDE",
     "FILTERS",
@@ -208,6 +226,17 @@ def examples(
         )
     else:
         print(f"no {CENSUS_BLOCKS}: the population columns are blank")
+    # Optional like the snapshots: absent until the Cycling Network is fetched,
+    # and then bike_facility is null.
+    cycling_network = data_dir / CYCLING_NETWORK
+    if cycling_network.is_file():
+        bike_sources = (
+            f", (SELECT any_value(provenance) FROM read_parquet("
+            f"{sql_string(cycling_network)}))"
+        )
+    else:
+        print(f"no {CYCLING_NETWORK}: bike_facility is null")
+        bike_sources = ""
     with connect() as con:
         turn_restriction_tables(con, data_dir / "staged", events)
         ends = segment_ends(con, t["segments"])
@@ -215,6 +244,12 @@ def examples(
         known = load_continuations(continuations or CONTINUATIONS_FILE)
         through_route_tables(con, ends, known)
         lane_tables(con, t, RUSH_HOUR_FILE)
+        bike_lane_tables(
+            con,
+            t["segments"],
+            cycling_network if bike_sources else None,
+            BIKE_FACILITY_TYPES_FILE,
+        )
         ramp_tables(con, t["segments"], ends)
         [(first, last)] = con.execute(
             f"SELECT year(min(count_date)), year(max(count_date)) FROM {t['hourly']}"
@@ -249,6 +284,7 @@ def examples(
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         area_trend_tables(con, ends, counted, trend_allowed)
         population_tables(con, data_dir, t["intersections"], t["hourly"])
+        business_tables(con, data_dir)
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -260,6 +296,13 @@ def examples(
             failed.append(f"({condition})")
         # The hourly rows carry their TMC file and the Intersection File; the
         # features add the Centreline segments and the signals.
+        businesses = data_dir / BUSINESSES
+        business_sources = (
+            f", (SELECT list_distinct(flatten(list(DISTINCT provenance))) "
+            f"FROM read_parquet({sql_string(businesses)}))"
+            if businesses.is_file()
+            else ""
+        )
         sources_sql = f"""
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
@@ -268,6 +311,8 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["segment_ways"]}),
                 (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
                 {history_sources}
+                {bike_sources}
+                {business_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -292,6 +337,8 @@ def examples(
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
                 {population_cte()},
+                {bike_lanes_cte()},
+                {businesses_cte(t["intersections"])},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -367,6 +414,8 @@ def examples(
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
                     pop.census_block_population, pop.census_block_density,
                     pop.census_year,
+                    {bike_facility_sql(bool(bike_sources))} AS bike_facility,
+                    bz.businesses_500m, bz.businesses_snapshot_date,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -437,11 +486,17 @@ def examples(
                 LEFT JOIN population AS pop
                     ON pop.centreline_intersection_id = h.centreline_intersection_id
                     AND pop.count_date = h.count_date
+                LEFT JOIN businesses AS bz
+                    ON bz.centreline_intersection_id = h.centreline_intersection_id
+                    AND bz.count_date = h.count_date
                 -- The graph of the restrictions known before the count date.
                 LEFT JOIN turns AS tg
                     ON tg.centreline_intersection_id = h.centreline_intersection_id
                     AND tg.approach = h.approach AND tg.movement = h.movement
                     AND h.count_date > tg.after AND h.count_date <= tg.until
+                LEFT JOIN bike_lanes AS bl
+                    ON bl.centreline_intersection_id = h.centreline_intersection_id
+                    AND bl.count_date = h.count_date AND bl.approach = h.approach
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
