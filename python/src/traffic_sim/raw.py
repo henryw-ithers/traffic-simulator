@@ -68,12 +68,39 @@ TTC_GTFS_ZIP = Resource(
 )
 TTC_GTFS = Source("ttc-routes-and-schedules", (TTC_GTFS_ZIP,))
 
+# 3D Massing (issue #44): one building-footprint shapefile per year, 2016 to
+# 2026; the City published none for 2024. The package's Multipatch zips (3D
+# solids of the same buildings) aren't fetched.
+MASSING_RESOURCE_IDS = {
+    2016: "18cd7933-a44a-454b-92f1-73384661b61b",
+    2017: "2edb15fb-5f8a-4e70-b71b-57e11402dd1b",
+    2018: "97abd447-3119-4ded-a8d1-605e49f9efcd",
+    2019: "240bc13d-9e15-4e2a-95b4-73c3e45c0d19",
+    2020: "9166d5e7-0a94-4b32-99b4-221c53891ce7",
+    2021: "cfb74289-d120-4de9-bb9e-0a725a6fdfff",
+    2022: "e6e0596e-8cb5-4ec4-b543-22ba21acbc07",
+    2023: "246c8ae2-3d5a-40e4-a8c0-9d597725cf70",
+    2025: "667237d6-4d3c-4cf3-8cb7-e91c48d59375",
+    2026: "41b2075d-1aad-4b17-9f61-7bf2de404cd8",
+}
+
+
+def massing_shapefile(year: int) -> Resource:
+    """The 3D Massing shapefile of ``year``, as the City names it."""
+    return Resource(f"3DMassingShapefile_{year}_WGS84.zip", MASSING_RESOURCE_IDS[year])
+
+
+MASSING = Source(
+    "3d-massing", tuple(massing_shapefile(year) for year in MASSING_RESOURCE_IDS)
+)
+
 SOURCES: tuple[Source, ...] = (
     TRAFFIC_SIGNALS,
     CENTRELINE,
     INTERSECTIONS,
     TMC,
     TTC_GTFS,
+    MASSING,
 )
 
 # Archived by content hash rather than skipped once downloaded, so it isn't in
