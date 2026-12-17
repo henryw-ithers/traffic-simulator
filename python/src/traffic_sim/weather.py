@@ -16,7 +16,8 @@ observed at the hour's end.
   5097 before ``PEARSON_HANDOVER`` and its successor 51459 from then on. A
   Pearson row with no weather description reads as not falling (since 2013
   Pearson describes the weather every third hour, plus any hour when
-  something is falling).
+  something is falling). An hour with neither a temperature nor a
+  description wasn't observed, and is blank.
 - ``rain_mm`` is Toronto City's (31688) hourly precipitation amount. Pearson
   has none in the hourly data. It is blank before December 2013, which the
   examples enforce (``traffic_sim.examples.weather``).
@@ -43,14 +44,15 @@ from traffic_sim.raw import (
 )
 from traffic_sim.staging import sql_string
 
-PEARSON_HANDOVER = datetime(2013, 6, 13, 0, 0)
-"""The first EST hour taken from station 51459 rather than 5097; the date also
-splits the daily snow depth."""
+PEARSON_HANDOVER = datetime(2013, 6, 13, 14, 0)
+"""The first EST hour taken from station 51459 rather than 5097: 5097's last
+observation is 2013-06-13 13:00 EST (51459 starts on 2013-06-11). The daily
+snow depth is 5097's up to that date, 51459's after."""
 
 FALLING = (
-    r"(^|,)\s*((Moderate |Heavy )?(Freezing )?(Rain|Drizzle)( Showers)?"
-    r"|(Moderate |Heavy )?Snow( Showers)?|Snow Grains|Snow Pellets"
-    r"|Ice Pellets( Showers)?|Hail)\s*(,|$)"
+    r"(^|,)\s*(Moderate |Heavy )?(Freezing (Rain|Drizzle)|Rain( Showers)?|Drizzle"
+    r"|Snow( Showers)?|Snow Grains|Snow Pellets|Ice Pellets|Ice Pellet Showers"
+    r"|Hail)\s*(,|$)"
 )
 """A weather description with rain or snow falling: one of its comma-separated
 parts names rain, drizzle, snow, ice pellets or hail. Blowing or drifting snow,
@@ -98,7 +100,10 @@ def read_climate(
     relation = (
         f"(SELECT CAST(regexp_extract(filename, '(hourly|daily)_(\\d+)_', 2) "
         f"AS INTEGER) AS station_id, * FROM read_csv({paths}, header = true, "
-        "all_varchar = true, union_by_name = true, filename = true))"
+        # Hours with no observations are short rows: pad them. Without this
+        # DuckDB's sniffer reads such months as one column.
+        "all_varchar = true, union_by_name = true, filename = true, "
+        "null_padding = true, delim = ',', quote = '\"', escape = '\"'))"
     )
     present = {row[0] for row in con.execute(f"DESCRIBE {relation}").fetchall()}
     missing = [column for column in columns if column not in present]
@@ -144,6 +149,12 @@ def build_weather(
             ORDER BY station_id, observed_lst
         ) TO {sql_string(staged_hourly)} (FORMAT parquet)
         """)
+    [(unread,)] = con.execute(
+        "SELECT count(*) FILTER (observed_lst IS NULL) "
+        f"FROM read_parquet({sql_string(staged_hourly)})"
+    ).fetchall()
+    if unread:
+        raise BuildError(f"{unread} ECCC hourly rows have no readable time")
     staged_daily = staged_dir / "climate_daily.parquet"
     con.execute(f"""
         COPY (
@@ -154,6 +165,12 @@ def build_weather(
             ORDER BY station_id, day
         ) TO {sql_string(staged_daily)} (FORMAT parquet)
         """)
+    [(unread,)] = con.execute(
+        "SELECT count(*) FILTER (day IS NULL) "
+        f"FROM read_parquet({sql_string(staged_daily)})"
+    ).fetchall()
+    if unread:
+        raise BuildError(f"{unread} ECCC daily rows have no readable date")
     handover = sql_string(PEARSON_HANDOVER.isoformat(sep=" "))
     out = marts_dir / "weather_hourly.parquet"
     con.execute(f"""
@@ -167,8 +184,11 @@ def build_weather(
             ),
             pearson AS (
                 SELECT hour_start, observed_lst, temperature_c,
-                    coalesce(regexp_matches(weather, {sql_string(FALLING)}), false)
-                        AS rain_or_snow_falling
+                    -- No observation at all (a short row): unknown.
+                    CASE WHEN temperature_c IS NOT NULL OR weather IS NOT NULL
+                        THEN coalesce(
+                            regexp_matches(weather, {sql_string(FALLING)}), false)
+                        END AS rain_or_snow_falling
                 FROM observed
                 WHERE (station_id = {PEARSON_UNTIL_2013}
                         AND observed_lst < TIMESTAMP {handover})
@@ -183,9 +203,9 @@ def build_weather(
                 SELECT day, snow_on_ground_cm
                 FROM read_parquet({sql_string(staged_daily)})
                 WHERE (station_id = {PEARSON_UNTIL_2013}
-                        AND day < CAST(TIMESTAMP {handover} AS DATE))
+                        AND day <= CAST(TIMESTAMP {handover} AS DATE))
                     OR (station_id = {PEARSON}
-                        AND day >= CAST(TIMESTAMP {handover} AS DATE))
+                        AND day > CAST(TIMESTAMP {handover} AS DATE))
             ),
             hours AS (
                 SELECT coalesce(p.hour_start, c.hour_start) AS hour_start,

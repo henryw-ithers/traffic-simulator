@@ -6,7 +6,7 @@ standard time (EST, UTC-5) all year, and an hourly row's precipitation is the
 hour ending at its stamp, so a count hour takes the row that closes it: 09:00
 Toronto time, which is 09:00 EST in winter and 08:00 EST in summer.
 
-- 1990-05-01: no weather files cover it, so every column is blank.
+- 1990-05-01: Pearson observed nothing that hour, so every column is blank.
 - 2013-06-04 and 2013-07-09: either side of Pearson's handover from station
   5097 to 51459 in June 2013; both stations have rows on both days.
 - 2014-11-04 (EST): snow falling, Toronto City rain and snow on the ground.
@@ -50,6 +50,9 @@ SEGMENTS = [
 
 OLD, PEARSON, CITY = 5097, 51459, 31688
 HOURS = [
+    # An hour Pearson didn't observe at all (a short row): nothing is known,
+    # not even whether it rained.
+    (OLD, "1990-05-01 08:00", None, "", ""),
     # Either side of the handover. Before it, the old station's row; after
     # it, the new one's, whose blank description reads as not falling. Toronto
     # City's rain is blank before December 2013 whatever its file holds.
@@ -61,11 +64,11 @@ HOURS = [
     (CITY, "2013-07-09 08:00", "25.0", "0.0", ""),
     # Winter: 09:00 EST closes the 08:00 hour; 08:00 EST opens it.
     (PEARSON, "2014-11-04 08:00", "1.0", "", "Rain"),
-    (PEARSON, "2014-11-04 09:00", "3.0", "", "Snow,Blowing Snow"),
+    (PEARSON, "2014-11-04 09:00", "3.0", "", "Moderate Ice Pellets,Blowing Snow"),
     (CITY, "2014-11-04 08:00", "1.0", "0.2", ""),
     (CITY, "2014-11-04 09:00", "3.5", "1.4", ""),
     (PEARSON, "2015-03-03 08:00", "0.0", "", "Clear"),
-    (PEARSON, "2015-03-03 09:00", "-10.0", "", "Blowing Snow"),
+    (PEARSON, "2015-03-03 09:00", "-10.0", "", "Blowing Snow,Ice Crystals"),
     (CITY, "2015-03-03 09:00", "-9.0", "0.0", ""),
     # Daylight time: 09:00 EDT is 08:00 EST.
     (PEARSON, "2015-03-10 08:00", "-2.5", "", ""),
@@ -138,8 +141,9 @@ def weather(rows: dict[int, dict], count_id: int) -> tuple:
 def test_standard_time_converts_to_toronto_time_across_daylight_saving(
     rows: dict[int, dict],
 ) -> None:
-    # 08:00 to 09:00 EST: the 09:00 EST row. "Blowing Snow" alone isn't
-    # snow falling; Toronto City measured no rain; no snow depth on file.
+    # 08:00 to 09:00 EST: the 09:00 EST row. Blowing snow and ice crystals
+    # aren't rain or snow falling; Toronto City measured no rain; no snow
+    # depth on file.
     assert weather(rows, 5) == (-10.0, False, 0.0, None)
     # 08:00 to 09:00 EDT, after the change: the 08:00 EST row, whose blank
     # description reads as not falling and whose rain amount is missing.
@@ -161,7 +165,7 @@ def test_pearsons_two_records_join_at_the_june_2013_handover(
     assert weather(rows, 3) == (22.0, False, None, 0.0)
 
 
-def test_hours_without_weather_rows_are_blank(rows: dict[int, dict]) -> None:
+def test_an_hour_pearson_did_not_observe_is_blank(rows: dict[int, dict]) -> None:
     assert weather(rows, 1) == (None, None, None, None)
 
 

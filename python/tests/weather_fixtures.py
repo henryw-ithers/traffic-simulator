@@ -29,8 +29,10 @@ DAILY_COLUMNS = [
 ]  # fmt: skip
 
 # An hour is (station ID, "YYYY-MM-DD HH:00" in standard time, temperature,
-# precipitation amount, weather description); "" is blank, as published.
-Hour = tuple[int, str, str, str, str]
+# precipitation amount, weather description); "" is blank, as published. An
+# hour whose temperature is None has no observations: the site writes it as a
+# short row of its first nine fields.
+Hour = tuple[int, str, str | None, str, str]
 # A day is (station ID, "YYYY-MM-DD", snow on the ground in cm).
 Day = tuple[int, str, str]
 
@@ -39,9 +41,11 @@ def write_csv(path: Path, columns: list[str], rows: list[dict[str, str]]) -> Non
     path.parent.mkdir(parents=True, exist_ok=True)
     # The site writes a byte-order mark and quotes every field.
     with path.open("w", newline="", encoding="utf-8-sig") as handle:
-        writer = csv.DictWriter(handle, columns, quoting=csv.QUOTE_ALL)
-        writer.writeheader()
-        writer.writerows({c: row.get(c, "") for c in columns} for row in rows)
+        writer = csv.writer(handle, quoting=csv.QUOTE_ALL)
+        writer.writerow(columns)
+        for row in rows:
+            values = [row.get(c, "") for c in columns]
+            writer.writerow(values[:9] if row.get("short") else values)
 
 
 def write_climate(
@@ -62,6 +66,7 @@ def write_climate(
             "Year": year, "Month": month, "Day": stamp[8:10],
             "Time (LST)": stamp[11:], "Temp (°C)": temp,
             "Precip. Amount (mm)": precip, "Weather": weather or "NA",
+            "short": temp is None,
         })  # fmt: skip
     for path, rows in files.items():
         write_csv(path, HOURLY_COLUMNS, rows)
