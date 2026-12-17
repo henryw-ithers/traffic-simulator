@@ -615,11 +615,9 @@ def test_confirm_keeps_confirmation_set_labels_out_of_every_fit(
 
 
 @pytest.mark.parametrize("q50_only", [False, True])
-def test_confirm_is_refused_outside_q50_only_or_without_a_confirmation_set(
+def test_confirm_is_refused_without_a_confirmation_set(
     run_dir: Path, q50_only: bool
 ) -> None:
-    if not q50_only:
-        with_confirmation_set(run_dir)
     config = write_config(run_dir / "c.yaml")
     with pytest.raises(BuildError, match="--confirm"):
         train(config, run_dir / "examples.parquet", run_dir / "out",
@@ -859,6 +857,218 @@ def test_a_full_run_logs_its_saved_model_to_mlflow(run_dir: Path) -> None:
     assert (run_dir / "out" / "model" / "config.yaml").read_bytes() == (
         config.read_bytes()
     )
+
+
+def test_a_model_saved_without_calibration_predicts_its_raw_band(
+    run_dir: Path,
+) -> None:
+    # Models saved before issue #50 have no widenings: predict leaves them be.
+    trained = run_lightgbm(run_dir, "plain", target_transform="sqrt")
+    assert not (run_dir / "plain" / "model" / "calibration.yaml").exists()
+    predicted = predict_saved(run_dir, "plain")
+    tests = trained[trained.test_set.isin(["location_test", "time_test"])]
+    both = tests.merge(predicted, on=KEYS, suffixes=("", "_saved"))
+    for q in ("q10", "q90"):
+        np.testing.assert_allclose(both[f"{q}_saved"], both[q], rtol=1e-12)
+
+
+# --- Band calibration (issue #50) -------------------------------------------
+
+CALIBRATED = {"target_transform": "sqrt", "calibrate_band": True}
+GROUPS = {True: "counted_before", False: "never_counted"}
+
+
+def widening(band: pd.DataFrame) -> float:
+    """The conformal widening, in square roots, that brings ``band`` (one
+    group's validation rows) to 80%: the ceil((n + 1) * 0.8)-th smallest of
+    each row's distance outside its band."""
+    root = np.sqrt(band.volume)
+    score = np.maximum(np.sqrt(band.q10) - root, root - np.sqrt(band.q90))
+    k = int(np.ceil((len(band) + 1) * 0.8))
+    return float(np.sort(score)[k - 1])
+
+
+def widened(raw: pd.DataFrame, by_group: dict[bool, float]) -> pd.DataFrame:
+    """``raw``'s band widened in square roots by its rows' group's widening."""
+    w = raw.counted_before.map(by_group)
+    low = np.square(np.clip(np.sqrt(raw.q10) - w, 0, None))
+    high = np.square(np.clip(np.sqrt(raw.q90) + w, 0, None))
+    return pd.DataFrame(
+        {"q10": np.minimum(low, raw.q50), "q50": raw.q50,
+         "q90": np.maximum(high, raw.q50)}  # fmt: skip
+    )
+
+
+def calibrated_run(run_dir: Path, name: str, **fields) -> tuple[pd.DataFrame, str]:
+    config = write_config(run_dir / f"{name}.yaml", **CALIBRATED, **fields)
+    run_id = train(config, run_dir / "examples.parquet", run_dir / name,
+                   run_dir / "mlflow")  # fmt: skip
+    return read(run_dir / name / "predictions.parquet"), run_id
+
+
+def test_the_calibration_group_is_whether_the_model_saw_an_earlier_count(
+    run_dir: Path,
+) -> None:
+    preds, _ = calibrated_run(run_dir, "cal")
+    group = preds.groupby(["test_set", "counted_before"]).size().to_dict()
+    # validation: intersection 3 looks unseen (7 counts); 2024 at the nine others
+    # was counted in 2023. Location test: never counted. Time test: 2025 at
+    # 3 to 10, counted in 2024.
+    assert group == {
+        ("validation", False): 7 * 12,
+        ("validation", True): 9 * 12,
+        ("location_test", False): 2 * 8 * 12,
+        ("time_test", True): 8 * 12,
+    }
+
+
+def test_two_widenings_come_from_each_group_s_validation_rows(run_dir: Path) -> None:
+    raw = run_lightgbm(run_dir, "raw", target_transform="sqrt")
+    preds, run_id = calibrated_run(run_dir, "cal")
+    raw["counted_before"] = preds.counted_before
+    valid = raw[raw.test_set == "validation"]
+    expected = {
+        counted: widening(valid[valid.counted_before == counted]) for counted in GROUPS
+    }
+    params = mlflow.get_run(run_id).data.params
+    for counted, name in GROUPS.items():
+        assert np.isclose(float(params[f"widening_{name}"]), expected[counted])
+    # the models are the same; only the band moves, by its group's widening
+    pd.testing.assert_series_equal(preds.q50, raw.q50)
+    pd.testing.assert_frame_equal(
+        preds[["q10", "q50", "q90"]], widened(raw, expected), rtol=1e-12
+    )
+    # each group's validation rows are now about 80% inside the band: at least
+    # the k = ceil((n + 1) * 0.8) rows whose scores are within the widening,
+    # the k-th on the band's edge
+    metrics = mlflow.get_run(run_id).data.metrics
+    for counted, name in GROUPS.items():
+        n = (valid.counted_before == counted).sum()
+        k = int(np.ceil((n + 1) * 0.8))
+        assert k / n <= metrics[f"validation_band_coverage_{name}"] <= 0.9
+
+
+def test_the_refit_s_test_bands_take_the_widenings_unchanged(run_dir: Path) -> None:
+    raw = run_lightgbm(run_dir, "raw", target_transform="sqrt")
+    preds, run_id = calibrated_run(run_dir, "cal")
+    raw["counted_before"] = preds.counted_before
+    params = mlflow.get_run(run_id).data.params
+    by_group = {c: float(params[f"widening_{n}"]) for c, n in GROUPS.items()}
+    tests = preds.test_set.isin(["location_test", "time_test"])
+    pd.testing.assert_frame_equal(
+        preds.loc[tests, ["q10", "q50", "q90"]],
+        widened(raw[tests], by_group),
+        rtol=1e-12,
+    )
+    # evaluate reports the test sets' band coverage per calibration group
+    metrics = mlflow.get_run(run_id).data.metrics
+    in_band = (preds.q10 <= preds.volume) & (preds.volume <= preds.q90)
+    assert np.isclose(
+        metrics["location_test_band_coverage_never_counted"],
+        in_band[preds.test_set == "location_test"].mean(),
+    )
+    assert np.isclose(
+        metrics["time_test_band_coverage_counted_before"],
+        in_band[preds.test_set == "time_test"].mean(),
+    )
+
+
+def test_no_held_out_or_confirmation_label_reaches_the_widenings(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    runs = []
+    for value in (0, 100_000):
+        write_examples(run_dir / "examples.parquet", held_out_volume=value)
+        set_confirmation_volume(run_dir, value)
+        preds, run_id = calibrated_run(run_dir, f"v{value}")
+        runs.append((preds, mlflow.get_run(run_id).data.params))
+    (zeros, zero_params), (huge, huge_params) = runs
+    pd.testing.assert_frame_equal(
+        zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
+    )
+    for name in GROUPS.values():
+        key = f"widening_{name}"
+        assert zero_params[key] == huge_params[key]
+
+
+def test_the_saved_model_stores_the_widenings_and_predict_applies_them(
+    run_dir: Path,
+) -> None:
+    preds, run_id = calibrated_run(run_dir, "cal")
+    saved = yaml.safe_load(
+        (run_dir / "cal" / "model" / "calibration.yaml").read_text("utf-8")
+    )
+    params = mlflow.get_run(run_id).data.params
+    for name in GROUPS.values():
+        assert np.isclose(saved[name], float(params[f"widening_{name}"]))
+    logged = {a.path for a in mlflow.MlflowClient().list_artifacts(run_id, "model")}
+    assert "model/calibration.yaml" in logged
+    predicted = predict_saved(run_dir, "cal")
+    tests = preds[preds.test_set.isin(["location_test", "time_test"])]
+    both = tests.merge(predicted, on=KEYS, suffixes=("", "_saved"))
+    assert len(both) == len(tests)
+    for q in ("q10", "q50", "q90"):
+        np.testing.assert_allclose(both[f"{q}_saved"], both[q], rtol=1e-12)
+
+
+def test_calibrate_band_is_for_lightgbm_only() -> None:
+    with pytest.raises(ValidationError, match="calibrate_band"):
+        ModelConfig(name="b", model="historical_average", seed=0, split="s.yaml",
+                    calibrate_band=True)  # fmt: skip
+
+
+def confirm_band(run_dir: Path, name: str) -> tuple[pd.DataFrame, str]:
+    config = write_config(run_dir / f"{name}.yaml", **CALIBRATED)
+    run_id = train(config, run_dir / "examples.parquet", run_dir / name,
+                   run_dir / "mlflow", confirm=True)  # fmt: skip
+    return read(run_dir / name / "predictions.parquet"), run_id
+
+
+def test_the_confirm_step_reports_calibrated_band_coverage(run_dir: Path) -> None:
+    with_confirmation_set(run_dir)
+    preds, run_id = confirm_band(run_dir, "confirmed")
+    # selection's three models only: no refit, no test set opened, no saved model
+    assert set(preds.test_set) == {"validation", "confirmation"}
+    assert not (run_dir / "confirmed" / "model").exists()
+    full, full_id = calibrated_run(run_dir, "full")
+    valid = preds.test_set == "validation"
+    pd.testing.assert_frame_equal(
+        preds[valid].reset_index(drop=True),
+        full[full.test_set == "validation"].reset_index(drop=True),
+    )
+    params = mlflow.get_run(run_id).data.params
+    full_params = mlflow.get_run(full_id).data.params
+    for name in GROUPS.values():
+        assert params[f"widening_{name}"] == full_params[f"widening_{name}"]
+    # the Confirmation Set looks never counted, and its band is widened as such
+    rows = preds[preds.test_set == "confirmation"]
+    assert len(rows) == 7 * 12 and not rows.counted_before.any()
+    in_band = (rows.q10 <= rows.volume) & (rows.volume <= rows.q90)
+    metrics = mlflow.get_run(run_id).data.metrics
+    assert np.isclose(metrics["confirmation_band_coverage"], in_band.mean())
+    assert np.isclose(
+        metrics["confirmation_band_coverage_never_counted"], in_band.mean()
+    )
+    assert mlflow.get_run(run_id).data.tags["confirm"] == "true"
+    assert not any(k.startswith(("location_test", "time_test")) for k in metrics)
+
+
+def test_the_confirm_step_keeps_confirmation_labels_out_of_fits_and_widenings(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    runs = []
+    for value in (0, 100_000):
+        set_confirmation_volume(run_dir, value)
+        preds, run_id = confirm_band(run_dir, f"v{value}")
+        runs.append((preds, mlflow.get_run(run_id).data.params))
+    (zeros, zero_params), (huge, huge_params) = runs
+    pd.testing.assert_frame_equal(
+        zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
+    )
+    for name in GROUPS.values():
+        assert zero_params[f"widening_{name}"] == huge_params[f"widening_{name}"]
 
 
 def test_q50_only_saves_no_model_and_predict_refuses_a_folder_without_one(

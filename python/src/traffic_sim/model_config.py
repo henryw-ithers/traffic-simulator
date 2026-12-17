@@ -133,6 +133,11 @@ class ModelConfig(BaseModel):
     # whose HISTORY_COLUMNS are blanked so the model learns the never-counted
     # case it meets at validation and location test intersections
     history_mask_share: float = Field(default=0.0, ge=0, lt=1)
+    # lightgbm only: widen the q10 to q90 band by conformalized quantile
+    # regression, one widening per calibration group (counted before, never
+    # counted), each set on its validation rows; the widenings themselves are
+    # a result of the fit, saved with the model (issue #50)
+    calibrate_band: bool = False
     # lightgbm only (issue #49): LightGBM's learning rate. When set here, the
     # round-based stopping settings are scaled by STOPPING_LEARNING_RATE / it
     # (``stopping_scale``). Unset, LightGBM's default (0.1) or a
@@ -198,6 +203,7 @@ class ModelConfig(BaseModel):
                 or self.pandemic_weight != 1
                 or self.history_mask_share
                 or self.target_transform != "none"
+                or self.calibrate_band
                 or self.typed_parameters
                 or {
                     "num_boost_round",
@@ -211,8 +217,9 @@ class ModelConfig(BaseModel):
                     "historical_average takes no features, hyperparameters, "
                     "num_boost_round, early_stopping_rounds, "
                     "early_stopping_min_rounds, early_stopping_min_improvement, "
-                    "pandemic_weight, history_mask_share, target_transform or "
-                    f"{', '.join(TYPED_PARAMETERS)} (its grouping keys are fixed)"
+                    "pandemic_weight, history_mask_share, target_transform, "
+                    f"calibrate_band or {', '.join(TYPED_PARAMETERS)} "
+                    "(its grouping keys are fixed)"
                 )
         else:
             if not self.features:

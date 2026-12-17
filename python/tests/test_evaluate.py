@@ -82,8 +82,14 @@ def test_metrics_per_slice(result):
     assert baseline("years_since_last_count", "11+") == (1, 0.0, 1.0, 1.0)
     assert baseline("headline", "true") == (1, 10.0, 1.0, 1.0)
     assert baseline("headline", "false") == (3, 100 / 3, 2 / 3, 2 / 3)
-    # 1 + 2 + 2 + 2 + 4 + 2 values for this model and test set
-    assert sum(1 for key in result if key[:2] == ("baseline", "location")) == 13
+    # without a counted_before column, a row is counted before unless it is
+    # never_counted or has no years since its last count (row 1)
+    assert baseline("calibration_group", "never counted") == (1, 10.0, 1.0, 1.0)
+    assert baseline("calibration_group", "counted before") == (
+        3, 100 / 3, 2 / 3, 2 / 3,
+    )  # fmt: skip
+    # 1 + 2 + 2 + 2 + 4 + 2 + 2 values for this model and test set
+    assert sum(1 for key in result if key[:2] == ("baseline", "location")) == 15
 
 
 def test_missing_column_fails_with_a_clear_message(tmp_path: Path):
@@ -123,3 +129,24 @@ def test_never_counted_rows_are_never_counted_whatever_their_years(tmp_path: Pat
     got = metrics(out)
     assert got["baseline", "location", "years_since_last_count", "never counted"]
     assert ("baseline", "location", "years_since_last_count", "3-6") not in got
+
+
+def test_band_coverage_per_calibration_group_reads_counted_before(tmp_path: Path):
+    # The calibration group is what the model saw: a validation row at an unseen
+    # intersection has years since its last count in the examples, but its
+    # history was blanked, and its counted_before column says so.
+    predictions, out = tmp_path / "predictions.parquet", tmp_path / "metrics.parquet"
+    write_predictions(predictions, ROWS)
+    grouped = tmp_path / "grouped.parquet"
+    duckdb.connect().execute(f"""COPY (
+        SELECT *, volume IN (0, 100) AND NOT never_counted AS counted_before
+        FROM '{predictions}') TO '{grouped}'""")
+    evaluate(grouped, out)
+    got = metrics(out)
+    # baseline: row 2 counted before; rows 1, 3 and 4 never counted
+    group = ("baseline", "location", "calibration_group")
+    assert got[(*group, "counted before")] == (1, 0.0, 1.0, 1.0)
+    assert got[(*group, "never counted")] == (3, 110 / 3, 2 / 3, 2 / 3)
+    assert got["lightgbm", "time", "calibration_group", "counted before"] == (
+        1, 0.0, 1.0, 1.0,
+    )  # fmt: skip
