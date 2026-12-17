@@ -147,27 +147,45 @@ def conformal_widenings(
     group's widening is the ceil((n + 1) * coverage)-th smallest of its n
     scores, so the widened band holds at least ``coverage`` of them, and of a
     new row from the same population (Romano, Patterson and Candès, 2019).
-    Raises BuildError if a group has too few rows for that rank."""
+    The row that sets a widening lies on its band's edge, where squaring back
+    can round it outside; the widening is then raised by the few units of
+    rounding it takes for the widened band, in vehicles, to hold all ``rank``
+    rows. Raises BuildError if a group has too few rows for that rank."""
     root, low, high = np.sqrt(volume), roots(band[:, 0]), roots(band[:, 2])
     score = np.maximum(low - root, root - high)
     widenings = {}
     for group, is_counted in (("counted_before", True), ("never_counted", False)):
-        scores = np.sort(score[counted == is_counted])
+        rows = counted == is_counted
+        scores = np.sort(score[rows])
         rank = int(np.ceil((len(scores) + 1) * coverage - 1e-9))
         if rank > len(scores):
             raise BuildError(
                 f"band calibration: {len(scores)} validation rows "
                 f"{group.replace('_', ' ')} are too few for {coverage:.0%}"
             )
-        widenings[group] = float(scores[rank - 1])
+        w = float(scores[rank - 1])
+        step = float(np.spacing(max(1.0, root[rows].max(), high[rows].max())))
+        while in_band(widened(band[rows], w), volume[rows]).sum() < rank:
+            w, step = w + step, 2 * step
+        widenings[group] = w
     return Widenings(**widenings)
+
+
+def in_band(band: np.ndarray, volume: np.ndarray) -> np.ndarray:
+    """Whether each ``volume`` is within its row of ``band``, as evaluate
+    scores band coverage (q10 <= volume <= q90)."""
+    return (band[:, 0] <= volume) & (volume <= band[:, 2])
 
 
 def widen(band: np.ndarray, counted: np.ndarray, widenings: Widenings) -> np.ndarray:
     """``band`` (rows of q10, q50, q90 in vehicles, sorted) with q10 and q90
     moved out, in square roots, by each row's group's widening, never past 0
     or past q50 (a negative widening narrows the band to q50 at most)."""
-    w = widenings.of(counted)
+    return widened(band, widenings.of(counted))
+
+
+def widened(band: np.ndarray, w: np.ndarray | float) -> np.ndarray:
+    """``band`` widened by ``w`` square roots (``widen``)."""
     low = np.square(np.clip(roots(band[:, 0]) - w, 0, None))
     high = np.square(np.clip(roots(band[:, 2]) + w, 0, None))
     out = band.copy()
@@ -364,8 +382,9 @@ def quantile_lightgbm(
     )
     weight[pandemic.to_numpy(bool)] = config.pandemic_weight
 
-    params = dict(config.hyperparameters)
-    rounds, patience = config.num_boost_round, config.early_stopping_rounds
+    params = dict(config.hyperparameters) | config.typed_parameters
+    # stopping scaled to the learning rate (issue #49); unscaled at 0.1
+    rounds, patience = config.num_boost_round, config.scaled_early_stopping_rounds
     if "force_row_wise" not in params:
         params.setdefault("force_col_wise", True)  # deterministic needs one
     params |= {"objective": "quantile", "random_state": config.seed,
@@ -395,7 +414,7 @@ def quantile_lightgbm(
         if q50_only and name != "q50":
             continue
         stopping = early_stopping_from(
-            patience, config.early_stopping_min_rounds, min_delta
+            patience, config.scaled_early_stopping_min_rounds, min_delta
         )
         selected = fit(
             x,

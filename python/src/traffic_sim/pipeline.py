@@ -24,6 +24,7 @@ from traffic_sim.osm import stage_osm, stage_osm_history
 from traffic_sim.staging import (
     stage_centreline_intersections,
     stage_centreline_segments,
+    stage_cycling_network,
     stage_phase_events,
     stage_signals,
     stage_tmc,
@@ -87,3 +88,4 @@ def build(
         build_rapid_transit_stations_mart(
             con, raw_dir, marts_dir, Path(station_dates or STATION_DATES_FILE)
         )
+        stage_cycling_network(con, raw_dir, staged_dir)

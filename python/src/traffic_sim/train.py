@@ -206,6 +206,7 @@ def train(
         "history_mask_share": config.history_mask_share,
         "provenance": provenance,
         **{f"hp_{k}": v for k, v in config.hyperparameters.items()},
+        **{f"hp_{k}": v for k, v in config.typed_parameters.items()},
     }
     if config.model == "lightgbm":  # logged as before they were typed fields
         params |= {
@@ -217,6 +218,9 @@ def train(
             ),
             "hp_target_transform": config.target_transform,
             "calibrate_band": config.calibrate_band,
+            # as scaled to the learning rate (issue #49)
+            "early_stopping_rounds_used": config.scaled_early_stopping_rounds,
+            "early_stopping_min_rounds_used": config.scaled_early_stopping_min_rounds,
         }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)
