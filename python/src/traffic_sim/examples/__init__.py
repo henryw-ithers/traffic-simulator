@@ -18,13 +18,16 @@ its relations on the connection and gives its CTEs:
 - ``one_way``: one-way approach and exit legs (issue #29);
 - ``turn_restrictions``: turn bans and right on red (issue #30);
 - ``turn_graph``: the turn graph's movement features (issue #32);
-- ``access_spacing``: expressway access and signal spacing (issue #34).
+- ``access_spacing``: expressway access and signal spacing (issue #34);
+- ``businesses``: businesses within 500 m (issue #43).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
 open on D, the signal spacing from signals activated before D, and the turn
-restrictions and turn graph from restrictions known before D. The
+restrictions and turn graph from restrictions known before D, and the
+business count from the latest OpenStreetMap January 1 snapshot on or before
+D (blank before the first, in 2014). The
 through-route, one-way and ramp features come from today's Centreline, and the
 lane features from today's OpenStreetMap.
 """
@@ -43,6 +46,11 @@ from traffic_sim.examples.access_spacing import (
     signal_spacing_tables,
 )
 from traffic_sim.examples.area_trend import area_trend_ctes, area_trend_tables
+from traffic_sim.examples.businesses import (
+    BUSINESSES,
+    business_tables,
+    businesses_cte,
+)
 from traffic_sim.examples.calendar import (
     PANDEMIC,
     PANDEMIC_END,
@@ -232,6 +240,7 @@ def examples(
         # The area trend never reads validation intersections (issue #33).
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         area_trend_tables(con, ends, counted, trend_allowed)
+        business_tables(con, data_dir)
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -243,6 +252,13 @@ def examples(
             failed.append(f"({condition})")
         # The hourly rows carry their TMC file and the Intersection File; the
         # features add the Centreline segments and the signals.
+        businesses = data_dir / BUSINESSES
+        business_sources = (
+            f", (SELECT list_distinct(flatten(list(DISTINCT provenance))) "
+            f"FROM read_parquet({sql_string(businesses)}))"
+            if businesses.is_file()
+            else ""
+        )
         sources_sql = f"""
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
@@ -251,6 +267,7 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["segment_ways"]}),
                 (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
                 {history_sources}
+                {business_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -274,6 +291,7 @@ def examples(
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
+                {businesses_cte(t["intersections"])},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -347,6 +365,7 @@ def examples(
                     rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
+                    bz.businesses_500m, bz.businesses_snapshot_date,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -414,6 +433,9 @@ def examples(
                     AND rr.count_date = h.count_date
                     AND rr.hour_start = h.hour_start
                     AND rr.approach = h.approach AND rr.movement = h.movement
+                LEFT JOIN businesses AS bz
+                    ON bz.centreline_intersection_id = h.centreline_intersection_id
+                    AND bz.count_date = h.count_date
                 -- The graph of the restrictions known before the count date.
                 LEFT JOIN turns AS tg
                     ON tg.centreline_intersection_id = h.centreline_intersection_id
