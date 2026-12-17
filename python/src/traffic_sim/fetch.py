@@ -12,6 +12,11 @@ one on disk. Every check is appended to ``<raw_dir>/<source>/checks.csv``.
 OpenStreetMap (ADR-0016) follows the skip-unless-forced rule: Geofabrik's
 Ontario extract. Its January 1 snapshots (amendment 2), from 2014 to this year,
 never change, so each is downloaded once, even with ``force``.
+
+Statistics Canada's census files (issue #45) follow the skip-unless-forced
+rule too. Its servers have refused automated downloads, so a refused file is
+reported with its URL and the path to save it at by hand, and the rest of the
+fetch carries on.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ import hashlib
 import json
 import re
 import shutil
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -27,6 +33,7 @@ from datetime import date
 from pathlib import Path
 
 from traffic_sim.raw import (
+    CENSUSES,
     FIRST_SNAPSHOT_YEAR,
     GEOFABRIK,
     GEOFABRIK_SNAPSHOT_URL,
@@ -36,6 +43,7 @@ from traffic_sim.raw import (
     SIGNAL_TIMING_CHECKS,
     SNAPSHOTS,
     SOURCES,
+    STATCAN_CENSUS,
     TIMING_ZIP,
     Resource,
     Source,
@@ -173,6 +181,48 @@ def fetch_snapshots(raw_dir: Path, today: date, download: HttpDownload) -> None:
         print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
 
 
+def fetch_census(
+    raw_dir: Path, today: date, force: bool, download: HttpDownload
+) -> list[tuple[str, Path]]:
+    """Download each census's two files, skipping those already downloaded
+    unless ``force``. Statistics Canada may refuse automated downloads: a
+    refused file is reported, not raised, and returned as ``(url, dest)``."""
+    refused = []
+    for census in CENSUSES:
+        for resource, url in (
+            (census.attributes, census.attributes_url),
+            (census.boundaries, census.boundaries_url),
+        ):
+            existing = downloads(raw_dir, STATCAN_CENSUS, resource)
+            if existing and not force:
+                print(f"exists, skipping (use --force to refetch): {existing[-1].path}")
+                continue
+            dest = download_folder(raw_dir, STATCAN_CENSUS, today) / resource.filename
+            partial = dest.with_name(dest.name + ".partial")
+            print(f"fetching {url} ...")
+            try:
+                partial.parent.mkdir(parents=True, exist_ok=True)
+                download(url, partial)
+            except urllib.error.URLError as error:  # HTTPError included
+                partial.unlink(missing_ok=True)
+                if not any(partial.parent.iterdir()):
+                    partial.parent.rmdir()
+                print(f"refused: {url} ({error})")
+                refused.append((url, dest))
+                continue
+            partial.replace(dest)
+            print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
+    if refused:
+        print(
+            "Statistics Canada refused automated downloads. Please download by "
+            "hand: open each URL in a browser and save the file, unchanged, at "
+            "the path shown (the folder name is the download date):"
+        )
+        for url, dest in refused:
+            print(f"  {url}\n    -> {dest}")
+    return refused
+
+
 def fetch(
     raw_dir: Path,
     force: bool = False,
@@ -189,3 +239,4 @@ def fetch(
     archive_signal_timing(raw_dir, today, get)
     fetch_extract(raw_dir, today, force, download)
     fetch_snapshots(raw_dir, today, download)
+    fetch_census(raw_dir, today, force, download)

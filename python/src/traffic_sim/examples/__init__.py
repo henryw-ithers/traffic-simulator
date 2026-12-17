@@ -22,18 +22,21 @@ its relations on the connection and gives its CTEs:
 - ``bike_lanes``: the approach's bike facility type (issue #47);
 - ``businesses``: businesses within 500 m (issue #43);
 - ``floor_space``: building floor space within 500 m (issue #44);
-- ``trip_generators``: trip-generator impact nearby (issue #42).
+- ``trip_generators``: trip-generator impact nearby (issue #42);
+- ``population``: people in the touching census blocks and their density
+  (issue #45).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
 open on D, the trip-generator features from places open on D, the signal
-spacing from signals activated before D, and the turn restrictions and turn
-graph from restrictions known before D, the bike facility from bikeways
-installed (and last changed) before D's year, the business count from the
-latest OpenStreetMap January 1 snapshot on or before D (blank before the
-first, in 2014), and the floor space from the latest 3D Massing snapshot of
-D's year or before (blank before 2016). The through-route, one-way and ramp
+spacing from signals activated before D, the turn restrictions and turn graph
+from restrictions known before D, the bike facility from bikeways installed
+(and last changed) before D's year, the business count from the latest
+OpenStreetMap January 1 snapshot on or before D (blank before the first, in
+2014), the floor space from the latest 3D Massing snapshot of D's year or
+before (blank before 2016), and the population from the latest census taken on
+or before D (blank before May 2011). The through-route, one-way and ramp
 features come from today's Centreline, and the lane features from today's
 OpenStreetMap.
 """
@@ -96,6 +99,11 @@ from traffic_sim.examples.lanes import (
     lane_tables,
 )
 from traffic_sim.examples.one_way import one_way_tables
+from traffic_sim.examples.population import (
+    CENSUS_BLOCKS,
+    population_cte,
+    population_tables,
+)
 from traffic_sim.examples.road_class import (
     ROAD_CLASS_GROUP,
     SIGNALIZED,
@@ -227,6 +235,14 @@ def examples(
         if first_seen.is_file()
         else ""
     )
+    census_blocks = data_dir / CENSUS_BLOCKS
+    if census_blocks.is_file():
+        history_sources += (
+            f", (SELECT list_distinct(flatten(list(provenance))) FROM "
+            f"read_parquet({sql_string(census_blocks)}))"
+        )
+    else:
+        print(f"no {CENSUS_BLOCKS}: the population columns are blank")
     massing = data_dir / MASSING
     massing_sources = (
         f", (SELECT any_value(provenance) FROM read_parquet({sql_string(massing)}))"
@@ -291,6 +307,7 @@ def examples(
         # The area trend never reads validation intersections (issue #33).
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         area_trend_tables(con, ends, counted, trend_allowed)
+        population_tables(con, data_dir, t["intersections"], t["hourly"])
         floor_space_tables(con, data_dir)
         business_tables(con, data_dir)
         dropped = []
@@ -346,6 +363,7 @@ def examples(
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
+                {population_cte()},
                 {floor_space_ctes(t["intersections"])},
                 {bike_lanes_cte()},
                 {businesses_cte(t["intersections"])},
@@ -425,6 +443,8 @@ def examples(
                     rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
+                    pop.census_block_population, pop.census_block_density,
+                    pop.census_year,
                     fs.floor_space_500m_m2,
                     fs.snapshot_year AS floor_space_snapshot_year,
                     {bike_facility_sql(bool(bike_sources))} AS bike_facility,
@@ -500,6 +520,9 @@ def examples(
                     AND rr.count_date = h.count_date
                     AND rr.hour_start = h.hour_start
                     AND rr.approach = h.approach AND rr.movement = h.movement
+                LEFT JOIN population AS pop
+                    ON pop.centreline_intersection_id = h.centreline_intersection_id
+                    AND pop.count_date = h.count_date
                 LEFT JOIN businesses AS bz
                     ON bz.centreline_intersection_id = h.centreline_intersection_id
                     AND bz.count_date = h.count_date

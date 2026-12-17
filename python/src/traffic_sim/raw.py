@@ -139,6 +139,63 @@ def snapshot(year: int) -> Resource:
     return Resource(f"ontario-{year % 100:02}0101.osm.pbf", "")
 
 
+# Statistics Canada's census (issue #45), outside Toronto Open Data, so not in
+# SOURCES. Each census has a Geographic Attribute File (population and land
+# area by dissemination block) and a dissemination block digital boundary file
+# (ArcGIS shapefile), both under the Statistics Canada Open Licence. The
+# resource IDs are unused: each file has a fixed URL.
+STATCAN_CENSUS = Source("statcan-census", ())
+STATCAN = "https://www12.statcan.gc.ca/census-recensement/"
+
+
+@dataclass(frozen=True)
+class Census:
+    """One census: its year, census day, and its two raw files and their URLs."""
+
+    year: int
+    census_day: date
+    attributes: Resource
+    attributes_url: str
+    boundaries: Resource
+    boundaries_url: str
+
+
+def _census(year: int, day: date, attributes_url: str, boundaries_url: str) -> Census:
+    return Census(
+        year,
+        day,
+        Resource(attributes_url.rsplit("/", 1)[1], ""),
+        attributes_url,
+        Resource(boundaries_url.rsplit("/", 1)[1], ""),
+        boundaries_url,
+    )
+
+
+CENSUSES: tuple[Census, ...] = (
+    # 2011's attribute file comes as fixed-width text or Excel; Excel has a header.
+    _census(
+        2011,
+        date(2011, 5, 10),
+        STATCAN + "2011/geo/ref/files-fichiers/2011_92-151_XBB_xlsx.zip",
+        STATCAN + "2011/geo/bound-limit/files-fichiers/gdb_000a11a_e.zip",
+    ),
+    _census(
+        2016,
+        date(2016, 5, 10),
+        STATCAN + "2016/geo/ref/gaf/files-fichiers/2016_92-151_XBB_csv.zip",
+        STATCAN + "2011/geo/bound-limit/files-fichiers/2016/ldb_000a16a_e.zip",
+    ),
+    _census(
+        2021,
+        date(2021, 5, 11),
+        STATCAN + "2021/geo/aip-pia/attribute-attribs/files-fichiers/2021_92-151_X.zip",
+        STATCAN + "2021/geo/sip-pis/boundary-limites/files-fichiers/ldb_000a21a_e.zip",
+    ),
+)
+"""Census day is the census's reference date; a count uses the latest census
+taken on or before its date."""
+
+
 @dataclass(frozen=True)
 class RawFile:
     """A raw file on disk and the date it was downloaded."""
