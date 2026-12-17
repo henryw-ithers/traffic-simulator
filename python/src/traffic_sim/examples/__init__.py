@@ -18,13 +18,16 @@ its relations on the connection and gives its CTEs:
 - ``one_way``: one-way approach and exit legs (issue #29);
 - ``turn_restrictions``: turn bans and right on red (issue #30);
 - ``turn_graph``: the turn graph's movement features (issue #32);
-- ``access_spacing``: expressway access and signal spacing (issue #34).
+- ``access_spacing``: expressway access and signal spacing (issue #34);
+- ``population``: people in the touching census blocks and their density
+  (issue #45).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
 open on D, the signal spacing from signals activated before D, and the turn
-restrictions and turn graph from restrictions known before D. The
+restrictions and turn graph from restrictions known before D, and the
+population from the latest census taken on or before D. The
 through-route, one-way and ramp features come from today's Centreline, and the
 lane features from today's OpenStreetMap.
 """
@@ -70,6 +73,11 @@ from traffic_sim.examples.lanes import (
     lane_tables,
 )
 from traffic_sim.examples.one_way import one_way_tables
+from traffic_sim.examples.population import (
+    CENSUS_BLOCKS,
+    population_cte,
+    population_tables,
+)
 from traffic_sim.examples.road_class import (
     ROAD_CLASS_GROUP,
     SIGNALIZED,
@@ -192,6 +200,14 @@ def examples(
         if first_seen.is_file()
         else ""
     )
+    census_blocks = data_dir / CENSUS_BLOCKS
+    if census_blocks.is_file():
+        history_sources += (
+            f", (SELECT list_distinct(flatten(list(provenance))) FROM "
+            f"read_parquet({sql_string(census_blocks)}))"
+        )
+    else:
+        print(f"no {CENSUS_BLOCKS}: the population columns are blank")
     with connect() as con:
         turn_restriction_tables(con, data_dir / "staged", events)
         ends = segment_ends(con, t["segments"])
@@ -232,6 +248,7 @@ def examples(
         # The area trend never reads validation intersections (issue #33).
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         area_trend_tables(con, ends, counted, trend_allowed)
+        population_tables(con, data_dir, t["intersections"], t["hourly"])
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -274,6 +291,7 @@ def examples(
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
+                {population_cte()},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -347,6 +365,8 @@ def examples(
                     rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
+                    pop.census_block_population, pop.census_block_density,
+                    pop.census_year,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -414,6 +434,9 @@ def examples(
                     AND rr.count_date = h.count_date
                     AND rr.hour_start = h.hour_start
                     AND rr.approach = h.approach AND rr.movement = h.movement
+                LEFT JOIN population AS pop
+                    ON pop.centreline_intersection_id = h.centreline_intersection_id
+                    AND pop.count_date = h.count_date
                 -- The graph of the restrictions known before the count date.
                 LEFT JOIN turns AS tg
                     ON tg.centreline_intersection_id = h.centreline_intersection_id

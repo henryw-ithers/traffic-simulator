@@ -41,6 +41,8 @@ NOT_FEATURES = {
     # Which source filled the lane features (issue #31).
     "lanes_source",
     "parking_source",
+    # The census the population features came from (issue #45).
+    "census_year",
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 

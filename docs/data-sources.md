@@ -1,6 +1,6 @@
 # Data sources
 
-**Last updated:** 2026-12-09 (OSM history from Geofabrik's January 1 snapshots instead of ohsome, ADR-0016 amendment 2, and turn restrictions in the examples, issue #30; OpenStreetMap from Geofabrik, the OSM coverage report and the station list from the TTC GTFS, issue #26). 2026-12-04: milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md); the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St the same day). OSM findings below date from the 2026-07-06 audit of the old corridor.
+**Last updated:** 2026-12-14 (Statistics Canada census blocks for the population features, issue #45). 2026-12-09 (OSM history from Geofabrik's January 1 snapshots instead of ohsome, ADR-0016 amendment 2, and turn restrictions in the examples, issue #30; OpenStreetMap from Geofabrik, the OSM coverage report and the station list from the TTC GTFS, issue #26). 2026-12-04: milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md); the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St the same day). OSM findings below date from the 2026-07-06 audit of the old corridor.
 **OSM coverage evidence:** [osm-lane-audit.md](osm-lane-audit.md)
 
 Raw and derived data are never committed; `/data` is gitignored. Toronto Open Data is the primary source. Other free, openly licensed sources are added when a specific need calls for them and are listed here with their licences.
@@ -37,6 +37,7 @@ Every file carries a `provenance` column naming the source datasets and download
 | OpenStreetMap | [ODbL 1.0](https://www.openstreetmap.org/copyright) | "© OpenStreetMap contributors". Share-alike: a published derived database, such as a SUMO network built from OSM, must be ODbL-compatible. |
 | Geofabrik extracts | ODbL 1.0 (OpenStreetMap data) | "© OpenStreetMap contributors"; Geofabrik redistributes OSM data under the same licence. |
 | Geofabrik January 1 snapshots | ODbL 1.0 (OpenStreetMap data) | "© OpenStreetMap contributors". Public, no login; no contributor user names. |
+| Statistics Canada census (Geographic Attribute Files and dissemination block boundary files, 2011, 2016 and 2021) | [Statistics Canada Open Licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence) (the Open Government Portal records for the same files, e.g. `32f1a777-9fcf-4e4a-8c66-82c66a2e76f1`, give the Open Government Licence – Canada, `ca-ogl-lgo`) | "Adapted from Statistics Canada, <product>, <reference date>. This does not constitute an endorsement by Statistics Canada of this product." For example: "Adapted from Statistics Canada, Geographic Attribute File, 2016 Census, and Dissemination Block Digital Boundary File, 2016 Census, 10 May 2016. This does not constitute an endorsement by Statistics Canada of this product." The licence forbids using the data to identify any individual, business or organization. |
 | Ontario Road Network | [Open Government Licence – Ontario](https://www.ontario.ca/page/open-government-licence-ontario) | Attribution per the licence. Not fetched yet. |
 
 ## Road network
@@ -167,6 +168,22 @@ Curb parking comes from, in order: the road's OSM `parking:*` tags on that curb 
 
 The rush-hour file holds 189 Study Area entries of Chapter 950, Schedule XIV (No Stopping, § 950-1313; consolidation current to 2026-02-04, accessed 2026-12-08): unrepealed weekday entries between two named streets whose hours fall within the by-law's rush hour period (6:00 to 10:00 a.m. and 3:00 to 7:00 p.m., § 950-101B.1). Each row quotes its entry and amending by-law. A rule covers a leg on its street, on its side, whose middle lies between its two limit intersections. Entries outside the Study Area, or whose street or limit names didn't resolve to the Centreline, are left out (133). As the by-law says, the rules don't apply on public holidays (`is_holiday`, below). The lanes and rules are today's; counts before a recorded layout change never become examples, and the leak audit checks it.
 
+### Population (census blocks)
+
+Issue #45 (a group of #40), staged in `traffic_sim/census.py` and built in `traffic_sim/examples/population.py`. `traffic-sim fetch` downloads, for each census, Statistics Canada's Geographic Attribute File (population and land area by dissemination block) and its dissemination block digital boundary file (ArcGIS shapefile) to `/data/raw/statcan-census/<download date>/`, skipping files already downloaded unless `--force`:
+
+| Census (census day) | Attribute file | Boundary file |
+|---|---|---|
+| 2011 (10 May 2011) | `2011_92-151_XBB_xlsx.zip` | `gdb_000a11a_e.zip` |
+| 2016 (10 May 2016) | `2016_92-151_XBB_csv.zip` | `ldb_000a16a_e.zip` |
+| 2021 (11 May 2021) | `2021_92-151_X.zip` | `ldb_000a21a_e.zip` |
+
+The URLs are in `traffic_sim/raw.py` (`CENSUSES`). Statistics Canada's servers (www12, www150) answered HTTP 403 to every automated request on 2026-12-14, so `fetch` prints each refused file's URL and the path to save it at by hand. 2011's attribute file is the Excel one: its text version appears to be fixed-width (its reference guide gives field positions), and the record layout couldn't be read (also 403).
+
+`traffic-sim build` writes `staged/census_blocks.parquet` (`census_year`, `census_day`, `block_id`, `population`, `land_area_km2`, `geometry` in lon/lat, `provenance`): every census's blocks that meet the Study Area's bounding box plus the OSM buffer, each joined to its own census's attribute file (block boundaries change between censuses). Columns are found by prefix (`DBUID`, `DBPOP`, `DBAREA`), since their names differ by census; the boundary file's projection is read from the file. With no census files downloaded, `build` prints a message and skips the table; with only some, it fails, since a count would otherwise use an older census.
+
+Columns: `census_block_population`, the people living in the blocks touching the intersection, and `census_block_density`, their population over their combined land area (the attribute file's, in km²), in people per km². A block touches the intersection if it comes within 5 m of its point (`TOUCHING_M`): block boundaries roughly follow street centrelines, so the blocks on each corner meet at the intersection, including one that meets it only at a corner. A count uses the latest census whose census day is on or before its date; counts before 10 May 2011 are blank, and so is every count when the table wasn't built. `census_year` (for the leak audit; never a feature) names the census used. The 2021 census was taken during the COVID-19 pandemic.
+
 ### Calendar
 
 `is_holiday` marks Ontario's public holidays under the [Employment Standards Act, 2000](https://www.ontario.ca/document/your-guide-employment-standards-act-0/public-holidays), computed from their rules in `traffic_sim/examples/calendar.py` (no library): New Year's Day, Family Day (third Monday of February, from 2008), Good Friday, Victoria Day, Canada Day, Labour Day, Thanksgiving, Christmas and Boxing Day. A fixed-date holiday on a weekend is also marked on the next weekday that isn't a holiday (the day most employers give). The Civic Holiday and Easter Monday aren't public holidays and aren't marked.
@@ -197,4 +214,4 @@ No queue dataset exists on Toronto Open Data (searched 2026-07-06). Video or Cit
 
 ## Not in scope
 
-TTC ridership, census and Transportation Tomorrow Survey data are outside the current milestones; the TTC GTFS is used only for the station list.
+TTC ridership, census place-of-work counts and Transportation Tomorrow Survey data are outside the current milestones; the census is used only for block population (above), and the TTC GTFS only for the station list.
