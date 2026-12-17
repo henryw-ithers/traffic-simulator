@@ -184,6 +184,11 @@ def main(examples: Path, config_path: Path) -> int:
         "(a) turn graph with a restriction known on or after the example date": """
             turn_graph_known_from IS NOT NULL
             AND NOT turn_graph_known_from < count_date""",
+        # Issue #46: the timetable is the newest dated on or before the count.
+        "(a) TTC timetable dated after the example date": """
+            ttc_timetable_date > count_date""",
+        "(a) TTC trips without a timetable": """
+            ttc_surface_trips IS NOT NULL AND ttc_timetable_date IS NULL""",
         "(a) next signal activated on or after the example date": """
             next_signal_km IS NOT NULL
             AND NOT next_signal_activated < count_date""",

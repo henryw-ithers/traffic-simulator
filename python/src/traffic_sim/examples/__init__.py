@@ -19,6 +19,7 @@ its relations on the connection and gives its CTEs:
 - ``turn_restrictions``: turn bans and right on red (issue #30);
 - ``turn_graph``: the turn graph's movement features (issue #32);
 - ``access_spacing``: expressway access and signal spacing (issue #34);
+- ``ttc_frequency``: scheduled TTC bus and streetcar trips (issue #46);
 - ``bike_lanes``: the approach's bike facility type (issue #47);
 - ``businesses``: businesses within 500 m (issue #43);
 - ``floor_space``: building floor space within 500 m (issue #44);
@@ -123,6 +124,7 @@ from traffic_sim.examples.trip_generators import (
     trip_generator_cte,
     trip_generator_tables,
 )
+from traffic_sim.examples.ttc_frequency import ttc_frequency_cte
 from traffic_sim.examples.turn_graph import turn_graph_tables
 from traffic_sim.examples.turn_restrictions import (
     TURN_RESTRICTION_CTES,
@@ -175,6 +177,8 @@ TABLES = {
     "segment_ways": "staged/osm_segment_ways.parquet",
     "ways": "staged/osm_ways.parquet",
     "osm_restrictions": "staged/osm_turn_restrictions.parquet",
+    "ttc_timetables": "marts/ttc_timetables.parquet",
+    "ttc_trips": "marts/ttc_trips.parquet",
 }
 FIRST_SEEN = "staged/osm_first_seen.parquet"  # optional: absent until history is
 
@@ -343,7 +347,8 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["signals"]}),
                 (SELECT any_value(provenance) FROM {t["stations"]}),
                 (SELECT any_value(provenance) FROM {t["segment_ways"]}),
-                (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
+                (SELECT any_value(provenance) FROM {t["osm_restrictions"]}),
+                (SELECT flatten(list(provenance)) FROM {t["ttc_timetables"]})
                 {history_sources}
                 {massing_sources}
                 {bike_sources}
@@ -368,6 +373,7 @@ def examples(
                 {last_volume_cte(t["hourly"], history)},
                 {area_trend_ctes(t["hourly"], history)},
                 {transit_cte(t["intersections"], t["stations"])},
+                {ttc_frequency_cte(t["ttc_timetables"], t["ttc_trips"])},
                 {trip_generator_cte(t["intersections"])},
                 {TURN_RESTRICTION_CTES},
                 {defaults_cte()},
@@ -457,6 +463,7 @@ def examples(
                     rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
+                    ttc.ttc_surface_trips, ttc.ttc_timetable_date,
                     pop.census_block_population, pop.census_block_density,
                     pop.census_year,
                     fs.floor_space_500m_m2,
@@ -501,6 +508,10 @@ def examples(
                         = h.centreline_intersection_id
                     AND gen.count_date = h.count_date
                 LEFT JOIN school AS sc ON sc.count_date = h.count_date
+                LEFT JOIN ttc_frequency AS ttc
+                    ON ttc.centreline_intersection_id = h.centreline_intersection_id
+                    AND ttc.count_date = h.count_date
+                    AND ttc.hour = hour(h.hour_start)
                 LEFT JOIN trend AS g
                     ON g.centreline_intersection_id = h.centreline_intersection_id
                     AND g.count_date = h.count_date

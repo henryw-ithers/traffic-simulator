@@ -11,7 +11,8 @@ one on disk. Every check is appended to ``<raw_dir>/<source>/checks.csv``.
 
 OpenStreetMap (ADR-0016) follows the skip-unless-forced rule: Geofabrik's
 Ontario extract. Its January 1 snapshots (amendment 2), from 2014 to this year,
-never change, so each is downloaded once, even with ``force``.
+never change, so each is downloaded once, even with ``force``. So do the
+archived TTC timetables (issue #46, ``ttc_timetables``).
 
 Statistics Canada's census files (issue #45) follow the skip-unless-forced
 rule too. Its servers have refused automated downloads, so a refused file is
@@ -63,6 +64,7 @@ from traffic_sim.raw import (
     downloads,
     snapshot,
 )
+from traffic_sim.ttc_timetables import fetch_archive
 
 CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 
@@ -287,5 +289,6 @@ def fetch(
     archive_signal_timing(raw_dir, today, get)
     fetch_extract(raw_dir, today, force, download)
     fetch_snapshots(raw_dir, today, download)
+    fetch_archive(raw_dir, today, download)
     fetch_census(raw_dir, today, force, download)
     fetch_climate(raw_dir, today, force, get)
