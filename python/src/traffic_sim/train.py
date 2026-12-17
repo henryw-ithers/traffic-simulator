@@ -92,7 +92,15 @@ def train(
     halves (``validation_halves``), with tag ``q50_only``. ``confirm`` (with
     ``q50_only``, issue #36) also scores that q50 model on the Confirmation
     Set, logging ``confirmation_n``, ``confirmation_mae`` and
-    ``confirmation_geh_under_5_share`` with tag ``confirm``. Returns the
+    ``confirmation_geh_under_5_share`` with tag ``confirm``. ``confirm``
+    without ``q50_only`` (issue #50) is the confirm step for the band:
+    selection's three models score validation and the Confirmation Set, with
+    the calibrated band if the Model Config has ``calibrate_band``, and no
+    test set is predicted nor model saved. Every run logs each set's band
+    coverage per calibration group (``<set>_band_coverage_counted_before``,
+    ``..._never_counted``; not with ``q50_only``) and a calibrated run its
+    widenings (parameters ``widening_counted_before``,
+    ``widening_never_counted``). Returns the
     MLflow run ID. Raises BuildError on a bad config or input.
     """
     config_path, out_dir = Path(config_path), Path(out_dir)
@@ -144,9 +152,20 @@ def train(
         params |= {f"best_iteration_{k}": v for k, v in fitted.best_iteration.items()}
         params |= {f"rounds_trained_{k}": v for k, v in fitted.rounds_trained.items()}
         params["early_stopping_min_delta"] = fitted.min_delta
+        if fitted.widenings is not None:
+            params |= {
+                f"widening_{group}": value
+                for group, value in fitted.widenings.model_dump().items()
+            }
         if fitted.refit_models:
             model_dir = out_dir / MODEL_DIR
-            save_models(fitted.refit_models, config_path, config.split, model_dir)
+            save_models(
+                fitted.refit_models,
+                config_path,
+                config.split,
+                model_dir,
+                fitted.widenings,
+            )
     seconds = time.perf_counter() - started
 
     metrics_file = out_dir / "metrics.parquet"
@@ -161,6 +180,14 @@ def train(
         f"{test_set}_{name}": value
         for test_set, *values in rows.fetchall()
         for name, value in zip(METRICS, values, strict=True)
+    }
+    groups = duckdb.sql(f"""SELECT test_set, replace(slice_value, ' ', '_'),
+            band_coverage
+        FROM read_parquet({sql_string(metrics_file)})
+        WHERE slice = 'calibration_group'""")
+    metrics |= {
+        f"{test_set}_band_coverage_{group}": value
+        for test_set, group, value in groups.fetchall()
     }
     metrics |= validation_halves(predictions, load_split(config.split).validation_ids)
 
@@ -189,6 +216,7 @@ def train(
                 config.early_stopping_min_improvement
             ),
             "hp_target_transform": config.target_transform,
+            "calibrate_band": config.calibrate_band,
         }
     mlflow_dir = Path(mlflow_dir).resolve()
     mlflow_dir.mkdir(parents=True, exist_ok=True)

@@ -17,12 +17,16 @@ Predictions table contract (any number of models and test sets):
 - ``is_peak`` (boolean): the hour is an AM or PM peak hour.
 - ``is_signalized`` (boolean): the intersection has a full traffic signal on a
   signal system (from the examples).
+- ``counted_before`` (boolean, optional): the model saw an earlier count at
+  the intersection, so its band is the ``counted before`` calibration group's
+  (issue #50). Without it, ``COUNTED_BEFORE`` decides.
 
 Metrics table: ``model``, ``test_set``, ``slice``, ``slice_value``, ``n``,
 ``mae`` (vehicles per hour), ``geh_under_5_share`` and ``band_coverage`` (share
 of rows with q10 <= volume <= q90). Slice ``all`` (value ``all``) is the whole
 test set. Slice ``headline`` (D6 on #13) is signalized intersections at
-peak hours: its ``true`` value is the headline number. The test sets are Study
+peak hours: its ``true`` value is the headline number. Slice
+``calibration_group`` is ``counted before`` or ``never counted``. The test sets are Study
 Area only, so it needs no Study Area flag. GEH = sqrt(2(m - c)^2 / (m + c))
 on hourly flows, taken as 0 when m + c = 0.
 """
@@ -65,7 +69,15 @@ SLICES = {
         ELSE '11+' END""",
     "peak": "is_peak::VARCHAR",
     "headline": "(is_signalized AND is_peak)::VARCHAR",
+    "calibration_group": """CASE WHEN counted_before THEN 'counted before'
+        ELSE 'never counted' END""",
 }
+
+COUNTED_BEFORE = "NOT never_counted AND years_since_last_count IS NOT NULL"
+"""SQL: the row had an earlier count the model could see, for a predictions
+table without a ``counted_before`` column (right for the test sets; a
+LightGBM run writes the column, since its validation rows at unseen
+intersections have earlier counts it blanked)."""
 
 # a negative prediction is a flow of 0 for GEH
 GEH_UNDER_5 = """CASE WHEN greatest(q50, 0) + volume = 0 THEN 0
@@ -91,6 +103,7 @@ def evaluate(predictions: Path, out: Path) -> None:
         f"SELECT *, '{name}' AS slice, {value} AS slice_value FROM scored"
         for name, value in SLICES.items()
     )
+    counted_before = "counted_before" if "counted_before" in present else COUNTED_BEFORE
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     con.execute(f"""
         COPY (
@@ -98,6 +111,7 @@ def evaluate(predictions: Path, out: Path) -> None:
                 SELECT
                     model, test_set, never_counted, road_class_group,
                     years_since_last_count, is_peak, is_signalized,
+                    {counted_before} AS counted_before,
                     abs(q50 - volume) AS error,
                     {GEH_UNDER_5} AS geh_under_5,
                     volume BETWEEN q10 AND q90 AS in_band
