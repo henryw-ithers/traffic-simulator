@@ -21,16 +21,18 @@ its relations on the connection and gives its CTEs:
 - ``access_spacing``: expressway access and signal spacing (issue #34);
 - ``ttc_frequency``: scheduled TTC bus and streetcar trips (issue #46);
 - ``bike_lanes``: the approach's bike facility type (issue #47);
-- ``businesses``: businesses within 500 m (issue #43).
+- ``businesses``: businesses within 500 m (issue #43);
+- ``floor_space``: building floor space within 500 m (issue #44).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
 open on D, the signal spacing from signals activated before D, and the turn
 restrictions and turn graph from restrictions known before D, the bike
-facility from bikeways installed (and last changed) before D's year, and the
+facility from bikeways installed (and last changed) before D's year, the
 business count from the latest OpenStreetMap January 1 snapshot on or before
-D (blank before the first, in 2014). The
+D (blank before the first, in 2014), and the floor space from the latest 3D
+Massing snapshot of D's year or before (blank before 2016). The
 through-route, one-way and ramp features come from today's Centreline, and the
 lane features from today's OpenStreetMap.
 """
@@ -74,6 +76,11 @@ from traffic_sim.examples.calendar import (
     nth_monday,
     ontario_holidays,
     school_cte,
+)
+from traffic_sim.examples.floor_space import (
+    MASSING,
+    floor_space_ctes,
+    floor_space_tables,
 )
 from traffic_sim.examples.history import (
     has_history,
@@ -214,6 +221,12 @@ def examples(
         if first_seen.is_file()
         else ""
     )
+    massing = data_dir / MASSING
+    massing_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet({sql_string(massing)}))"
+        if massing.is_file()
+        else ""
+    )
     # Optional like the snapshots: absent until the Cycling Network is fetched,
     # and then bike_facility is null.
     cycling_network = data_dir / CYCLING_NETWORK
@@ -271,6 +284,7 @@ def examples(
         # The area trend never reads validation intersections (issue #33).
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         area_trend_tables(con, ends, counted, trend_allowed)
+        floor_space_tables(con, data_dir)
         business_tables(con, data_dir)
         dropped = []
         failed: list[str] = []
@@ -299,6 +313,7 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["osm_restrictions"]}),
                 (SELECT flatten(list(provenance)) FROM {t["ttc_timetables"]})
                 {history_sources}
+                {massing_sources}
                 {bike_sources}
                 {business_sources}
             )) AS provenance
@@ -325,6 +340,7 @@ def examples(
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
+                {floor_space_ctes(t["intersections"])},
                 {bike_lanes_cte()},
                 {businesses_cte(t["intersections"])},
                 extra AS ({sources_sql})
@@ -401,6 +417,8 @@ def examples(
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
                     ttc.ttc_surface_trips, ttc.ttc_timetable_date,
+                    fs.floor_space_500m_m2,
+                    fs.snapshot_year AS floor_space_snapshot_year,
                     {bike_facility_sql(bool(bike_sources))} AS bike_facility,
                     bz.businesses_500m, bz.businesses_snapshot_date,
                     h.layout_history_known,
@@ -482,6 +500,9 @@ def examples(
                     ON tg.centreline_intersection_id = h.centreline_intersection_id
                     AND tg.approach = h.approach AND tg.movement = h.movement
                     AND h.count_date > tg.after AND h.count_date <= tg.until
+                LEFT JOIN floor_space AS fs
+                    ON fs.centreline_intersection_id = h.centreline_intersection_id
+                    AND fs.count_date = h.count_date
                 LEFT JOIN bike_lanes AS bl
                     ON bl.centreline_intersection_id = h.centreline_intersection_id
                     AND bl.count_date = h.count_date AND bl.approach = h.approach

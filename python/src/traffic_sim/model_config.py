@@ -39,6 +39,7 @@ NOT_FEATURES = {
     "recent_area_trend_source_date",
     "recent_area_trend_neighbour_ids",
     "ttc_timetable_date",  # issue #46
+    "floor_space_snapshot_year",  # issue #44
     "businesses_snapshot_date",
     # Which source filled the lane features (issue #31).
     "lanes_source",
