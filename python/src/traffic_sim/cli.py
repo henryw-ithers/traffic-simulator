@@ -115,7 +115,9 @@ def main(argv: list[str] | None = None) -> int:
     train_parser.add_argument(
         "--confirm",
         action="store_true",
-        help="with --q50-only: also score the Confirmation Set, once (issue #36)",
+        help="also score the Confirmation Set, once: with --q50-only the q50 "
+        "model (issue #36); without it, selection's three models and their "
+        "calibrated band, with no refit and no test set (issue #50)",
     )
 
     evaluate_parser = commands.add_parser(
