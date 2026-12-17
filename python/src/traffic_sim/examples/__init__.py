@@ -21,19 +21,21 @@ its relations on the connection and gives its CTEs:
 - ``access_spacing``: expressway access and signal spacing (issue #34);
 - ``bike_lanes``: the approach's bike facility type (issue #47);
 - ``businesses``: businesses within 500 m (issue #43);
-- ``floor_space``: building floor space within 500 m (issue #44).
+- ``floor_space``: building floor space within 500 m (issue #44);
+- ``trip_generators``: trip-generator impact nearby (issue #42).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
-open on D, the signal spacing from signals activated before D, and the turn
-restrictions and turn graph from restrictions known before D, the bike
-facility from bikeways installed (and last changed) before D's year, the
-business count from the latest OpenStreetMap January 1 snapshot on or before
-D (blank before the first, in 2014), and the floor space from the latest 3D
-Massing snapshot of D's year or before (blank before 2016). The
-through-route, one-way and ramp features come from today's Centreline, and the
-lane features from today's OpenStreetMap.
+open on D, the trip-generator features from places open on D, the signal
+spacing from signals activated before D, and the turn restrictions and turn
+graph from restrictions known before D, the bike facility from bikeways
+installed (and last changed) before D's year, the business count from the
+latest OpenStreetMap January 1 snapshot on or before D (blank before the
+first, in 2014), and the floor space from the latest 3D Massing snapshot of
+D's year or before (blank before 2016). The through-route, one-way and ramp
+features come from today's Centreline, and the lane features from today's
+OpenStreetMap.
 """
 
 from __future__ import annotations
@@ -106,6 +108,11 @@ from traffic_sim.examples.street_neighbours import (
 )
 from traffic_sim.examples.through_routes import through_route_tables
 from traffic_sim.examples.transit import transit_cte
+from traffic_sim.examples.trip_generators import (
+    TRIP_GENERATORS_FILE,
+    trip_generator_cte,
+    trip_generator_tables,
+)
 from traffic_sim.examples.turn_graph import turn_graph_tables
 from traffic_sim.examples.turn_restrictions import (
     TURN_RESTRICTION_CTES,
@@ -136,6 +143,7 @@ __all__ = [
     "SCHOOL_CLOSURES_FILE",
     "SIGNALIZED",
     "TABLES",
+    "TRIP_GENERATORS_FILE",
     "easter",
     "examples",
     "monday_holidays",
@@ -180,6 +188,7 @@ def examples(
     continuations: Path | None = None,
     layout_history: Path | None = None,
     school_calendar: Path | None = None,
+    trip_generators: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
 
@@ -195,7 +204,8 @@ def examples(
     drawn from the examples) the neighbour and last-volume columns are null.
     ``is_school_day`` is null on dates outside every school year in
     ``school_calendar``. ``layout_history`` (default: the build's) dates turn
-    restrictions. Raises BuildError if a table is missing.
+    restrictions. ``trip_generators`` (default: the committed list) is the
+    trip-generator list. Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -253,6 +263,7 @@ def examples(
         ).fetchall()
         calendar_tables(con, range(first or 1, (last or 0) + 1))
         one_way_tables(con, ends)
+        trip_generator_tables(con, trip_generators or TRIP_GENERATORS_FILE)
         counted = {
             row[0]
             for row in con.execute(
@@ -330,6 +341,7 @@ def examples(
                 {last_volume_cte(t["hourly"], history)},
                 {area_trend_ctes(t["hourly"], history)},
                 {transit_cte(t["intersections"], t["stations"])},
+                {trip_generator_cte(t["intersections"])},
                 {TURN_RESTRICTION_CTES},
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
@@ -359,6 +371,9 @@ def examples(
                     n.volume AS street_neighbour_volume,
                     n.distance_km AS street_neighbour_km,
                     tr.rapid_transit_km,
+                    gen.trip_generator_impact_500m,
+                    gen.trip_generator_impact_2km,
+                    gen.major_trip_generator_km,
                     l.last_volume, l.years_since_last_volume,
                     g.area_trend, l.last_volume * g.area_trend
                         AS growth_adjusted_last_volume,
@@ -445,6 +460,10 @@ def examples(
                 LEFT JOIN transit AS tr
                     ON tr.centreline_intersection_id = h.centreline_intersection_id
                     AND tr.count_date = h.count_date
+                LEFT JOIN trip_generators AS gen
+                    ON gen.centreline_intersection_id
+                        = h.centreline_intersection_id
+                    AND gen.count_date = h.count_date
                 LEFT JOIN school AS sc ON sc.count_date = h.count_date
                 LEFT JOIN trend AS g
                     ON g.centreline_intersection_id = h.centreline_intersection_id
