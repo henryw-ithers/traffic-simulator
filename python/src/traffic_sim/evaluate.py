@@ -26,9 +26,9 @@ Metrics table: ``model``, ``test_set``, ``slice``, ``slice_value``, ``n``,
 of rows with q10 <= volume <= q90). Slice ``all`` (value ``all``) is the whole
 test set. Slice ``headline`` (D6 on #13) is signalized intersections at
 peak hours: its ``true`` value is the headline number. Slice
-``calibration_group`` is ``counted before`` or ``never counted``. The test sets are Study
-Area only, so it needs no Study Area flag. GEH = sqrt(2(m - c)^2 / (m + c))
-on hourly flows, taken as 0 when m + c = 0.
+``calibration_group`` is ``counted before`` or ``never counted``. The test
+sets are Study Area only, so it needs no Study Area flag. GEH =
+sqrt(2(m - c)^2 / (m + c)) on hourly flows, taken as 0 when m + c = 0.
 """
 
 from __future__ import annotations

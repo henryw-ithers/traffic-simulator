@@ -928,8 +928,7 @@ def test_two_widenings_come_from_each_group_s_validation_rows(run_dir: Path) -> 
     raw["counted_before"] = preds.counted_before
     valid = raw[raw.test_set == "validation"]
     expected = {
-        counted: widening(valid[valid.counted_before == counted])
-        for counted in GROUPS
+        counted: widening(valid[valid.counted_before == counted]) for counted in GROUPS
     }
     params = mlflow.get_run(run_id).data.params
     for counted, name in GROUPS.items():
