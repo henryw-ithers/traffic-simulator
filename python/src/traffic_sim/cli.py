@@ -88,6 +88,12 @@ def main(argv: list[str] | None = None) -> int:
     split_parser.add_argument(
         "--force", action="store_true", help="overwrite an existing split file"
     )
+    split_parser.add_argument(
+        "--replace-confirmation-set",
+        action="store_true",
+        help="with --confirmation-seed: return the existing Confirmation Set's "
+        "intersections to training and draw a new one",
+    )
 
     train_parser = commands.add_parser(
         "train",
@@ -155,7 +161,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "split" and args.confirmation_seed is not None:
             drawn = add_confirmation_set(
-                args.examples, args.out, seed=args.confirmation_seed
+                args.examples,
+                args.out,
+                seed=args.confirmation_seed,
+                replace=args.replace_confirmation_set,
             )
             print(f"Confirmation Set intersections: {len(drawn.confirmation.ids):,}")
             print(f"wrote {args.out}")
