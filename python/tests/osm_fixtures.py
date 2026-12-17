@@ -26,9 +26,9 @@ def fake_download(url: str, dest: Path) -> None:
 EXTRACT_DATE = "2026-12-08"
 EXTRACT_TIMESTAMP = "2026-12-07T21:21:02Z"
 
-# A node is (id, lon, lat); a way (id, node ids, tags); a relation
-# (id, [(member type, ref, role)], tags).
-Node = tuple[int, float, float]
+# A node is (id, lon, lat) or (id, lon, lat, tags); a way (id, node ids, tags);
+# a relation (id, [(member type, ref, role)], tags).
+Node = tuple[int, float, float] | tuple[int, float, float, dict[str, str]]
 Way = tuple[int, list[int], dict[str, str]]
 Relation = tuple[int, list[tuple[str, int, str]], dict[str, str]]
 
@@ -48,8 +48,12 @@ def write_extract(
     header.set("osmosis_replication_timestamp", EXTRACT_TIMESTAMP)
     writer = osmium.SimpleWriter(str(path), header=header, overwrite=True)
     try:
-        for node_id, lon, lat in nodes:
-            writer.add_node(osmium.osm.mutable.Node(id=node_id, location=(lon, lat)))
+        for node_id, lon, lat, *tags in nodes:
+            writer.add_node(
+                osmium.osm.mutable.Node(
+                    id=node_id, location=(lon, lat), tags=tags[0] if tags else {}
+                )
+            )
         for way_id, refs, tags in ways:
             writer.add_way(osmium.osm.mutable.Way(id=way_id, nodes=refs, tags=tags))
         for relation_id, members, tags in relations:

@@ -16,6 +16,8 @@ import duckdb
 from traffic_sim.raw import (
     CENTRELINE,
     CENTRELINE_CSV,
+    CYCLING_NETWORK,
+    CYCLING_NETWORK_CSV,
     INTERSECTIONS,
     INTERSECTIONS_CSV,
     SIGNAL_TIMING,
@@ -343,4 +345,61 @@ def stage_phase_events(
                 ORDER BY snapshot_date, px, phase, event_time_utc
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
+    return out
+
+
+CYCLING_NETWORK_COLUMNS = [
+    "SEGMENT_ID",
+    "INSTALLED",
+    "UPGRADED",
+    "STREET_NAME",
+    "INFRA_LOWORDER",
+    "INFRA_HIGHORDER",
+    "CONVERTED",
+    "geometry",
+]
+
+
+def published_blank_as_null(column: str) -> str:
+    """The Cycling Network writes blank text as a space or ``<Null>``
+    (HTML-escaped)."""
+    return (
+        f"CASE WHEN trim({column}) IN ('', '<Null>', '&lt;Null&gt;') THEN NULL "
+        f"ELSE trim({column}) END"
+    )
+
+
+def stage_cycling_network(
+    con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path
+) -> Path | None:
+    """The City's Cycling Network (issue #47), one row per bikeway segment:
+    today's bikeways, each with the year it was installed and, where given,
+    the year it was upgraded (``UPGRADED``) and the published ``CONVERTED``
+    value (the year it went from shared to dedicated space, or a bare flag).
+
+    Skipped, returning None, when the network isn't downloaded.
+    """
+    if not downloads(raw_dir, CYCLING_NETWORK, CYCLING_NETWORK_CSV):
+        print("no Cycling Network downloaded: skipping staged/cycling_network")
+        return None
+    raw = latest(raw_dir, CYCLING_NETWORK, CYCLING_NETWORK_CSV)
+    relation = read_csv_sql(raw.path)
+    require_columns(con, raw, relation, CYCLING_NETWORK_COLUMNS)
+    out = staged_dir / "cycling_network.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                CAST(SEGMENT_ID AS INTEGER) AS bikeway_id,
+                {published_blank_as_null("STREET_NAME")} AS street_name,
+                CAST({published_blank_as_null("INSTALLED")} AS INTEGER) AS installed,
+                CAST({published_blank_as_null("UPGRADED")} AS INTEGER) AS upgraded,
+                {published_blank_as_null("CONVERTED")} AS converted,
+                {published_blank_as_null("INFRA_HIGHORDER")} AS infra_highorder,
+                {published_blank_as_null("INFRA_LOWORDER")} AS infra_loworder,
+                ST_SetCRS(ST_GeomFromGeoJSON(geometry), 'OGC:CRS84') AS geometry,
+                {provenance_sql(raw)} AS provenance
+            FROM {relation}
+            ORDER BY bikeway_id
+        ) TO {sql_string(out)} (FORMAT parquet)
+        """)
     return out
