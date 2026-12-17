@@ -9,6 +9,7 @@ from collections.abc import Iterator
 import pytest
 
 import traffic_sim.examples
+import traffic_sim.fetch
 import traffic_sim.pipeline
 import traffic_sim.ttc_timetables
 
@@ -29,4 +30,6 @@ def empty_layout_history(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
         archive = tmp_path_factory.getbasetemp() / "empty_ttc_gtfs_archive.csv"
         archive.write_text("filename,url,archive,archived_on,source\n")
         patch.setattr(traffic_sim.ttc_timetables, "ARCHIVE_FILE", archive)
+        # Fetch pauses between climate requests; fakes need no politeness.
+        patch.setattr(traffic_sim.fetch, "PAUSE_SECONDS", 0)
         yield

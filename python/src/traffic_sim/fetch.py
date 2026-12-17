@@ -18,6 +18,12 @@ Statistics Canada's census files (issue #45) follow the skip-unless-forced
 rule too. Its servers have refused automated downloads, so a refused file is
 reported with its URL and the path to save it at by hand, and the rest of the
 fetch carries on.
+
+Environment and Climate Change Canada's climate data (#48) is one small CSV per
+station-month or station-year, fetched one at a time with a pause between
+requests. A file is skipped once downloaded after its period ended, unless
+``force`` is set; one downloaded while its period was still running is fetched
+again.
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ import hashlib
 import json
 import re
 import shutil
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +42,8 @@ from pathlib import Path
 
 from traffic_sim.raw import (
     CENSUSES,
+    CLIMATE_RECORDS,
+    CLIMATE_URL,
     FIRST_SNAPSHOT_YEAR,
     GEOFABRIK,
     GEOFABRIK_SNAPSHOT_URL,
@@ -46,8 +55,11 @@ from traffic_sim.raw import (
     SOURCES,
     STATCAN_CENSUS,
     TIMING_ZIP,
+    BuildError,
+    ClimatePeriod,
     Resource,
     Source,
+    climate_periods,
     download_folder,
     downloads,
     snapshot,
@@ -59,9 +71,14 @@ CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 HttpGet = Callable[[str], bytes]
 HttpDownload = Callable[[str, Path], None]
 
+PAUSE_SECONDS = 1.0
+"""The pause between climate requests, to download politely (tests set 0)."""
+
 
 def http_get(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=300) as response:
+    # The climate site answers Python's default User-Agent with a web page.
+    request = urllib.request.Request(url, headers={"User-Agent": "traffic-sim"})
+    with urllib.request.urlopen(request, timeout=300) as response:
         return response.read()
 
 
@@ -225,6 +242,37 @@ def fetch_census(
     return refused
 
 
+def climate_url(period: ClimatePeriod) -> str:
+    """The bulk CSV of one station-month (``timeframe`` 1, hourly) or
+    station-year (2, daily)."""
+    query = {
+        "format": "csv",
+        "stationID": period.record.station_id,
+        "Year": period.year,
+        "Month": period.month or 1,
+        "Day": 1,
+        "timeframe": 1 if period.month else 2,
+    }
+    return f"{CLIMATE_URL}?{urllib.parse.urlencode(query)}"
+
+
+def fetch_climate(raw_dir: Path, today: date, force: bool, get: HttpGet) -> None:
+    for record in CLIMATE_RECORDS:
+        for period in climate_periods(record, today):
+            found = downloads(raw_dir, record.source, period.resource)
+            if not force and any(f.download_date > period.last_day for f in found):
+                continue
+            url = climate_url(period)
+            print(f"fetching {url} ...")
+            dest = download_folder(raw_dir, record.source, today)
+            payload = get(url)
+            # The site can answer 200 with its HTML page instead of the CSV.
+            if not payload.removeprefix(b"\xef\xbb\xbf").startswith(b'"Longitude (x)"'):
+                raise BuildError(f"{url} returned {payload[:40]!r}, not a climate CSV")
+            write_whole(dest / period.resource.filename, payload)
+            time.sleep(PAUSE_SECONDS)
+
+
 def fetch(
     raw_dir: Path,
     force: bool = False,
@@ -243,3 +291,4 @@ def fetch(
     fetch_snapshots(raw_dir, today, download)
     fetch_archive(raw_dir, today, download)
     fetch_census(raw_dir, today, force, download)
+    fetch_climate(raw_dir, today, force, get)

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlparse
 from osm_fixtures import fake_download
 from timing_fixtures import TIMING_PACKAGE, TIMING_ZIP
 from traffic_sim.fetch import fetch
+from weather_fixtures import CLIMATE_CSV
 
 TODAY = date(2026, 12, 5)
 OLD_FEED = b"the feed as of 2026-09-04"
@@ -29,6 +30,8 @@ def fake_get(timing_payload: bytes):
             return json.dumps({"result": {"url": f"https://files/{rid}"}}).encode()
         if parsed.path == "/02c90a3a-d754-4023-a283-ed5687e87f1f":
             return timing_payload
+        if parsed.netloc == "climate.weather.gc.ca":
+            return CLIMATE_CSV
         return b"some other source"
 
     return get

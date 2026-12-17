@@ -33,6 +33,7 @@ from traffic_sim.staging import (
     stage_tmc,
 )
 from traffic_sim.ttc_timetables import build_ttc_marts
+from traffic_sim.weather import build_weather
 
 __all__ = ["LAYOUT_HISTORY_FILE", "STUDY_AREA_FILE", "build", "connect"]
 
@@ -97,3 +98,4 @@ def build(
         build_ttc_marts(con, raw_dir, marts_dir)
         stage_census_blocks(con, raw_dir, staged_dir, study_area)
         stage_cycling_network(con, raw_dir, staged_dir)
+        build_weather(con, raw_dir, staged_dir, marts_dir)

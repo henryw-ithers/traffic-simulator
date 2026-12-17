@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 
@@ -194,6 +194,84 @@ CENSUSES: tuple[Census, ...] = (
 )
 """Census day is the census's reference date; a count uses the latest census
 taken on or before its date."""
+
+
+# Environment and Climate Change Canada climate data (#48), through the climate
+# site's bulk CSV download: one file per station-month (hourly) or station-year
+# (daily). Outside Toronto Open Data, so not in SOURCES.
+CLIMATE_URL = "https://climate.weather.gc.ca/climate_data/bulk_data_e.html"
+CLIMATE_HOURLY = Source("eccc-climate-hourly", ())
+CLIMATE_DAILY = Source("eccc-climate-daily", ())
+
+PEARSON_UNTIL_2013 = 5097  # Toronto Lester B. Pearson Int'l A, climate ID 6158733
+PEARSON = 51459  # Toronto Intl A, climate ID 6158731, its successor
+TORONTO_CITY = 31688  # Toronto City (Philosopher's Walk), climate ID 6158355
+
+
+@dataclass(frozen=True)
+class ClimateRecord:
+    """A station's hourly or daily record, fetched from ``first`` to ``last``
+    (year and month; ``None``: to this month)."""
+
+    station_id: int
+    hourly: bool
+    first: tuple[int, int]
+    last: tuple[int, int] | None = None
+
+    @property
+    def source(self) -> Source:
+        return CLIMATE_HOURLY if self.hourly else CLIMATE_DAILY
+
+
+# From the first count year, 1984. Pearson's old record ends in mid-June 2013
+# and its successor starts that month (ECCC Station Inventory, 2026-12-07);
+# Toronto City's hourly precipitation starts in December 2013.
+CLIMATE_RECORDS = (
+    ClimateRecord(PEARSON_UNTIL_2013, True, (1984, 1), (2013, 7)),
+    ClimateRecord(PEARSON, True, (2013, 6)),
+    ClimateRecord(TORONTO_CITY, True, (2013, 12)),
+    ClimateRecord(PEARSON_UNTIL_2013, False, (1984, 1), (2013, 12)),
+    ClimateRecord(PEARSON, False, (2013, 1)),
+)
+
+
+@dataclass(frozen=True)
+class ClimatePeriod:
+    """One station-month (hourly) or station-year (daily) file."""
+
+    record: ClimateRecord
+    year: int
+    month: int | None  # None: a daily file, the whole year
+
+    @property
+    def resource(self) -> Resource:
+        station = self.record.station_id
+        if self.month is None:
+            return Resource(f"daily_{station}_{self.year}.csv", "")
+        return Resource(f"hourly_{station}_{self.year}_{self.month:02}.csv", "")
+
+    @property
+    def last_day(self) -> date:
+        """The period's last day: a download made after it is complete."""
+        if self.month is None or self.month == 12:
+            return date(self.year, 12, 31)
+        return date(self.year, self.month + 1, 1) - timedelta(days=1)
+
+
+def climate_periods(record: ClimateRecord, today: date) -> list[ClimatePeriod]:
+    """The record's files, from its first period to its last, or to today's."""
+    last = record.last or (today.year, today.month)
+    if not record.hourly:
+        return [
+            ClimatePeriod(record, year, None)
+            for year in range(record.first[0], last[0] + 1)
+        ]
+    return [
+        ClimatePeriod(record, year, month)
+        for year in range(record.first[0], last[0] + 1)
+        for month in range(1, 13)
+        if record.first <= (year, month) <= last
+    ]
 
 
 @dataclass(frozen=True)
