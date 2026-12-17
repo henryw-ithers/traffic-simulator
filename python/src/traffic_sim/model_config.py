@@ -38,6 +38,7 @@ NOT_FEATURES = {
     "area_trend_neighbour_ids",
     "recent_area_trend_source_date",
     "recent_area_trend_neighbour_ids",
+    "floor_space_snapshot_year",  # issue #44
     # Which source filled the lane features (issue #31).
     "lanes_source",
     "parking_source",

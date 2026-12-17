@@ -18,13 +18,15 @@ its relations on the connection and gives its CTEs:
 - ``one_way``: one-way approach and exit legs (issue #29);
 - ``turn_restrictions``: turn bans and right on red (issue #30);
 - ``turn_graph``: the turn graph's movement features (issue #32);
-- ``access_spacing``: expressway access and signal spacing (issue #34).
+- ``access_spacing``: expressway access and signal spacing (issue #34);
+- ``floor_space``: building floor space within 500 m (issue #44).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
 open on D, the signal spacing from signals activated before D, and the turn
-restrictions and turn graph from restrictions known before D. The
+restrictions and turn graph from restrictions known before D, and the floor
+space from the latest 3D Massing snapshot of D's year or before. The
 through-route, one-way and ramp features come from today's Centreline, and the
 lane features from today's OpenStreetMap.
 """
@@ -56,6 +58,11 @@ from traffic_sim.examples.calendar import (
     nth_monday,
     ontario_holidays,
     school_cte,
+)
+from traffic_sim.examples.floor_space import (
+    MASSING,
+    floor_space_ctes,
+    floor_space_tables,
 )
 from traffic_sim.examples.history import (
     has_history,
@@ -192,6 +199,12 @@ def examples(
         if first_seen.is_file()
         else ""
     )
+    massing = data_dir / MASSING
+    massing_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet({sql_string(massing)}))"
+        if massing.is_file()
+        else ""
+    )
     with connect() as con:
         turn_restriction_tables(con, data_dir / "staged", events)
         ends = segment_ends(con, t["segments"])
@@ -232,6 +245,7 @@ def examples(
         # The area trend never reads validation intersections (issue #33).
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         area_trend_tables(con, ends, counted, trend_allowed)
+        floor_space_tables(con, data_dir)
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -251,6 +265,7 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["segment_ways"]}),
                 (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
                 {history_sources}
+                {massing_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -274,6 +289,7 @@ def examples(
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
+                {floor_space_ctes(t["intersections"])},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -347,6 +363,8 @@ def examples(
                     rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
+                    fs.floor_space_500m_m2,
+                    fs.snapshot_year AS floor_space_snapshot_year,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -419,6 +437,9 @@ def examples(
                     ON tg.centreline_intersection_id = h.centreline_intersection_id
                     AND tg.approach = h.approach AND tg.movement = h.movement
                     AND h.count_date > tg.after AND h.count_date <= tg.until
+                LEFT JOIN floor_space AS fs
+                    ON fs.centreline_intersection_id = h.centreline_intersection_id
+                    AND fs.count_date = h.count_date
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)

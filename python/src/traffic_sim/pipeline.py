@@ -20,6 +20,7 @@ from traffic_sim.marts import (
     build_signals_mart,
     build_turning_volumes_marts,
 )
+from traffic_sim.massing import stage_massing
 from traffic_sim.osm import stage_osm, stage_osm_history
 from traffic_sim.staging import (
     stage_centreline_intersections,
@@ -84,6 +85,7 @@ def build(
         stage_phase_events(con, raw_dir, staged_dir)
         stage_osm(con, raw_dir, staged_dir, study_area)
         stage_osm_history(con, raw_dir, staged_dir, study_area)
+        stage_massing(con, raw_dir, staged_dir)
         build_rapid_transit_stations_mart(
             con, raw_dir, marts_dir, Path(station_dates or STATION_DATES_FILE)
         )
