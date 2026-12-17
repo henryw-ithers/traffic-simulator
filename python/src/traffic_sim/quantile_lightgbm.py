@@ -31,6 +31,17 @@ validation rows only (q10 and q90 set to q50), and never refits or predicts
 the test sets. With ``confirm`` (issue #36) it also predicts the Confirmation
 Set's rows with that q50 model, history blanked as at validation's unseen
 intersections; they still never reach a fit or early stopping.
+
+Band calibration (issue #50): with the Model Config's ``calibrate_band``,
+conformalized quantile regression widens the q10 to q90 band, in square
+roots, by one widening for rows whose intersection the model saw counted
+before and one for rows it sees as never counted (``counted_before``). Each
+is set on its group's validation rows from the selection models
+(``conformal_widenings``), and applied unchanged to the refit's test sets
+(``widen``); the saved model keeps them for ``predict``. ``confirm`` without
+``q50_only`` is the confirm step for the calibrated band: selection's three
+models predict validation and the Confirmation Set, and no test set is
+opened. No Confirmation Set or test label reaches a widening.
 """
 
 from __future__ import annotations
@@ -43,6 +54,7 @@ import duckdb
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel, ConfigDict
 
 from traffic_sim.evaluate import QUANTILE_COLUMNS
 from traffic_sim.importance import mae_importance
@@ -90,6 +102,96 @@ def blank_history(
         )
         x.loc[fit_rows & frame.intersection.isin(drawn_ids), history] = np.nan
     return x
+
+
+def counted_before(frame: pd.DataFrame, unseen_ids: set) -> np.ndarray:
+    """Each row's calibration group (issue #50): true where the model sees an
+    earlier count at the intersection. ``frame`` has ``never_counted``,
+    ``intersection`` and ``earlier_count`` (the examples'
+    ``years_since_last_count`` is not blank); rows ``blank_history`` blanks
+    for ``unseen_ids`` look never counted. The history mask blanks fit rows
+    only, which are never banded, so it doesn't enter."""
+    unseen = frame.never_counted | frame.intersection.isin(unseen_ids)
+    return (~unseen & frame.earlier_count).to_numpy(dtype=bool)
+
+
+class Widenings(BaseModel):
+    """The band's two conformal widenings, in square roots of vehicles
+    (issue #50), one per calibration group. Negative narrows the band."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    counted_before: float
+    never_counted: float
+
+    def of(self, counted: np.ndarray) -> np.ndarray:
+        """Each row's widening, by its group in ``counted``."""
+        return np.where(counted, self.counted_before, self.never_counted)
+
+
+def roots(predicted: np.ndarray) -> np.ndarray:
+    """Square roots of predicted volumes, a negative one (target ``none``)
+    read as 0, the least a count can be."""
+    return np.sqrt(np.clip(predicted, 0, None))
+
+
+def conformal_widenings(
+    band: np.ndarray, volume: np.ndarray, counted: np.ndarray, coverage: float
+) -> Widenings:
+    """Conformalized quantile regression's widenings for ``band`` (rows of
+    q10, q50, q90 in vehicles, validation rows only) and their ``volume``,
+    one per group in ``counted``, each set to hold ``coverage`` of its rows.
+
+    In square roots, a row's score is how far its volume lies outside its band
+    (negative inside): max(sqrt(q10) - sqrt(c), sqrt(c) - sqrt(q90)). A
+    group's widening is the ceil((n + 1) * coverage)-th smallest of its n
+    scores, so the widened band holds at least ``coverage`` of them, and of a
+    new row from the same population (Romano, Patterson and Candès, 2019).
+    The row that sets a widening lies on its band's edge, where squaring back
+    can round it outside; the widening is then raised by the few units of
+    rounding it takes for the widened band, in vehicles, to hold all ``rank``
+    rows. Raises BuildError if a group has too few rows for that rank."""
+    root, low, high = np.sqrt(volume), roots(band[:, 0]), roots(band[:, 2])
+    score = np.maximum(low - root, root - high)
+    widenings = {}
+    for group, is_counted in (("counted_before", True), ("never_counted", False)):
+        rows = counted == is_counted
+        scores = np.sort(score[rows])
+        rank = int(np.ceil((len(scores) + 1) * coverage - 1e-9))
+        if rank > len(scores):
+            raise BuildError(
+                f"band calibration: {len(scores)} validation rows "
+                f"{group.replace('_', ' ')} are too few for {coverage:.0%}"
+            )
+        w = float(scores[rank - 1])
+        step = float(np.spacing(max(1.0, root[rows].max(), high[rows].max())))
+        while in_band(widened(band[rows], w), volume[rows]).sum() < rank:
+            w, step = w + step, 2 * step
+        widenings[group] = w
+    return Widenings(**widenings)
+
+
+def in_band(band: np.ndarray, volume: np.ndarray) -> np.ndarray:
+    """Whether each ``volume`` is within its row of ``band``, as evaluate
+    scores band coverage (q10 <= volume <= q90)."""
+    return (band[:, 0] <= volume) & (volume <= band[:, 2])
+
+
+def widen(band: np.ndarray, counted: np.ndarray, widenings: Widenings) -> np.ndarray:
+    """``band`` (rows of q10, q50, q90 in vehicles, sorted) with q10 and q90
+    moved out, in square roots, by each row's group's widening, never past 0
+    or past q50 (a negative widening narrows the band to q50 at most)."""
+    return widened(band, widenings.of(counted))
+
+
+def widened(band: np.ndarray, w: np.ndarray | float) -> np.ndarray:
+    """``band`` widened by ``w`` square roots (``widen``)."""
+    low = np.square(np.clip(roots(band[:, 0]) - w, 0, None))
+    high = np.square(np.clip(roots(band[:, 2]) + w, 0, None))
+    out = band.copy()
+    out[:, 0] = np.minimum(low, band[:, 1])
+    out[:, 2] = np.maximum(high, band[:, 1])
+    return out
 
 
 def volume_from(config: ModelConfig) -> Callable[[np.ndarray], np.ndarray]:
@@ -214,8 +316,11 @@ class LightGBMResult:
     curve: pd.DataFrame
     min_delta: float  # early stopping's, from ``pinball_min_delta``
     # per quantile, the refit model that predicted the test sets; empty with
-    # ``q50_only`` or without test rows (issue #37)
+    # ``q50_only``, ``confirm`` or without test rows (issue #37)
     refit_models: dict[str, lgb.Booster]
+    # the band's widenings, with the Model Config's ``calibrate_band`` and
+    # not ``q50_only`` (issue #50)
+    widenings: Widenings | None = None
 
 
 def quantile_lightgbm(
@@ -225,14 +330,22 @@ def quantile_lightgbm(
     q50_only: bool = False,
     confirm: bool = False,
 ) -> LightGBMResult:
-    """Write the predictions table to ``out``. Raises BuildError if an
-    input or feature is missing, or if ``confirm`` is set without ``q50_only``
-    or a Confirmation Set.
+    """Write the predictions table to ``out``, with each row's calibration
+    group in ``counted_before`` (``counted_before``).
+
+    With the Model Config's ``calibrate_band`` (issue #50, not with
+    ``q50_only``), the selection models' validation band sets the two
+    ``conformal_widenings``, which widen every band written: validation's,
+    the Confirmation Set's and, unchanged, the refit's test sets'.
+    ``confirm`` without ``q50_only`` fits selection's three models, predicts
+    validation and the Confirmation Set, and neither refits nor predicts a
+    test set. Raises BuildError if an input or feature is missing, or if
+    ``confirm`` is set without a Confirmation Set.
     """
     require_examples(examples)
     split = load_split(config.split)
-    if confirm and not (q50_only and split.confirmation):
-        raise BuildError("--confirm needs --q50-only and a Confirmation Set")
+    if confirm and not split.confirmation:
+        raise BuildError("--confirm needs a Confirmation Set")
     validation_ids = set(split.validation_ids)
     confirmation_ids = set(split.confirmation.ids) if confirm else set()
     left_out = [UNUSED] + ([] if confirm else [CONFIRMATION])
@@ -240,7 +353,8 @@ def quantile_lightgbm(
     refit_columns, needed = labelled_examples(con, examples, split, config)
     columns = ", ".join(needed)
     frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
-            centreline_intersection_id AS intersection, {columns}
+            centreline_intersection_id AS intersection,
+            years_since_last_count IS NOT NULL AS earlier_count, {columns}
         FROM labelled WHERE split_set NOT IN ({", ".join(map(sql_string, left_out))})
         ORDER BY row_id""").df()
 
@@ -248,7 +362,7 @@ def quantile_lightgbm(
     if (frame.count_date[fit_sets] >= pd.Timestamp(split.cut_off)).any():
         raise BuildError("a training or validation example is on or after the cut-off")
     train, valid = frame.split_set == TRAINING, frame.split_set == VALIDATION
-    test = ~fit_sets & (not q50_only)
+    test = ~fit_sets & (not q50_only) & (not confirm)
     confirmation = frame.split_set == CONFIRMATION
 
     # selection: validation (and the Confirmation Set) look unseen
@@ -316,6 +430,8 @@ def quantile_lightgbm(
         # best_iteration_ is 0 if early stopping never triggered a best
         best[name] = selected.best_iteration_ or rounds
         predicted[valid, i] = to_volume(selected.predict(x[valid]))
+        if confirmation.any():
+            predicted[confirmation, i] = to_volume(selected.predict(x[confirmation]))
         if test.any():
             refit = fit(x_refit, fit_sets, alpha, best[name])
             predicted[test, i] = to_volume(refit.predict(x_refit[test]))
@@ -329,16 +445,30 @@ def quantile_lightgbm(
                     "validation_pinball_loss": losses,
                 }
             )
-            if confirmation.any():
-                predicted[confirmation, i] = to_volume(
-                    selected.predict(x[confirmation])
-                )
     if q50_only:
         predicted[:, [0, 2]] = predicted[:, [1]]
     predicted.sort(axis=1)
 
+    # the calibration group as each model saw the row: the refit's test rows
+    # unblanked, the selection models' rows with validation (and the
+    # Confirmation Set) unseen
+    counted = np.where(
+        test, counted_before(frame, set()), counted_before(frame, unseen)
+    )
+    widenings = None
+    if config.calibrate_band and not q50_only:
+        in_valid = valid.to_numpy()
+        widenings = conformal_widenings(
+            predicted[in_valid],
+            y[in_valid],
+            counted[in_valid],
+            config.quantiles[-1] - config.quantiles[0],
+        )
+        predicted = widen(predicted, counted, widenings)
+
     preds = pd.DataFrame(predicted, columns=QUANTILE_COLUMNS)
     preds.insert(0, "row_id", frame.row_id.to_numpy())
+    preds["counted_before"] = counted
     preds = preds[
         (valid | test | confirmation).to_numpy()
     ]  # noqa: F841 (read by DuckDB)
@@ -360,4 +490,6 @@ def quantile_lightgbm(
         config.seed,
         to_volume=to_volume,
     )
-    return LightGBMResult(importance, best, trained, curve, min_delta, refit_models)
+    return LightGBMResult(
+        importance, best, trained, curve, min_delta, refit_models, widenings
+    )
