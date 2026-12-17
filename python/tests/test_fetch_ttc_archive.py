@@ -31,7 +31,9 @@ ARCHIVE = (
 def gtfs_zip() -> bytes:
     payload = io.BytesIO()
     with zipfile.ZipFile(payload, "w") as archive:
-        archive.writestr("stop_times.txt", "trip_id\n")
+        # A fixed time, so every call gives the same bytes.
+        stamp = zipfile.ZipInfo("stop_times.txt", date_time=(2012, 1, 4, 1, 45, 0))
+        archive.writestr(stamp, "trip_id\n")
     return payload.getvalue()
 
 
