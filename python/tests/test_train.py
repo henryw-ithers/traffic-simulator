@@ -874,3 +874,208 @@ def test_q50_only_saves_no_model_and_predict_refuses_a_folder_without_one(
     out = str(run_dir / "out.parquet")
     assert main([*args, str(run_dir / "examples.parquet"), "--out", out]) == 1
     assert "no saved model" in capsys.readouterr().err
+
+
+# --- Typed training settings and scaled stopping (issue #49) ---------------
+
+BASE_HYPERPARAMETERS = {"num_leaves": 7, "min_data_in_leaf": 5}
+TYPED = {"learning_rate": 0.05, "bagging_fraction": 0.5, "bagging_freq": 2,
+         "lambda_l1": 3.0}  # fmt: skip
+
+
+def saved_parameters(model_file: Path) -> dict[str, str]:
+    """The ``[name: value]`` parameters LightGBM wrote into a saved model."""
+    text = model_file.read_text("utf-8").split("parameters:")[1]
+    pairs = (line.strip("[]").split(": ", 1) for line in text.splitlines())
+    return {p[0]: p[1] for p in pairs if len(p) == 2}
+
+
+def test_the_typed_settings_reach_lightgbm_and_are_logged(run_dir: Path) -> None:
+    config = write_config(
+        run_dir / "typed.yaml", hyperparameters=BASE_HYPERPARAMETERS, **TYPED
+    )
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / "typed", run_dir / "mlflow"
+    )
+    for name in ("q10", "q50", "q90"):
+        saved = saved_parameters(run_dir / "typed" / "model" / f"{name}.txt")
+        assert float(saved["learning_rate"]) == 0.05
+        assert float(saved["bagging_fraction"]) == 0.5
+        assert int(saved["bagging_freq"]) == 2
+        assert float(saved["lambda_l1"]) == 3.0
+    params = mlflow.get_run(run_id).data.params
+    for key, value in TYPED.items():
+        assert params[f"hp_{key}"] == str(value)
+
+
+def test_each_typed_setting_changes_the_model(run_dir: Path) -> None:
+    plain, _ = run_rounds(
+        run_dir, "plain", hyperparameters=BASE_HYPERPARAMETERS, learning_rate=0.1
+    )
+    for setting in ({"bagging_fraction": 0.5, "bagging_freq": 1},
+                    {"lambda_l1": 50.0}, {"learning_rate": 0.3}):  # fmt: skip
+        changed, _ = run_rounds(
+            run_dir, next(iter(setting)), hyperparameters=BASE_HYPERPARAMETERS,
+            **({"learning_rate": 0.1} | setting),
+        )  # fmt: skip
+        assert not np.allclose(plain.q50, changed.q50), setting
+
+
+STOPPING = {"num_boost_round": 400, "early_stopping_rounds": 1,
+            "early_stopping_min_rounds": 20}  # fmt: skip
+
+
+def test_at_0_05_the_minimum_rounds_and_patience_double(run_dir: Path) -> None:
+    typed, params = run_rounds(
+        run_dir, "typed", hyperparameters=BASE_HYPERPARAMETERS, learning_rate=0.05,
+        **STOPPING,
+    )  # fmt: skip
+    assert (params["early_stopping_rounds_used"],
+            params["early_stopping_min_rounds_used"]) == ("2", "40")  # fmt: skip
+    # the same run with the learning rate in hyperparameters (unscaled) and the
+    # stopping settings doubled by hand
+    doubled, doubled_params = run_rounds(
+        run_dir, "doubled",
+        hyperparameters=BASE_HYPERPARAMETERS | {"learning_rate": 0.05},
+        num_boost_round=400, early_stopping_rounds=2, early_stopping_min_rounds=40,
+    )  # fmt: skip
+    pd.testing.assert_frame_equal(typed, doubled)
+    for key in ("best_iteration_q50", "rounds_trained_q50"):
+        assert params[key] == doubled_params[key]
+    # and doubling matters on this world: undoubled, the run stops sooner
+    _, undoubled = run_rounds(
+        run_dir, "undoubled",
+        hyperparameters=BASE_HYPERPARAMETERS | {"learning_rate": 0.05}, **STOPPING,
+    )  # fmt: skip
+    assert int(undoubled["rounds_trained_q50"]) < int(params["rounds_trained_q50"])
+    assert int(params["rounds_trained_q50"]) >= 40
+
+
+def full_run(run_dir: Path, name: str, **fields) -> tuple[pd.DataFrame, dict]:
+    config = write_config(run_dir / f"{name}.yaml", **fields)
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / name, run_dir / "mlflow"
+    )
+    return read(run_dir / name / "predictions.parquet"), (
+        mlflow.get_run(run_id).data.params
+    )
+
+
+def test_at_0_1_a_run_matches_part_2a_exactly(run_dir: Path) -> None:
+    # part 2a's final stopping: a minimum, patience, a minimum improvement and
+    # the square-root target, with the learning rate in hyperparameters
+    part_2a = STOPPING | {"early_stopping_min_improvement": 0.5,
+                          "target_transform": "sqrt"}  # fmt: skip
+    before, before_params = full_run(
+        run_dir, "part_2a",
+        hyperparameters=BASE_HYPERPARAMETERS | {"learning_rate": 0.1}, **part_2a,
+    )  # fmt: skip
+    typed, params = full_run(
+        run_dir, "typed", hyperparameters=BASE_HYPERPARAMETERS, learning_rate=0.1,
+        **part_2a,
+    )  # fmt: skip
+    pd.testing.assert_frame_equal(
+        before.drop(columns="model"), typed.drop(columns="model")
+    )
+    for q in ("q10", "q50", "q90"):
+        for key in (f"best_iteration_{q}", f"rounds_trained_{q}"):
+            assert params[key] == before_params[key]
+        # stopping ended these fits, so it had to match to get here
+        assert int(params[f"rounds_trained_{q}"]) < STOPPING["num_boost_round"]
+    assert (
+        params["early_stopping_min_delta"] == before_params["early_stopping_min_delta"]
+    )
+    for q in ("q10", "q50", "q90"):
+        assert saved_trees(run_dir / "typed", q) == saved_trees(run_dir / "part_2a", q)
+
+
+def saved_trees(run: Path, quantile: str) -> str:
+    """A saved refit model's trees: its text before the parameters."""
+    return (
+        (run / "model" / f"{quantile}.txt").read_text("utf-8").split("parameters:")[0]
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"learning_rate": 0}, "learning_rate"),
+        ({"learning_rate": 1.5}, "learning_rate"),
+        ({"bagging_fraction": 0}, "bagging_fraction"),
+        ({"bagging_fraction": 0.5}, "bagging_freq"),
+        ({"bagging_freq": 1}, "bagging_fraction"),
+        ({"bagging_fraction": 0.5, "bagging_freq": 0}, "bagging_freq"),
+        ({"lambda_l1": -1}, "lambda_l1"),
+        # set twice: typed and in hyperparameters, by name or alias
+        ({"learning_rate": 0.1}, "learning_rate"),  # write_config's 0.1
+        (
+            {"lambda_l1": 1, "hyperparameters": {"reg_alpha": 1}},
+            "reg_alpha",
+        ),
+        (
+            {"bagging_fraction": 0.5, "bagging_freq": 1,
+             "hyperparameters": {"subsample": 0.5}},
+            "subsample",
+        ),  # fmt: skip
+    ],
+)
+def test_a_bad_typed_setting_is_refused_naming_it(
+    tmp_path: Path, fields: dict, message: str
+) -> None:
+    config = write_config(tmp_path / "bad.yaml", **fields)
+    with pytest.raises(BuildError, match=message):
+        load_model_config(config)
+
+
+@pytest.mark.parametrize("field", ["learning_rate", "lambda_l1"])
+def test_the_typed_settings_are_lightgbm_only(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        ModelConfig(
+            name="b", model="historical_average", seed=0, split="s.yaml",
+            **{field: 0.1},
+        )  # fmt: skip
+
+
+def test_every_committed_config_still_validates() -> None:
+    configs = sorted(CONFIGS.rglob("*.yaml"))
+    assert len(configs) > 40
+    for path in configs:
+        config = load_model_config(path)
+        assert config.typed_parameters == {}  # all from before #49
+        assert config.stopping_scale == 1
+
+
+def test_part_2a_s_final_config_keeps_its_stopping_with_a_typed_rate() -> None:
+    config = load_model_config(CONFIGS / "ablation" / "lightgbm_part2a_kept_sqrt.yaml")
+    assert config.learning_rate is None  # as committed: in hyperparameters
+    assert config.hyperparameters["learning_rate"] == 0.1
+    hyperparameters = dict(config.hyperparameters)
+    typed = config.model_copy(
+        update={"learning_rate": hyperparameters.pop("learning_rate"),
+                "hyperparameters": hyperparameters}
+    )  # fmt: skip
+    for c in (config, typed):
+        assert (c.scaled_early_stopping_rounds,
+                c.scaled_early_stopping_min_rounds) == (500, 2000)  # fmt: skip
+
+
+def test_stopping_scales_by_0_1_over_the_learning_rate() -> None:
+    def config(**fields) -> ModelConfig:
+        return ModelConfig(
+            name="c", model="lightgbm", features=["hour"], seed=0, split="s.yaml",
+            early_stopping_rounds=500, early_stopping_min_rounds=2000,
+            early_stopping_min_improvement=0.05, **fields,
+        )  # fmt: skip
+
+    def stopping(c: ModelConfig) -> tuple:
+        return (c.scaled_early_stopping_rounds, c.scaled_early_stopping_min_rounds,
+                c.early_stopping_min_improvement)  # fmt: skip
+
+    # spec #40 user story 52: a 4,000-round minimum and a patience of 1,000
+    assert stopping(config(learning_rate=0.05)) == (1000, 4000, 0.05)
+    assert stopping(config(learning_rate=0.1)) == (500, 2000, 0.05)
+    assert stopping(config(learning_rate=0.08)) == (625, 2500, 0.05)
+    # unset, or in hyperparameters as before #49: unscaled
+    assert stopping(config()) == (500, 2000, 0.05)
+    legacy = config(hyperparameters={"learning_rate": 0.05})
+    assert stopping(legacy) == (500, 2000, 0.05)
