@@ -1,5 +1,5 @@
 """Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples``,
-``split``, ``train``, ``evaluate`` and ``predict``."""
+``split``, ``train``, ``search``, ``evaluate`` and ``predict``."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from traffic_sim.model_config import load_model_config
 from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
 from traffic_sim.saved_model import predict
+from traffic_sim.search import load_search_settings, search
 from traffic_sim.split import add_confirmation_set, split
 from traffic_sim.train import train
 
@@ -118,6 +119,22 @@ def main(argv: list[str] | None = None) -> int:
         help="with --q50-only: also score the Confirmation Set, once (issue #36)",
     )
 
+    search_parser = commands.add_parser(
+        "search",
+        help="search one quantile model's LightGBM settings with Optuna and write "
+        "the winner as a Model Config; rerun to resume",
+    )
+    search_parser.add_argument("settings", type=Path, help="a search settings file")
+    search_parser.add_argument(
+        "--examples", type=Path, default=DATA_DIR / "marts" / "examples.parquet"
+    )
+    search_parser.add_argument(
+        "--out-dir",
+        type=Path,
+        help="the study, curves and winner; default: data/searches/<its name>",
+    )
+    search_parser.add_argument("--mlflow-dir", type=Path, default=DATA_DIR / "mlflow")
+
     evaluate_parser = commands.add_parser(
         "evaluate",
         help="score a predictions table: MAE, GEH share, band coverage by slice",
@@ -188,6 +205,13 @@ def main(argv: list[str] | None = None) -> int:
                 args.confirm,
             )
             print(f"wrote {out_dir}; MLflow run {run_id}")
+            return 0
+        if args.command == "search":
+            out_dir = args.out_dir or (
+                DATA_DIR / "searches" / load_search_settings(args.settings).name
+            )
+            winner = search(args.settings, args.examples, out_dir, args.mlflow_dir)
+            print(f"wrote {winner}")
             return 0
         if args.command == "predict":
             rows = predict(args.model_dir, args.examples, args.out)
