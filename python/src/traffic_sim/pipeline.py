@@ -28,6 +28,7 @@ from traffic_sim.staging import (
     stage_signals,
     stage_tmc,
 )
+from traffic_sim.ttc_timetables import build_ttc_marts
 
 __all__ = ["LAYOUT_HISTORY_FILE", "STUDY_AREA_FILE", "build", "connect"]
 
@@ -87,3 +88,4 @@ def build(
         build_rapid_transit_stations_mart(
             con, raw_dir, marts_dir, Path(station_dates or STATION_DATES_FILE)
         )
+        build_ttc_marts(con, raw_dir, marts_dir)
