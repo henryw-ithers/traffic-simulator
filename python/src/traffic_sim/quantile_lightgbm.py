@@ -268,8 +268,9 @@ def quantile_lightgbm(
     )
     weight[pandemic.to_numpy(bool)] = config.pandemic_weight
 
-    params = dict(config.hyperparameters)
-    rounds, patience = config.num_boost_round, config.early_stopping_rounds
+    params = dict(config.hyperparameters) | config.typed_parameters
+    # stopping scaled to the learning rate (issue #49); unscaled at 0.1
+    rounds, patience = config.num_boost_round, config.scaled_early_stopping_rounds
     if "force_row_wise" not in params:
         params.setdefault("force_col_wise", True)  # deterministic needs one
     params |= {"objective": "quantile", "random_state": config.seed,
@@ -299,7 +300,7 @@ def quantile_lightgbm(
         if q50_only and name != "q50":
             continue
         stopping = early_stopping_from(
-            patience, config.early_stopping_min_rounds, min_delta
+            patience, config.scaled_early_stopping_min_rounds, min_delta
         )
         selected = fit(
             x,

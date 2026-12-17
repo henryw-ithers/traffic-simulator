@@ -70,7 +70,24 @@ SET_BY_CONFIG = {
 
 Any other LightGBM parameter passes through ``hyperparameters``, among them
 bagging, ``max_depth``, ``cat_smooth`` and ``min_data_per_group`` (issue #39),
-under the config's ``seed`` and ``deterministic``."""
+under the config's ``seed`` and ``deterministic``. The learning rate, bagging
+and the L1 penalty are also typed fields (``TYPED_PARAMETERS``, issue #49); a
+config sets each in one place or the other, not both."""
+
+
+STOPPING_LEARNING_RATE = 0.1
+"""The learning rate the round-based stopping settings are written for: part
+2a's. At it, ``stopping_scale`` is 1 and stopping is part 2a's (issue #49)."""
+
+TYPED_PARAMETERS = {
+    "learning_rate": {"learning_rate", "shrinkage_rate", "eta"},
+    "bagging_fraction": {"bagging_fraction", "sub_row", "subsample", "bagging"},
+    "bagging_freq": {"bagging_freq", "subsample_freq"},
+    "lambda_l1": {"lambda_l1", "reg_alpha", "l1_regularization"},
+}
+"""The Model Config's typed LightGBM settings (issue #49), each with the
+LightGBM names and aliases ``hyperparameters`` can't also set when it is set.
+Configs from before #49 set them, if at all, in ``hyperparameters``."""
 
 
 class ModelConfig(BaseModel):
@@ -114,6 +131,49 @@ class ModelConfig(BaseModel):
     # whose HISTORY_COLUMNS are blanked so the model learns the never-counted
     # case it meets at validation and location test intersections
     history_mask_share: float = Field(default=0.0, ge=0, lt=1)
+    # lightgbm only (issue #49): LightGBM's learning rate. When set here, the
+    # round-based stopping settings are scaled by STOPPING_LEARNING_RATE / it
+    # (``stopping_scale``). Unset, LightGBM's default (0.1) or a
+    # ``hyperparameters`` ``learning_rate`` applies, unscaled, as before #49.
+    learning_rate: float | None = Field(default=None, gt=0, le=1)
+    # lightgbm only (issue #49): the share of training rows each tree is grown
+    # on, drawn afresh every ``bagging_freq`` trees from ``seed``; set both or
+    # neither
+    bagging_fraction: float | None = Field(default=None, gt=0, le=1)
+    bagging_freq: int | None = Field(default=None, ge=1)
+    # lightgbm only (issue #49): the L1 penalty on leaf values
+    lambda_l1: float | None = Field(default=None, ge=0)
+
+    @property
+    def typed_parameters(self) -> dict[str, int | float]:
+        """The typed LightGBM settings this config sets (issue #49)."""
+        return {
+            name: value
+            for name in TYPED_PARAMETERS
+            if (value := getattr(self, name)) is not None
+        }
+
+    @property
+    def stopping_scale(self) -> float:
+        """What the round-based stopping settings are multiplied by:
+        STOPPING_LEARNING_RATE / ``learning_rate``, or 1 if ``learning_rate``
+        isn't set (issue #49). A slower learning rate needs more rounds to
+        improve as much, so it gets a longer minimum and patience."""
+        if self.learning_rate is None:
+            return 1.0
+        return STOPPING_LEARNING_RATE / self.learning_rate
+
+    @property
+    def scaled_early_stopping_rounds(self) -> int:
+        """The patience training uses: ``early_stopping_rounds`` times
+        ``stopping_scale``, rounded, at least 1."""
+        return max(1, round(self.early_stopping_rounds * self.stopping_scale))
+
+    @property
+    def scaled_early_stopping_min_rounds(self) -> int:
+        """The minimum rounds training uses: ``early_stopping_min_rounds``
+        times ``stopping_scale``, rounded."""
+        return round(self.early_stopping_min_rounds * self.stopping_scale)
 
     @property
     def sqrt_target(self) -> bool:
@@ -136,6 +196,7 @@ class ModelConfig(BaseModel):
                 or self.pandemic_weight != 1
                 or self.history_mask_share
                 or self.target_transform != "none"
+                or self.typed_parameters
                 or {
                     "num_boost_round",
                     "early_stopping_rounds",
@@ -148,8 +209,8 @@ class ModelConfig(BaseModel):
                     "historical_average takes no features, hyperparameters, "
                     "num_boost_round, early_stopping_rounds, "
                     "early_stopping_min_rounds, early_stopping_min_improvement, "
-                    "pandemic_weight, history_mask_share or target_transform "
-                    "(its grouping keys are fixed)"
+                    "pandemic_weight, history_mask_share, target_transform or "
+                    f"{', '.join(TYPED_PARAMETERS)} (its grouping keys are fixed)"
                 )
         else:
             if not self.features:
@@ -158,6 +219,16 @@ class ModelConfig(BaseModel):
                 raise ValueError(
                     f"hyperparameters can't set {', '.join(reserved)}; "
                     "train sets them from the config"
+                )
+            for name in self.typed_parameters:
+                if twice := sorted(TYPED_PARAMETERS[name] & set(self.hyperparameters)):
+                    raise ValueError(
+                        f"{name} is set, so hyperparameters can't also set "
+                        f"{', '.join(twice)}"
+                    )
+            if (self.bagging_fraction is None) != (self.bagging_freq is None):
+                raise ValueError(
+                    "set both bagging_fraction and bagging_freq, or neither"
                 )
             if self.exclude_pandemic_period:
                 raise ValueError(
