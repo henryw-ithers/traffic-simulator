@@ -58,32 +58,35 @@ def floor_space_tables(con: duckdb.DuckDBPyConnection, data_dir: Path) -> None:
 
 
 def floor_space_ctes(intersections: str) -> str:
-    """The ``floor_space_snapshot`` and ``floor_space`` CTEs over ``usable`` and
-    the ``intersections`` relation: one row per intersection and count date
-    with a snapshot on or before it."""
+    """The ``floor_space_snapshot``, ``floor_space_totals`` and ``floor_space``
+    CTEs over ``usable`` and the ``intersections`` relation: one row per
+    intersection and count date with a snapshot on or before it."""
     return f"""-- Issue #44. The latest snapshot on or before each count's year.
                 floor_space_snapshot AS (
                     SELECT k.centreline_intersection_id, k.count_date,
-                        max(m.snapshot_year) AS snapshot_year,
-                        ST_X({projected("any_value(i.location)")}) AS x,
-                        ST_Y({projected("any_value(i.location)")}) AS y
+                        max(m.snapshot_year) AS snapshot_year
                     FROM (SELECT DISTINCT centreline_intersection_id, count_date
                         FROM usable) AS k
-                    JOIN {intersections} AS i
-                        ON i.centreline_intersection_id = k.centreline_intersection_id
                     JOIN (SELECT DISTINCT snapshot_year FROM massing_centres) AS m
                         ON m.snapshot_year <= year(k.count_date)
                     GROUP BY ALL
                 ),
                 -- Buildings whose centre is within the radius, found through
-                -- the grid cells around the intersection's.
-                floor_space AS (
-                    SELECT s.centreline_intersection_id, s.count_date,
-                        s.snapshot_year,
+                -- the grid cells around the intersection's; once per
+                -- intersection and snapshot.
+                floor_space_totals AS (
+                    SELECT s.centreline_intersection_id, s.snapshot_year,
                         coalesce(sum(b.floor_space_m2) FILTER (
                             WHERE (b.x - s.x) ^ 2 + (b.y - s.y) ^ 2
                                 <= {RADIUS_M} ^ 2), 0) AS floor_space_500m_m2
-                    FROM floor_space_snapshot AS s
+                    FROM (
+                        SELECT DISTINCT f.centreline_intersection_id, f.snapshot_year,
+                            ST_X({projected("i.location")}) AS x,
+                            ST_Y({projected("i.location")}) AS y
+                        FROM floor_space_snapshot AS f
+                        JOIN {intersections} AS i ON i.centreline_intersection_id
+                            = f.centreline_intersection_id
+                    ) AS s
                     CROSS JOIN (SELECT unnest([-1, 0, 1]) AS dx) AS gx
                     CROSS JOIN (SELECT unnest([-1, 0, 1]) AS dy) AS gy
                     LEFT JOIN massing_centres AS b
@@ -91,4 +94,11 @@ def floor_space_ctes(intersections: str) -> str:
                         AND b.cell_x = CAST(floor(s.x / {RADIUS_M}) AS BIGINT) + gx.dx
                         AND b.cell_y = CAST(floor(s.y / {RADIUS_M}) AS BIGINT) + gy.dy
                     GROUP BY ALL
+                ),
+                floor_space AS (
+                    SELECT s.*, t.floor_space_500m_m2
+                    FROM floor_space_snapshot AS s
+                    JOIN floor_space_totals AS t
+                        ON t.centreline_intersection_id = s.centreline_intersection_id
+                        AND t.snapshot_year = s.snapshot_year
                 )"""
