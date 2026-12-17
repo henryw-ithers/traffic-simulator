@@ -34,7 +34,7 @@ from traffic_sim.raw import (
     download_folder,
     downloads,
 )
-from traffic_sim.staging import provenance_sql, read_csv_sql, sql_string
+from traffic_sim.staging import provenance_sql, sql_string
 
 # pipeline.REFERENCE_DIR; pipeline imports this module, so it is spelled out.
 ARCHIVE_FILE = Path(str(files("traffic_sim") / "reference" / "ttc_gtfs_archive.csv"))
@@ -128,6 +128,16 @@ weekdays). Holidays run Sunday service."""
 FILES = ("calendar.txt", "routes.txt", "trips.txt", "stop_times.txt", "stops.txt")
 
 
+def gtfs_csv_sql(path: Path) -> str:
+    """Read a GTFS file as text columns. The dialect is given, not sniffed: a
+    stray trailing comma on one row (TransitFeeds' 2020-06-23 ``routes.txt``)
+    defeats DuckDB's sniffer."""
+    return (
+        f"read_csv({sql_string(path)}, header = true, all_varchar = true, "
+        "delim = ',', quote = '\"', strict_mode = false, null_padding = true)"
+    )
+
+
 def feed_copies(raw_dir: Path) -> list[RawFile]:
     """Every TTC GTFS on disk: each download of today's City feed and each
     archived copy."""
@@ -208,7 +218,7 @@ def build_ttc_marts(
             [(start, end)] = con.execute(f"""
                 SELECT min(strptime(start_date, '%Y%m%d')),
                     max(strptime(end_date, '%Y%m%d'))
-                FROM {read_csv_sql(Path(tmp) / "calendar.txt")}
+                FROM {gtfs_csv_sql(Path(tmp) / "calendar.txt")}
                 """).fetchall()
         start, end = start.date(), end.date()
         if start not in timetables or archived_on(raw) >= timetables[start][0]:
@@ -259,10 +269,10 @@ def add_trips(
             if name in names:
                 (Path(tmp) / name).write_bytes(archive.read(name))
         gtfs = {
-            name.removesuffix(".txt"): read_csv_sql(Path(tmp) / name) for name in FILES
+            name.removesuffix(".txt"): gtfs_csv_sql(Path(tmp) / name) for name in FILES
         }
         if "calendar_dates.txt" in names:
-            exceptions = read_csv_sql(Path(tmp) / "calendar_dates.txt")
+            exceptions = gtfs_csv_sql(Path(tmp) / "calendar_dates.txt")
         else:
             exceptions = (
                 "(SELECT NULL AS service_id, NULL AS date, NULL AS exception_type "

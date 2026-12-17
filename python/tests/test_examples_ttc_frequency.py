@@ -10,10 +10,12 @@ Intersection 100 at (-79.37, 43.65), with stops A (about 48 m east), C (about
   the streetcars) at A 08:25. Saturday: 504 at A 08:05. Sunday: 504 at A 08:50
   and 08:55, and a Saturday night trip at A 32:15 (08:15 on Sunday morning).
 - T3, dated 2014-05-25: one weekday bus, at B (too far).
-- T2, dated 2020-10-11: one weekday streetcar at A 08:00.
+- T2, dated 2020-10-11: one weekday streetcar at A 08:00. One of its
+  ``routes.txt`` rows ends in a stray comma.
 """
 
 import json
+import zipfile
 from pathlib import Path
 
 import duckdb
@@ -84,6 +86,23 @@ def hour(c: dict, start: int) -> list[dict]:
     ]  # fmt: skip
 
 
+def trailing_comma(path: Path) -> None:
+    """Rewrite ``routes.txt`` with colours, one row ending in a stray comma, as
+    in TransitFeeds' 2020-06-23 copy (it defeats DuckDB's CSV sniffer)."""
+    with zipfile.ZipFile(path) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    header = files["routes.txt"].decode().split("\r\n")[0]
+    rows = [
+        f"{short},1,{short},{name},,{kind},,FF00FF,FFFFFF"
+        for short, name, kind in ROUTES
+    ]
+    rows[1] += ","
+    files["routes.txt"] = "\r\n".join([header, *rows, ""]).encode()
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, payload in files.items():
+            archive.writestr(name, payload)
+
+
 @pytest.fixture(scope="module")
 def rows(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[int, int], dict]:
     tmp = tmp_path_factory.mktemp("ttc")
@@ -127,6 +146,7 @@ def rows(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[int, int], dict
         calendar("20201011", "20201121"), ROUTES, STOPS,
         [("k6", "504", "WK", [("A", "08:00:00")])],
     )  # fmt: skip
+    trailing_comma(raw_dir / ARCHIVE / "transitfeeds_20201001.zip")
     history = tmp / "layout_history.yaml"
     history.write_text("[]\n")
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
