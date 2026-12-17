@@ -19,16 +19,25 @@ its relations on the connection and gives its CTEs:
 - ``turn_restrictions``: turn bans and right on red (issue #30);
 - ``turn_graph``: the turn graph's movement features (issue #32);
 - ``access_spacing``: expressway access and signal spacing (issue #34);
+- ``bike_lanes``: the approach's bike facility type (issue #47);
+- ``businesses``: businesses within 500 m (issue #43);
+- ``floor_space``: building floor space within 500 m (issue #44);
+- ``trip_generators``: trip-generator impact nearby (issue #42);
 - ``weather``: temperature, rain or snow falling, rain amount and snow on the
   ground, citywide for the count's hour (issue #48).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
 area trend come from counts before D, the rapid-transit distance from stations
-open on D, the signal spacing from signals activated before D, and the turn
-restrictions and turn graph from restrictions known before D. The
-through-route, one-way and ramp features come from today's Centreline, and the
-lane features from today's OpenStreetMap. The weather is the count's own hour.
+open on D, the trip-generator features from places open on D, the signal
+spacing from signals activated before D, and the turn restrictions and turn
+graph from restrictions known before D, the bike facility from bikeways
+installed (and last changed) before D's year, the business count from the
+latest OpenStreetMap January 1 snapshot on or before D (blank before the
+first, in 2014), and the floor space from the latest 3D Massing snapshot of
+D's year or before (blank before 2016). The through-route, one-way and ramp
+features come from today's Centreline, and the lane features from today's
+OpenStreetMap. The weather is the count's own hour.
 """
 
 from __future__ import annotations
@@ -45,6 +54,18 @@ from traffic_sim.examples.access_spacing import (
     signal_spacing_tables,
 )
 from traffic_sim.examples.area_trend import area_trend_ctes, area_trend_tables
+from traffic_sim.examples.bike_lanes import (
+    BIKE_FACILITY_TYPES_FILE,
+    CYCLING_NETWORK,
+    bike_facility_sql,
+    bike_lane_tables,
+    bike_lanes_cte,
+)
+from traffic_sim.examples.businesses import (
+    BUSINESSES,
+    business_tables,
+    businesses_cte,
+)
 from traffic_sim.examples.calendar import (
     PANDEMIC,
     PANDEMIC_END,
@@ -58,6 +79,11 @@ from traffic_sim.examples.calendar import (
     nth_monday,
     ontario_holidays,
     school_cte,
+)
+from traffic_sim.examples.floor_space import (
+    MASSING,
+    floor_space_ctes,
+    floor_space_tables,
 )
 from traffic_sim.examples.history import (
     has_history,
@@ -84,6 +110,11 @@ from traffic_sim.examples.street_neighbours import (
 )
 from traffic_sim.examples.through_routes import through_route_tables
 from traffic_sim.examples.transit import transit_cte
+from traffic_sim.examples.trip_generators import (
+    TRIP_GENERATORS_FILE,
+    trip_generator_cte,
+    trip_generator_tables,
+)
 from traffic_sim.examples.turn_graph import turn_graph_tables
 from traffic_sim.examples.turn_restrictions import (
     TURN_RESTRICTION_CTES,
@@ -99,6 +130,7 @@ from traffic_sim.split import load_split
 from traffic_sim.staging import sql_string
 
 __all__ = [
+    "BIKE_FACILITY_TYPES_FILE",
     "CONTINUATIONS_FILE",
     "EXIT_SIDE",
     "FILTERS",
@@ -114,6 +146,7 @@ __all__ = [
     "SCHOOL_CLOSURES_FILE",
     "SIGNALIZED",
     "TABLES",
+    "TRIP_GENERATORS_FILE",
     "easter",
     "examples",
     "monday_holidays",
@@ -158,6 +191,7 @@ def examples(
     continuations: Path | None = None,
     layout_history: Path | None = None,
     school_calendar: Path | None = None,
+    trip_generators: Path | None = None,
 ) -> dict[str, int]:
     """Write ``out_dir/examples.parquet`` and ``out_dir/examples_dropped.csv``.
 
@@ -173,7 +207,8 @@ def examples(
     drawn from the examples) the neighbour and last-volume columns are null.
     ``is_school_day`` is null on dates outside every school year in
     ``school_calendar``. ``layout_history`` (default: the build's) dates turn
-    restrictions. Raises BuildError if a table is missing.
+    restrictions. ``trip_generators`` (default: the committed list) is the
+    trip-generator list. Raises BuildError if a table is missing.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     missing = [path for path in TABLES.values() if not (data_dir / path).is_file()]
@@ -201,6 +236,23 @@ def examples(
         if first_seen.is_file()
         else ""
     )
+    massing = data_dir / MASSING
+    massing_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet({sql_string(massing)}))"
+        if massing.is_file()
+        else ""
+    )
+    # Optional like the snapshots: absent until the Cycling Network is fetched,
+    # and then bike_facility is null.
+    cycling_network = data_dir / CYCLING_NETWORK
+    if cycling_network.is_file():
+        bike_sources = (
+            f", (SELECT any_value(provenance) FROM read_parquet("
+            f"{sql_string(cycling_network)}))"
+        )
+    else:
+        print(f"no {CYCLING_NETWORK}: bike_facility is null")
+        bike_sources = ""
     with connect() as con:
         turn_restriction_tables(con, data_dir / "staged", events)
         ends = segment_ends(con, t["segments"])
@@ -208,12 +260,19 @@ def examples(
         known = load_continuations(continuations or CONTINUATIONS_FILE)
         through_route_tables(con, ends, known)
         lane_tables(con, t, RUSH_HOUR_FILE)
+        bike_lane_tables(
+            con,
+            t["segments"],
+            cycling_network if bike_sources else None,
+            BIKE_FACILITY_TYPES_FILE,
+        )
         ramp_tables(con, t["segments"], ends)
         [(first, last)] = con.execute(
             f"SELECT year(min(count_date)), year(max(count_date)) FROM {t['hourly']}"
         ).fetchall()
         calendar_tables(con, range(first or 1, (last or 0) + 1))
         one_way_tables(con, ends)
+        trip_generator_tables(con, trip_generators or TRIP_GENERATORS_FILE)
         counted = {
             row[0]
             for row in con.execute(
@@ -241,6 +300,8 @@ def examples(
         # The area trend never reads validation intersections (issue #33).
         trend_allowed = allowed - set(split.validation_ids) if split else set()
         area_trend_tables(con, ends, counted, trend_allowed)
+        floor_space_tables(con, data_dir)
+        business_tables(con, data_dir)
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -252,6 +313,13 @@ def examples(
             failed.append(f"({condition})")
         # The hourly rows carry their TMC file and the Intersection File; the
         # features add the Centreline segments and the signals.
+        businesses = data_dir / BUSINESSES
+        business_sources = (
+            f", (SELECT list_distinct(flatten(list(DISTINCT provenance))) "
+            f"FROM read_parquet({sql_string(businesses)}))"
+            if businesses.is_file()
+            else ""
+        )
         sources_sql = f"""
             SELECT list_distinct(list_concat(
                 (SELECT any_value(provenance) FROM {t["segments"]}),
@@ -260,6 +328,9 @@ def examples(
                 (SELECT any_value(provenance) FROM {t["segment_ways"]}),
                 (SELECT any_value(provenance) FROM {t["osm_restrictions"]})
                 {history_sources}
+                {massing_sources}
+                {bike_sources}
+                {business_sources}
                 {weather_sources}
             )) AS provenance
             """
@@ -280,10 +351,14 @@ def examples(
                 {last_volume_cte(t["hourly"], history)},
                 {area_trend_ctes(t["hourly"], history)},
                 {transit_cte(t["intersections"], t["stations"])},
+                {trip_generator_cte(t["intersections"])},
                 {TURN_RESTRICTION_CTES},
                 {defaults_cte()},
                 {next_signal_cte(t["signals"])},
                 {school_cte(school_calendar or SCHOOL_CALENDAR_FILE)},
+                {floor_space_ctes(t["intersections"])},
+                {bike_lanes_cte()},
+                {businesses_cte(t["intersections"])},
                 {weather_cte(
                     f"read_parquet({sql_string(weather)})"
                     if weather.is_file() else None
@@ -310,6 +385,9 @@ def examples(
                     n.volume AS street_neighbour_volume,
                     n.distance_km AS street_neighbour_km,
                     tr.rapid_transit_km,
+                    gen.trip_generator_impact_500m,
+                    gen.trip_generator_impact_2km,
+                    gen.major_trip_generator_km,
                     l.last_volume, l.years_since_last_volume,
                     g.area_trend, l.last_volume * g.area_trend
                         AS growth_adjusted_last_volume,
@@ -361,6 +439,10 @@ def examples(
                     rr.right_on_red_restriction_known_from,
                     tg.onward_route_km, tg.movement_betweenness,
                     tg.movement_betweenness_time, tg.turn_graph_known_from,
+                    fs.floor_space_500m_m2,
+                    fs.snapshot_year AS floor_space_snapshot_year,
+                    {bike_facility_sql(bool(bike_sources))} AS bike_facility,
+                    bz.businesses_500m, bz.businesses_snapshot_date,
                     w.temperature_c, w.rain_or_snow_falling, w.rain_mm,
                     w.snow_on_ground_cm,
                     h.layout_history_known,
@@ -394,6 +476,10 @@ def examples(
                 LEFT JOIN transit AS tr
                     ON tr.centreline_intersection_id = h.centreline_intersection_id
                     AND tr.count_date = h.count_date
+                LEFT JOIN trip_generators AS gen
+                    ON gen.centreline_intersection_id
+                        = h.centreline_intersection_id
+                    AND gen.count_date = h.count_date
                 LEFT JOIN school AS sc ON sc.count_date = h.count_date
                 LEFT JOIN trend AS g
                     ON g.centreline_intersection_id = h.centreline_intersection_id
@@ -430,11 +516,20 @@ def examples(
                     AND rr.count_date = h.count_date
                     AND rr.hour_start = h.hour_start
                     AND rr.approach = h.approach AND rr.movement = h.movement
+                LEFT JOIN businesses AS bz
+                    ON bz.centreline_intersection_id = h.centreline_intersection_id
+                    AND bz.count_date = h.count_date
                 -- The graph of the restrictions known before the count date.
                 LEFT JOIN turns AS tg
                     ON tg.centreline_intersection_id = h.centreline_intersection_id
                     AND tg.approach = h.approach AND tg.movement = h.movement
                     AND h.count_date > tg.after AND h.count_date <= tg.until
+                LEFT JOIN floor_space AS fs
+                    ON fs.centreline_intersection_id = h.centreline_intersection_id
+                    AND fs.count_date = h.count_date
+                LEFT JOIN bike_lanes AS bl
+                    ON bl.centreline_intersection_id = h.centreline_intersection_id
+                    AND bl.count_date = h.count_date AND bl.approach = h.approach
                 LEFT JOIN weather AS w ON w.hour_start = h.hour_start
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
