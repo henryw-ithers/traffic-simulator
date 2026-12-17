@@ -10,9 +10,13 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+
 from osm_fixtures import fake_download
 from osm_fixtures import fake_get as ckan_get
 from traffic_sim.fetch import fetch
+from traffic_sim.raw import BuildError
+from weather_fixtures import CLIMATE_CSV
 
 TODAY = date(2026, 12, 14)
 HOURLY = "eccc-climate-hourly"
@@ -33,7 +37,8 @@ class Recorder:
         assert parsed.path == "/climate_data/bulk_data_e.html"
         query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
         self.climate.append(query)
-        return parsed.query.encode()
+        # A CSV header line, then the query, so tests can see what was asked.
+        return CLIMATE_CSV + parsed.query.encode()
 
 
 def run_fetch(raw_dir: Path, today: date = TODAY, force: bool = False) -> Recorder:
@@ -65,11 +70,19 @@ def test_fetch_saves_each_station_month_and_station_year(tmp_path: Path) -> None
         + [f"daily_51459_{y}.csv" for y in range(2013, 2027)]
     )
     # Saved as downloaded, from the bulk CSV for that station and period.
-    saved = (tmp_path / HOURLY / "2026-12-14" / "hourly_51459_2018_01.csv").read_text()
+    saved = (
+        (tmp_path / HOURLY / "2026-12-14" / "hourly_51459_2018_01.csv")
+        .read_text(encoding="utf-8-sig")
+        .splitlines()[1]
+    )
     query = {k: v[0] for k, v in parse_qs(saved).items()}
     assert query == {"format": "csv", "stationID": "51459", "Year": "2018",
                      "Month": "1", "Day": "1", "timeframe": "1"}  # fmt: skip
-    saved = (tmp_path / DAILY / "2026-12-14" / "daily_5097_1990.csv").read_text()
+    saved = (
+        (tmp_path / DAILY / "2026-12-14" / "daily_5097_1990.csv")
+        .read_text(encoding="utf-8-sig")
+        .splitlines()[1]
+    )
     query = {k: v[0] for k, v in parse_qs(saved).items()}
     assert query["stationID"] == "5097" and query["Year"] == "1990"
     assert query["timeframe"] == "2"
@@ -101,6 +114,18 @@ def test_a_downloaded_period_is_skipped_unless_forced(tmp_path: Path) -> None:
     assert "hourly_5097_1984_01.csv" in hourly and "daily_5097_1984.csv" in daily
     assert len(get.climate) == len(hourly) + len(daily)
     assert len(hourly) == 355 + 164 + 158  # to January 2027
+
+
+def test_a_web_page_instead_of_a_csv_fails_and_saves_nothing(tmp_path: Path) -> None:
+    # The climate site answers some clients with its HTML page, status 200.
+    def get(url: str) -> bytes:
+        if urlparse(url).netloc == "climate.weather.gc.ca":
+            return b'<!DOCTYPE html>\r\n<html class="no-js" lang="en">'
+        return ckan_get(url)
+
+    with pytest.raises(BuildError, match="not a climate CSV"):
+        fetch(tmp_path, today=TODAY, get=get, download=fake_download)
+    assert not (tmp_path / HOURLY).exists()
 
 
 def test_licence_and_attribution_are_recorded() -> None:

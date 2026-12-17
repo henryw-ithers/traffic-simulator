@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlparse
 
 import osmium
 
+from weather_fixtures import CLIMATE_CSV
+
 
 def fake_get(url: str) -> bytes:
     """Toronto Open Data's CKAN API, with no package publishing extra files."""
@@ -16,6 +18,8 @@ def fake_get(url: str) -> bytes:
     if parsed.path.endswith("/resource_show"):
         rid = query["id"]
         return json.dumps({"result": {"url": f"https://files/{rid}"}}).encode()
+    if parsed.netloc == "climate.weather.gc.ca":
+        return CLIMATE_CSV
     return f"contents of {parsed.path}".encode()
 
 

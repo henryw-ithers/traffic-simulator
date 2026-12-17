@@ -46,6 +46,7 @@ from traffic_sim.raw import (
     SNAPSHOTS,
     SOURCES,
     TIMING_ZIP,
+    BuildError,
     ClimatePeriod,
     Resource,
     Source,
@@ -65,7 +66,9 @@ PAUSE_SECONDS = 1.0
 
 
 def http_get(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=300) as response:
+    # The climate site answers Python's default User-Agent with a web page.
+    request = urllib.request.Request(url, headers={"User-Agent": "traffic-sim"})
+    with urllib.request.urlopen(request, timeout=300) as response:
         return response.read()
 
 
@@ -210,7 +213,11 @@ def fetch_climate(raw_dir: Path, today: date, force: bool, get: HttpGet) -> None
             url = climate_url(period)
             print(f"fetching {url} ...")
             dest = download_folder(raw_dir, record.source, today)
-            write_whole(dest / period.resource.filename, get(url))
+            payload = get(url)
+            # The site can answer 200 with its HTML page instead of the CSV.
+            if not payload.removeprefix(b"\xef\xbb\xbf").startswith(b'"Longitude (x)"'):
+                raise BuildError(f"{url} returned {payload[:40]!r}, not a climate CSV")
+            write_whole(dest / period.resource.filename, payload)
             time.sleep(PAUSE_SECONDS)
 
 

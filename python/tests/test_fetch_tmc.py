@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 from osm_fixtures import fake_download
 from tmc_fixtures import TMC_PACKAGE
 from traffic_sim.fetch import fetch
+from weather_fixtures import CLIMATE_CSV
 
 # Names as Toronto Open Data lists them: file resources end in .csv/.xml/.json, the
 # datastore copies of the same tables have no extension.
@@ -36,6 +37,8 @@ def fake_get(url: str) -> bytes:
     if parsed.path.endswith("/resource_show"):
         rid = query["id"]
         return json.dumps({"result": {"url": f"https://files/{rid}"}}).encode()
+    if parsed.netloc == "climate.weather.gc.ca":
+        return CLIMATE_CSV
     return f"contents of {parsed.path}".encode()
 
 

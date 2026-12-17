@@ -5,6 +5,9 @@ from pathlib import Path
 
 DOWNLOAD_DATE = "2026-12-14"
 
+CLIMATE_CSV = b'\xef\xbb\xbf"Longitude (x)","Latitude (y)"\n'
+"""What fake HTTP functions answer the climate site with: a header line."""
+
 HOURLY_COLUMNS = [
     "Longitude (x)", "Latitude (y)", "Station Name", "Climate ID", "Date/Time (LST)",
     "Year", "Month", "Day", "Time (LST)", "Flag", "Temp (°C)", "Temp Flag",
