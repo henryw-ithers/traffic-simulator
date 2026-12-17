@@ -9,6 +9,7 @@ from collections.abc import Iterator
 import pytest
 
 import traffic_sim.examples
+import traffic_sim.fetch
 import traffic_sim.pipeline
 
 
@@ -24,4 +25,6 @@ def empty_layout_history(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
         patch.setattr(traffic_sim.pipeline, "STATION_DATES_FILE", station_dates)
         # The real continuations name real intersections the fixtures lack.
         patch.setattr(traffic_sim.examples, "CONTINUATIONS_FILE", path)
+        # Fetch pauses between climate requests; fakes need no politeness.
+        patch.setattr(traffic_sim.fetch, "PAUSE_SECONDS", 0)
         yield

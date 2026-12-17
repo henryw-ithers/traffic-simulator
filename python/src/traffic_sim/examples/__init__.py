@@ -24,7 +24,9 @@ its relations on the connection and gives its CTEs:
 - ``floor_space``: building floor space within 500 m (issue #44);
 - ``trip_generators``: trip-generator impact nearby (issue #42);
 - ``population``: people in the touching census blocks and their density
-  (issue #45).
+  (issue #45);
+- ``weather``: temperature, rain or snow falling, rain amount and snow on the
+  ground, citywide for the count's hour (issue #48).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
@@ -38,7 +40,7 @@ OpenStreetMap January 1 snapshot on or before D (blank before the first, in
 before (blank before 2016), and the population from the latest census taken on
 or before D (blank before May 2011). The through-route, one-way and ramp
 features come from today's Centreline, and the lane features from today's
-OpenStreetMap.
+OpenStreetMap. The weather is the count's own hour.
 """
 
 from __future__ import annotations
@@ -127,6 +129,7 @@ from traffic_sim.examples.turn_restrictions import (
     all_day_bans,
     turn_restriction_tables,
 )
+from traffic_sim.examples.weather import WEATHER, weather_cte
 from traffic_sim.layout_history import load_layout_history
 from traffic_sim.network_features import load_continuations, segment_ends
 from traffic_sim.pipeline import REFERENCE_DIR, connect
@@ -229,6 +232,12 @@ def examples(
     # Looked up at call time so tests can point the default at a fixture.
     events = load_layout_history(Path(layout_history or pipeline.LAYOUT_HISTORY_FILE))
     first_seen = data_dir / FIRST_SEEN
+    weather = data_dir / WEATHER
+    weather_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet({sql_string(weather)}))"
+        if weather.is_file()
+        else ""
+    )
     history_sources = (
         f", (SELECT any_value(provenance) FROM read_parquet("
         f"{sql_string(first_seen)}))"
@@ -339,6 +348,7 @@ def examples(
                 {massing_sources}
                 {bike_sources}
                 {business_sources}
+                {weather_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -367,6 +377,10 @@ def examples(
                 {floor_space_ctes(t["intersections"])},
                 {bike_lanes_cte()},
                 {businesses_cte(t["intersections"])},
+                {weather_cte(
+                    f"read_parquet({sql_string(weather)})"
+                    if weather.is_file() else None
+                )},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -449,6 +463,8 @@ def examples(
                     fs.snapshot_year AS floor_space_snapshot_year,
                     {bike_facility_sql(bool(bike_sources))} AS bike_facility,
                     bz.businesses_500m, bz.businesses_snapshot_date,
+                    w.temperature_c, w.rain_or_snow_falling, w.rain_mm,
+                    w.snow_on_ground_cm,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -537,6 +553,7 @@ def examples(
                 LEFT JOIN bike_lanes AS bl
                     ON bl.centreline_intersection_id = h.centreline_intersection_id
                     AND bl.count_date = h.count_date AND bl.approach = h.approach
+                LEFT JOIN weather AS w ON w.hour_start = h.hour_start
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)
