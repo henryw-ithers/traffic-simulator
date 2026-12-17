@@ -10,6 +10,7 @@ import pytest
 
 import traffic_sim.examples
 import traffic_sim.pipeline
+import traffic_sim.ttc_timetables
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -24,4 +25,8 @@ def empty_layout_history(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
         patch.setattr(traffic_sim.pipeline, "STATION_DATES_FILE", station_dates)
         # The real continuations name real intersections the fixtures lack.
         patch.setattr(traffic_sim.examples, "CONTINUATIONS_FILE", path)
+        # No archived TTC timetables: fetch tests don't download the real list.
+        archive = tmp_path_factory.getbasetemp() / "empty_ttc_gtfs_archive.csv"
+        archive.write_text("filename,url,archive,archived_on,source\n")
+        patch.setattr(traffic_sim.ttc_timetables, "ARCHIVE_FILE", archive)
         yield
