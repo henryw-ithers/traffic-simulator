@@ -1,7 +1,7 @@
 """Hand-made Statistics Canada census files (issue #45), laid out as fetch
 saves them: each census's Geographic Attribute File (a zipped CSV, or for 2011
-a zipped Excel workbook) and its dissemination block boundary file (a zipped
-shapefile in Statistics Canada Lambert, EPSG:3347).
+a zipped Excel workbook with no header row) and its dissemination block
+boundary file (a zipped shapefile in Statistics Canada Lambert, EPSG:3347).
 
 A block is ``(block id, population, land area in km², polygon)``, the polygon a
 list of ``(lon, lat)`` corners.
@@ -19,15 +19,17 @@ Block = tuple[str, int, float, list[tuple[float, float]]]
 
 CENSUS_DOWNLOAD = "2026-12-14"
 
-# Headers as published: English and French names joined by an underscore, with
-# columns the build doesn't read around the ones it does.
+# Headers as published (2016: English/French names after ", "; 2021: joined by
+# an underscore), with columns the build doesn't read around the ones it does.
 HEADERS = {
-    2011: ["PRuid", "CSDuid", "DAuid", "DBuid", "DBpop2011", "DBtdwell2011",
-           "DBarea"],
-    2016: ["PRUID_PRIDU", "CSDUID_SDRIDU", "DAUID_ADIDU", "DBUID_IDIDU",
-           "DBPOP2016_IDPOP2016", "DBTDWELL2016_IDTLOG2016",
-           "DBAREA2016_IDSUP2016"],
-    2021: ["PRUID_PRIDU", "CSDUID_SDRIDU", "DAUID_ADIDU", "DBUID_IDIDU",
+    # 2011's workbook has no header row: its record layout's order (92-151-G).
+    2011: ["DBuid", "DBpop2011", "DBtdwell2011", "DBurdwell2011", "DBarea",
+           "DB_ir2011", "DAuid", "PRuid"],
+    2016: ["DBuid/IDidu", " DBpop2016/IDpop2016", " DBtdwell2016/IDtlog2016",
+           " DBarea2016/IDsup2016", " DAuid/ADidu", " PRuid/PRidu",
+           " PRname/PRnom"],
+    2021: ["PRUID_PRIDU", "PRNAME_PRNOM", "CSDUID_SDRIDU", "DAUID_ADIDU",
+           "DBUID_IDIDU",
            "DBDGUID_IDIDUGD", "DBPOP2021_IDPOP2021", "DBTDWELL2021_IDTLOG2021",
            "DBAREA2021_IDSUP2021"],
 }  # fmt: skip
@@ -37,9 +39,12 @@ def _row(year: int, block: Block) -> list[str]:
     block_id, population, area, _ = block
     values = {"DBUID": block_id, "DBDGUID": f"2021S0513{block_id}",
               "DBPOP": str(population), "DBAREA": f"{area}", "DBTDWELL": "0",
-              "PRUID": "35", "CSDUID": "3520005", "DAUID": block_id[:8]}  # fmt: skip
+              "DBURDWELL": "0", "DB_IR": "",
+              # Windows-1252, as published: an accent and an en dash.
+              "PRNAME": "Ontario \u2013 Côte", "PRUID": "35", "CSDUID": "3520005",
+              "DAUID": block_id[:8]}  # fmt: skip
     return [
-        next(v for k, v in values.items() if name.upper().startswith(k))
+        next(v for k, v in values.items() if name.strip().upper().startswith(k))
         for name in HEADERS[year]
     ]
 
@@ -61,11 +66,11 @@ def write_census(raw_dir: Path, year: int, blocks: list[Block]) -> None:
             names = ", ".join(f'"{h}"' for h in HEADERS[year])
             con.execute(
                 f"COPY (SELECT * FROM (VALUES {values}) AS t({names})) "
-                f"TO '{table.as_posix()}' (FORMAT xlsx, HEADER true)"
+                f"TO '{table.as_posix()}' (FORMAT xlsx, HEADER false)"
             )
         else:
             table = tmp_dir / f"{year}_92-151_X.csv"
-            with table.open("w", newline="", encoding="latin-1") as handle:
+            with table.open("w", newline="", encoding="cp1252") as handle:
                 writer = csv.writer(handle)
                 writer.writerow(HEADERS[year])
                 writer.writerows(_row(year, b) for b in blocks)

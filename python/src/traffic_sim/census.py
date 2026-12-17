@@ -48,16 +48,24 @@ def _attributes(con: duckdb.DuckDBPyConnection, raw: RawFile, tmp: Path) -> str:
     member = _member(raw, ".xlsx" if is_excel else ".csv")
     path = tmp / Path(member).name
     with zipfile.ZipFile(raw.path) as archive:
-        path.write_bytes(archive.read(member))
+        payload = archive.read(member)
+    if not is_excel:
+        # The CSVs are Windows-1252 (accented French names), which DuckDB's
+        # latin-1 reader rejects; only IDs and numbers are read.
+        payload = payload.decode("cp1252", errors="replace").encode("utf-8")
+    path.write_bytes(payload)
     if is_excel:
         con.execute("INSTALL excel")
         con.execute("LOAD excel")
-        return f"read_xlsx({sql_string(path)}, header = true, all_varchar = true)"
-    # Only IDs and numbers are read, so Latin-1 never misreads them.
-    return (
-        f"read_csv({sql_string(path)}, header = true, all_varchar = true, "
-        "encoding = 'latin-1')"
-    )
+        # 2011's workbook has no header row; its first five columns follow the
+        # record layout (Geographic Attribute File Reference Guide 2011, 92-151-G,
+        # Table 4.1), which ships in the same zip.
+        return (
+            f"(SELECT * FROM read_xlsx({sql_string(path)}, header = false, "
+            "all_varchar = true) AS t(DBuid, DBpop2011, DBtdwell2011, "
+            "DBurdwell2011, DBarea))"
+        )
+    return f"read_csv({sql_string(path)}, header = true, all_varchar = true)"
 
 
 def _columns(con: duckdb.DuckDBPyConnection, raw: RawFile, relation: str) -> dict:
@@ -66,7 +74,8 @@ def _columns(con: duckdb.DuckDBPyConnection, raw: RawFile, relation: str) -> dic
     ]
     found = {}
     for key, prefix in ATTRIBUTE_PREFIXES.items():
-        matches = [n for n in names if n.upper().startswith(prefix)]
+        # 2016's header has a space after each comma.
+        matches = [n for n in names if n.strip().upper().startswith(prefix)]
         if len(matches) != 1:
             raise BuildError(
                 f"{raw.path} ({raw.source.name}) should have one column starting "
@@ -155,8 +164,11 @@ def stage_census_blocks(
             con.execute(f"""
                 CREATE OR REPLACE TEMP TABLE census_{census.year}_attributes AS
                 SELECT trim({c["block_id"]}) AS block_id,
-                    CAST({c["population"]} AS INTEGER) AS population,
-                    CAST({c["area"]} AS DOUBLE) AS land_area_km2
+                    -- Blank or '.' for incompletely enumerated reserves
+                    -- (none in Toronto).
+                    CAST(nullif(nullif(trim({c["population"]}), ''), '.')
+                        AS INTEGER) AS population,
+                    CAST(nullif(trim({c["area"]}), '') AS DOUBLE) AS land_area_km2
                 FROM {attributes}
                 WHERE trim({c["block_id"]}) IN
                     (SELECT block_id FROM census_{census.year})
