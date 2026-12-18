@@ -156,7 +156,11 @@ def train(
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
         fitted = quantile_lightgbm(
-            examples, config, predictions, "q50" if q50_only else None, confirm
+            examples,
+            config,
+            predictions,
+            only="q50" if q50_only else None,
+            confirm=confirm,
         )
         importance_file = out_dir / "importance.parquet"
         con.register("importance", fitted.importance)

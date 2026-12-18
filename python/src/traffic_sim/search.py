@@ -210,10 +210,14 @@ def loss_at(curve: pd.DataFrame, round_: int) -> float:
     return float(curve.validation_pinball_loss.iloc[min(round_, len(curve)) - 1])
 
 
+def study_url(out_dir: Path) -> str:
+    """The SQLite URL of the study file in ``out_dir``."""
+    return f"sqlite:///{(Path(out_dir) / STUDY_FILE).resolve().as_posix()}"
+
+
 def study_of(out_dir: Path) -> optuna.Study:
     """The Optuna study a search keeps in ``out_dir``."""
-    storage = f"sqlite:///{(Path(out_dir) / STUDY_FILE).resolve().as_posix()}"
-    return optuna.load_study(study_name=None, storage=storage)
+    return optuna.load_study(study_name=None, storage=study_url(out_dir))
 
 
 def write_model_config(config: ModelConfig, path: Path, comment: str) -> None:
@@ -251,7 +255,7 @@ def search(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "curves").mkdir(exist_ok=True)
-    storage = RDBStorage(f"sqlite:///{(out_dir / STUDY_FILE).resolve().as_posix()}")
+    storage = RDBStorage(study_url(out_dir))
     study = optuna.create_study(
         storage=storage,
         study_name=settings.name,

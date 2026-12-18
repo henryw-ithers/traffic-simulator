@@ -23,10 +23,10 @@ from pathlib import Path
 
 import duckdb
 
+from traffic_sim.examples.businesses import RADIUS_M
 from traffic_sim.marts import projected
 from traffic_sim.staging import sql_string
 
-RADIUS_M = 500.0
 MASSING = "staged/massing_buildings.parquet"
 
 

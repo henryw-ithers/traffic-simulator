@@ -15,11 +15,10 @@ import pandas as pd
 import yaml
 from pydantic import ValidationError
 
-from traffic_sim.evaluate import QUANTILE_COLUMNS
+from traffic_sim.evaluate import COUNTED_BEFORE, QUANTILE_COLUMNS
 from traffic_sim.model_config import ModelConfig, load_model_config
 from traffic_sim.quantile_lightgbm import (
     Widenings,
-    counted_before,
     feature_matrix,
     labelled_examples,
     volume_from,
@@ -112,7 +111,7 @@ def predict(model_dir: Path, examples: Path, out: Path) -> int:
     widenings = load_widenings(model_dir, config)
     frame = con.sql(f"""SELECT row_id, never_counted,
             centreline_intersection_id AS intersection,
-            years_since_last_count IS NOT NULL AS earlier_count,
+            {COUNTED_BEFORE} AS counted_before,
             {", ".join(needed)}
         FROM labelled ORDER BY row_id""").df()
     no_fit = pd.Series(False, index=frame.index)
@@ -127,7 +126,7 @@ def predict(model_dir: Path, examples: Path, out: Path) -> int:
         predicted[:, i] = to_volume(lgb.Booster(model_file=model_file).predict(x))
     predicted.sort(axis=1)
     if widenings is not None:  # each row's group as the refit saw it
-        predicted = widen(predicted, counted_before(frame, set()), widenings)
+        predicted = widen(predicted, frame.counted_before.to_numpy(), widenings)
     preds = pd.DataFrame(predicted, columns=QUANTILE_COLUMNS)  # noqa: F841
     preds.insert(0, "row_id", frame.row_id.to_numpy())
     Path(out).parent.mkdir(parents=True, exist_ok=True)

@@ -38,13 +38,14 @@ reach a fit or early stopping.
 Band calibration (issue #50): with the Model Config's ``calibrate_band``,
 conformalized quantile regression widens the q10 to q90 band, in square
 roots, by one widening for rows whose intersection the model saw counted
-before and one for rows it sees as never counted (``counted_before``). Each
-is set on its group's validation rows from the selection models
-(``conformal_widenings``), and applied unchanged to the refit's test sets
-(``widen``); the saved model keeps them for ``predict``. ``confirm`` without
-``only`` is the confirm step for the calibrated band: selection's three
-models predict validation and the Confirmation Set, and no test set is
-opened. No Confirmation Set or test label reaches a widening.
+before and one for rows it sees as never counted (``evaluate.COUNTED_BEFORE``,
+less the intersections whose history selection blanks). Each is set on its
+group's validation rows from the selection models (``conformal_widenings``),
+and applied unchanged to the refit's test sets (``widen``); the saved
+model keeps them for ``predict``. ``confirm`` without ``only`` is the confirm
+step for the calibrated band: selection's three models predict
+validation and the Confirmation Set, and no test set is opened. No
+Confirmation Set or test label reaches a widening.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 import lightgbm as lgb
@@ -59,7 +61,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from traffic_sim.evaluate import QUANTILE_COLUMNS
+from traffic_sim.evaluate import COUNTED_BEFORE, QUANTILE_COLUMNS
 from traffic_sim.importance import mae_importance
 from traffic_sim.model_config import HISTORY_COLUMNS, PANDEMIC_START, ModelConfig
 from traffic_sim.raw import BuildError
@@ -105,17 +107,6 @@ def blank_history(
         )
         x.loc[fit_rows & frame.intersection.isin(drawn_ids), history] = np.nan
     return x
-
-
-def counted_before(frame: pd.DataFrame, unseen_ids: set) -> np.ndarray:
-    """Each row's calibration group (issue #50): true where the model sees an
-    earlier count at the intersection. ``frame`` has ``never_counted``,
-    ``intersection`` and ``earlier_count`` (the examples'
-    ``years_since_last_count`` is not blank); rows ``blank_history`` blanks
-    for ``unseen_ids`` look never counted. The history mask blanks fit rows
-    only, which are never banded, so it doesn't enter."""
-    unseen = frame.never_counted | frame.intersection.isin(unseen_ids)
-    return (~unseen & frame.earlier_count).to_numpy(dtype=bool)
 
 
 class Widenings(BaseModel):
@@ -332,13 +323,14 @@ def quantile_lightgbm(
     examples: Path,
     config: ModelConfig,
     out: Path,
-    only: str | None = None,
+    *,
+    only: Literal["q10", "q50", "q90"] | None = None,
     confirm: bool = False,
     importance: bool = True,
     callbacks: Sequence[Callable[[lgb.callback.CallbackEnv], None]] = (),
 ) -> LightGBMResult:
     """Write the predictions table to ``out``, with each row's calibration
-    group in ``counted_before`` (``counted_before``).
+    group in ``counted_before``.
 
     With the Model Config's ``calibrate_band`` (issue #50, not with
     ``only``), the selection models' validation band sets the two
@@ -363,7 +355,7 @@ def quantile_lightgbm(
     columns = ", ".join(needed)
     frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
             centreline_intersection_id AS intersection,
-            years_since_last_count IS NOT NULL AS earlier_count, {columns}
+            {COUNTED_BEFORE} AS counted_before, {columns}
         FROM labelled WHERE split_set NOT IN ({", ".join(map(sql_string, left_out))})
         ORDER BY row_id""").df()
 
@@ -461,9 +453,12 @@ def quantile_lightgbm(
 
     # the calibration group as each model saw the row: the refit's test rows
     # unblanked, the selection models' rows with validation (and the
-    # Confirmation Set) unseen
+    # Confirmation Set) unseen. The history mask blanks fit rows only, which
+    # are never banded, so it doesn't enter.
     counted = np.where(
-        test, counted_before(frame, set()), counted_before(frame, unseen)
+        test,
+        frame.counted_before,
+        frame.counted_before & ~frame.intersection.isin(unseen),
     )
     widenings = None
     if config.calibrate_band and not only:

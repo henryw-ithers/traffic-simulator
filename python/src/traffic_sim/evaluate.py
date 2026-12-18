@@ -74,10 +74,10 @@ SLICES = {
 }
 
 COUNTED_BEFORE = "NOT never_counted AND years_since_last_count IS NOT NULL"
-"""SQL: the row had an earlier count the model could see, for a predictions
-table without a ``counted_before`` column (right for the test sets; a
-LightGBM run writes the column, since its validation rows at unseen
-intersections have earlier counts it blanked)."""
+"""SQL: the row's calibration group (issue #50), true where the intersection
+had an earlier count the model could see. Right for the test sets and for
+``predict``; a LightGBM run also takes out its selection rows at intersections
+whose history it blanked, and writes the ``counted_before`` column."""
 
 # a negative prediction is a flow of 0 for GEH
 GEH_UNDER_5 = """CASE WHEN greatest(q50, 0) + volume = 0 THEN 0
