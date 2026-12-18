@@ -282,7 +282,21 @@ ECCC stamps hours in local standard time (EST, UTC-5) all year, and an hourly ro
 - `temperature_c`: Pearson's temperature at the hour's end. Station 5097 up to its last observation, 2013-06-13 13:00 EST, then 51459 (`PEARSON_HANDOVER` in `traffic_sim/weather.py`; 51459 starts on 2013-06-11).
 - `rain_or_snow_falling`: Pearson's weather description at the hour's end names rain, drizzle, freezing rain or drizzle, snow, snow grains or pellets, ice pellets or hail, with or without Moderate, Heavy or Showers (`FALLING`); blowing or drifting snow, ice crystals, fog, haze, smoke and thunderstorms alone don't count. Checked against every description part in the 1984 to 2026 data. A Pearson hour with no description reads as not falling. Since 2013 Pearson describes the weather every third hour (01:00, 04:00 … 22:00 EST) plus any hour when something is falling, so a blank there is usually, but not certainly, dry. Blank when Pearson didn't observe the hour (no row, or a row with neither a temperature nor a description; the site writes unobserved hours as short rows).
 - `rain_mm`: Toronto City's hourly precipitation amount (all precipitation, as measured by its gauge) in the hour. Pearson's hourly data has none. Blank before December 2013, when Toronto City's hourly precipitation starts, and when the hour is missing.
-- `snow_on_ground_cm`: Pearson's daily snow on the ground on the count's date: 5097's up to 2013-06-13, then 51459's. 5097 records it every day, zeros included; 51459 leaves it blank from May to October and on about a fifth of January and February days, so since mid-2013 the column is mostly blank outside winter.
+- `snow_on_ground_cm`: Pearson's daily snow on the ground on the count's date: 5097's up to 2013-06-13, then 51459's. 5097 records it every day, zeros included; 51459 leaves it blank from May to October and on many winter days.
+
+A blank snow depth is read as 0 cm, at both stations. This is an assumption (Henry, 2026-12-18), not something the data says. The exception is a day whose row has no temperature or precipitation value either: the station recorded nothing, so the depth stays blank. The evidence, from the raw daily files (5097 from 1984 to 2013-06-12, 51459 from 2013-06-14 to 2026-12-13):
+
+- 5097 never recorded snow on the ground from May to October.
+- In the other months, 51459's zeros and blanks together are about as common as 5097's recorded zeros:
+
+| Share of days without snow on the ground | Nov | Dec | Jan | Feb | Mar | Apr |
+|---|---|---|---|---|---|---|
+| 5097, recorded as 0 | 92% | 57% | 34% | 27% | 63% | 96% |
+| 51459, 0 or blank | 89% | 60% | 45% | 28% | 70% | 95% |
+
+- Only 3 of 51459's 1,199 blanks from November to April fall between two readings of 5 cm or more.
+
+Some days with a little snow may wrongly read 0, in January most of all. Under this rule all 1,332,060 example rows from December 2013 on have a snow depth, 1,154,376 of them (87%) 0; with blanks left blank, 268,332 (20%) had one.
 
 ## Volume Model predictions and metrics
 

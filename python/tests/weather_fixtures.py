@@ -33,8 +33,9 @@ DAILY_COLUMNS = [
 # hour whose temperature is None has no observations: the site writes it as a
 # short row of its first nine fields.
 Hour = tuple[int, str, str | None, str, str]
-# A day is (station ID, "YYYY-MM-DD", snow on the ground in cm).
-Day = tuple[int, str, str]
+# A day is (station ID, "YYYY-MM-DD", snow on the ground in cm, the day's other
+# observations by column). With none, the station recorded nothing else.
+Day = tuple[int, str, str, dict[str, str]]
 
 
 def write_csv(path: Path, columns: list[str], rows: list[dict[str, str]]) -> None:
@@ -71,12 +72,12 @@ def write_climate(
     for path, rows in files.items():
         write_csv(path, HOURLY_COLUMNS, rows)
     daily: dict[Path, list[dict[str, str]]] = {}
-    for station, stamp, snow in days:
+    for station, stamp, snow, observed in days:
         path = raw_dir / "eccc-climate-daily" / day / f"daily_{station}_{stamp[:4]}.csv"
         daily.setdefault(path, []).append({
             "Station Name": f"STATION {station}", "Date/Time": stamp,
             "Year": stamp[:4], "Month": stamp[5:7], "Day": stamp[8:10],
-            "Snow on Grnd (cm)": snow,
+            "Snow on Grnd (cm)": snow, **observed,
         })  # fmt: skip
     for path, rows in daily.items():
         write_csv(path, DAILY_COLUMNS, rows)
