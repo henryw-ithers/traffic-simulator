@@ -150,3 +150,42 @@ def test_band_coverage_per_calibration_group_reads_counted_before(tmp_path: Path
     assert got["lightgbm", "time", "calibration_group", "counted before"] == (
         1, 0.0, 1.0, 1.0,
     )  # fmt: skip
+
+
+def write_filled(tmp_path: Path, name: str, q50_shift: int) -> Path:
+    """``ROWS``'s predictions, q50 shifted, with two examples columns: both
+    filled on volume 100's rows, ``lanes`` alone blank on volume 0's, and
+    ``trips`` blank on the rest."""
+    plain, out = tmp_path / "plain.parquet", tmp_path / f"{name}.parquet"
+    write_predictions(plain, ROWS)
+    duckdb.connect().execute(f"""COPY (
+        SELECT * REPLACE (q50 + {q50_shift} AS q50),
+            CASE WHEN volume > 0 THEN 2 END AS lanes,
+            CASE WHEN volume <= 100 AND volume <> 50 THEN 5.5 END AS trips
+        FROM '{plain}') TO '{out}'""")
+    return out
+
+
+def test_filled_splits_rows_by_whether_the_named_columns_are_all_filled(
+    tmp_path: Path,
+):
+    out = tmp_path / "metrics.parquet"
+    evaluate(write_filled(tmp_path, "a", 0), out, filled=["lanes", "trips"])
+    got = metrics(out)
+    split = ("baseline", "location", "filled: lanes, trips")
+    assert got[(*split, "all filled")] == (1, 10.0, 1.0, 1.0)  # row 1
+    assert got[(*split, "any blank")] == (3, 100 / 3, 2 / 3, 2 / 3)
+    # another run's predictions are split into the same rows
+    evaluate(write_filled(tmp_path, "b", 10), out, filled=["lanes", "trips"])
+    got = metrics(out)
+    assert got[(*split, "all filled")] == (1, 0.0, 1.0, 1.0)
+    assert got[(*split, "any blank")][0] == 3
+
+
+def test_cli_filled_names_the_columns(tmp_path: Path, capsys):
+    predictions = write_filled(tmp_path, "a", 0)
+    assert main(["evaluate", str(predictions), "--filled", "lanes"]) == 0
+    got = metrics(tmp_path / "metrics.parquet")
+    assert got["baseline", "location", "filled: lanes", "any blank"][0] == 1
+    assert main(["evaluate", str(predictions), "--filled", "lane"]) == 1
+    assert "missing column lane" in capsys.readouterr().err
