@@ -21,6 +21,7 @@ at 300 on 2016-05-03 (no business within 500 m).
 """
 
 import json
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -101,7 +102,7 @@ def hour(c: dict, start: int) -> list[dict]:
 
 
 @pytest.fixture(scope="module")
-def rows(tmp_path_factory: pytest.TempPathFactory) -> dict:
+def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("businesses")
     study_area = tmp_path / "study_area.geojson"
     study_area.write_text(json.dumps(STUDY_AREA))
@@ -119,9 +120,14 @@ def rows(tmp_path_factory: pytest.TempPathFactory) -> dict:
     write_gtfs(raw_dir)
     build(raw_dir, data_dir, study_area=study_area)
     examples(data_dir, tmp_path / "examples")
+    return tmp_path
+
+
+@pytest.fixture(scope="module")
+def rows(made: Path) -> dict:
     result = duckdb.connect().execute(f"""
         SELECT DISTINCT count_id, businesses_500m, businesses_snapshot_date
-        FROM '{tmp_path / "examples" / "examples.parquet"}'
+        FROM '{made / "examples" / "examples.parquet"}'
         """)
     found = {row[0]: row[1:] for row in result.fetchall()}
     return {
@@ -151,3 +157,15 @@ def test_a_count_uses_the_latest_snapshot_on_or_before_its_date(rows: dict) -> N
 
 def test_no_business_within_500_m_is_zero_not_blank(rows: dict) -> None:
     assert rows[6] == (0, "2016-01-01")
+
+
+def test_staged_businesses_record_the_snapshot_and_the_clip_boxs_source(
+    made: Path,
+) -> None:
+    found = duckdb.sql(f"""
+        SELECT DISTINCT list_sort([p.dataset FOR p IN provenance])
+        FROM '{made / "data" / "staged" / "osm_businesses.parquet"}'
+        """).fetchall()
+    assert found == [
+        (["geofabrik-ontario-snapshots", "intersection-file-city-of-toronto"],)
+    ]

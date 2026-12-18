@@ -39,8 +39,9 @@ NOT_FEATURES = {
     "recent_area_trend_source_date",
     "recent_area_trend_neighbour_ids",
     "ttc_timetable_date",  # issue #46
-    "floor_space_snapshot_year",  # issue #44
+    "floor_space_snapshot_date",  # issue #44
     "businesses_snapshot_date",
+    "bike_facility_known_from",  # issue #47
     # Which source filled the lane features (issue #31).
     "lanes_source",
     "parking_source",
@@ -94,6 +95,19 @@ LightGBM names and aliases ``hyperparameters`` can't also set when it is set.
 Configs from before #49 set them, if at all, in ``hyperparameters``."""
 
 
+class QuantileSettings(BaseModel):
+    """One quantile model's own LightGBM settings (ADR-0015 amendment 1). One
+    left out is the shared one; ``hyperparameters`` lists only what differs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    learning_rate: float | None = None
+    bagging_fraction: float | None = None
+    bagging_freq: int | None = None
+    lambda_l1: float | None = None
+    hyperparameters: dict[str, int | float | str | bool] = {}
+
+
 class ModelConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -113,6 +127,11 @@ class ModelConfig(BaseModel):
     # validation MAE; quantile_lightgbm converts it to the pinball-loss units
     # early stopping measures (0: any improvement counts; issue #39)
     early_stopping_min_improvement: float = Field(default=0.0, ge=0)
+    # lightgbm with target_transform ``sqrt`` only: the q10 and q90 models'
+    # minimum improvement is the same share of their own error as q50's is of
+    # its (quantile_lightgbm.MIN_IMPROVEMENT_SHARES), not q50's own (Henry,
+    # 2026-12-18; spec #40, user story 49)
+    min_improvement_by_quantile: bool = False
     # lightgbm only: ``sqrt`` trains every quantile model on the square root of
     # the volume and squares its predictions back (negatives clipped to 0)
     # before any metric, band or prediction file; a quantile of the square
@@ -152,6 +171,27 @@ class ModelConfig(BaseModel):
     bagging_freq: int | None = Field(default=None, ge=1)
     # lightgbm only (issue #49): the L1 penalty on leaf values
     lambda_l1: float | None = Field(default=None, ge=0)
+    # lightgbm only (ADR-0015 amendment 1): settings of one quantile's model,
+    # over the shared ones above; ``for_quantile`` combines them
+    quantile_settings: dict[Literal["q10", "q50", "q90"], QuantileSettings] | None = (
+        None
+    )
+
+    def for_quantile(self, name: str) -> ModelConfig:
+        """The Model Config the ``name`` (``q10``, ``q50`` or ``q90``) model
+        trains with: this one with that entry of ``quantile_settings``, if any,
+        in place of the shared settings, and no such section. Raises
+        ValidationError if the combined settings aren't a valid config."""
+        if self.quantile_settings is None:
+            return self
+        own = self.quantile_settings.get(name, QuantileSettings())
+        # shortcut: a hyperparameter is replaced by its own name only; an entry
+        # naming a shared one by a LightGBM alias would need the alias resolved
+        return ModelConfig.model_validate(
+            self.model_dump(exclude={"quantile_settings"})
+            | own.model_dump(exclude_none=True)
+            | {"hyperparameters": self.hyperparameters | own.hyperparameters}
+        )
 
     @property
     def typed_parameters(self) -> dict[str, int | float]:
@@ -206,7 +246,9 @@ class ModelConfig(BaseModel):
                 or self.history_mask_share
                 or self.target_transform != "none"
                 or self.calibrate_band
+                or self.min_improvement_by_quantile
                 or self.typed_parameters
+                or self.quantile_settings is not None
                 or {
                     "num_boost_round",
                     "early_stopping_rounds",
@@ -219,8 +261,10 @@ class ModelConfig(BaseModel):
                     "historical_average takes no features, hyperparameters, "
                     "num_boost_round, early_stopping_rounds, "
                     "early_stopping_min_rounds, early_stopping_min_improvement, "
+                    "min_improvement_by_quantile, "
                     "pandemic_weight, history_mask_share, target_transform, "
-                    f"calibrate_band or {', '.join(TYPED_PARAMETERS)} "
+                    f"calibrate_band, {', '.join(TYPED_PARAMETERS)} "
+                    "or quantile_settings "
                     "(its grouping keys are fixed)"
                 )
         else:
@@ -237,6 +281,11 @@ class ModelConfig(BaseModel):
                         f"{name} is set, so hyperparameters can't also set "
                         f"{', '.join(twice)}"
                     )
+            if self.min_improvement_by_quantile and not self.sqrt_target:
+                raise ValueError(
+                    "min_improvement_by_quantile needs target_transform sqrt: its "
+                    "shares were measured in square-root units"
+                )
             if (self.bagging_fraction is None) != (self.bagging_freq is None):
                 raise ValueError(
                     "set both bagging_fraction and bagging_freq, or neither"
@@ -246,6 +295,11 @@ class ModelConfig(BaseModel):
                     "exclude_pandemic_period is historical_average only; "
                     "lightgbm uses pandemic_weight or the pandemic_period feature"
                 )
+            for name in self.quantile_settings or {}:
+                try:
+                    self.for_quantile(name)
+                except ValidationError as error:
+                    raise ValueError(f"quantile_settings {name}: {error}") from error
         return self
 
 

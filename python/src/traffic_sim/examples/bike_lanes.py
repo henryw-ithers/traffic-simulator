@@ -24,6 +24,9 @@ year in ``CONVERTED``) is:
 A leg with several bikeways takes the most uncertain answer (blank, then
 unknown), else the best type; with none it is ``none``. Removed bikeways
 (Jarvis St's, 2012) aren't in the data, so they read as ``none``.
+``bike_facility_known_from`` is the year the answer rests on: the deciding
+bikeway's install year, or the year it changed if its type is today's (for the
+leak audit, never a feature).
 
 ``bike_lane_tables`` registers ``bike_facilities``, one row per approach leg
 and bikeway; ``bike_lanes_cte`` gives the ``bike_lanes`` CTE over it and
@@ -162,23 +165,34 @@ def bike_lane_tables(
 def bike_lanes_cte() -> str:
     """The ``bike_lanes`` CTE: per intersection, count date and approach with
     a bikeway, ``rank``, the type's rank, ``UNKNOWN_RANK`` or ``BLANK_RANK``
-    (null if every bikeway there is installed after the count)."""
+    (null if every bikeway there is installed after the count), and
+    ``known_from``, the year the deciding bikeway was installed or, if its type
+    is known, last changed."""
     return f"""bike_lanes AS (
-                    SELECT c.centreline_intersection_id, c.count_date, f.approach,
-                        max(CASE
-                            WHEN f.installed IS NULL THEN {BLANK_RANK}
-                            WHEN f.installed = {PRE_2001}
-                                AND year(c.count_date) <= {PRE_2001}
-                                THEN {BLANK_RANK}
-                            WHEN year(c.count_date) < f.installed THEN NULL
-                            WHEN year(c.count_date) = f.installed THEN {BLANK_RANK}
-                            WHEN f.change_year_unknown THEN {UNKNOWN_RANK}
-                            WHEN year(c.count_date) < f.changed THEN {UNKNOWN_RANK}
-                            WHEN year(c.count_date) = f.changed THEN {BLANK_RANK}
-                            ELSE f.type_rank
-                        END) AS rank
-                    FROM (SELECT DISTINCT centreline_intersection_id, count_date
-                        FROM usable) AS c
-                    JOIN bike_facilities AS f USING (centreline_intersection_id)
+                    SELECT centreline_intersection_id, count_date, approach,
+                        max(bikeway_rank) AS rank,
+                        -- The latest year among bikeways of the same rank.
+                        arg_max(known, bikeway_rank * 10000 + known) AS known_from
+                    FROM (
+                        SELECT c.centreline_intersection_id, c.count_date, f.approach,
+                            CASE
+                                WHEN f.installed IS NULL THEN {BLANK_RANK}
+                                WHEN f.installed = {PRE_2001}
+                                    AND year(c.count_date) <= {PRE_2001}
+                                    THEN {BLANK_RANK}
+                                WHEN year(c.count_date) < f.installed THEN NULL
+                                WHEN year(c.count_date) = f.installed
+                                    THEN {BLANK_RANK}
+                                WHEN f.change_year_unknown THEN {UNKNOWN_RANK}
+                                WHEN year(c.count_date) < f.changed THEN {UNKNOWN_RANK}
+                                WHEN year(c.count_date) = f.changed THEN {BLANK_RANK}
+                                ELSE f.type_rank
+                            END AS bikeway_rank,
+                            CASE WHEN bikeway_rank = {UNKNOWN_RANK} THEN f.installed
+                                ELSE greatest(f.installed, f.changed) END AS known
+                        FROM (SELECT DISTINCT centreline_intersection_id, count_date
+                            FROM usable) AS c
+                        JOIN bike_facilities AS f USING (centreline_intersection_id)
+                    )
                     GROUP BY ALL
                 )"""

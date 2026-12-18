@@ -22,7 +22,8 @@ from traffic_sim.staging import sql_string
 
 BUSINESSES = "staged/osm_businesses.parquet"  # optional: absent without snapshots
 RADIUS_M = 500
-"""How far from the intersection a business counts, in metres."""
+"""How far from the intersection a business, or a building's floor space
+(``floor_space``), counts, in metres."""
 
 
 def business_tables(con: duckdb.DuckDBPyConnection, data_dir: Path) -> None:

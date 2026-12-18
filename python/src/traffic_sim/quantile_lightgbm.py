@@ -17,7 +17,9 @@ from the ``refit_`` columns, whose neighbours may be validation intersections.
 With the Model Config's ``target_transform``
 ``sqrt`` (issue #39) every model, selection and refit, learns the square root
 of the volume, and each prediction is clipped at 0 and squared back to
-vehicles before anything else reads it. The three predictions are sorted per
+vehicles before anything else reads it. Each model trains with its own
+``quantile_settings``, if any, over the shared ones, its stopping scaled to its
+own learning rate (ADR-0015 amendment 1). The three predictions are sorted per
 row so q10 <= q50 <= q90.
 
 Permutation importance (``importance.mae_importance``): the validation q50
@@ -38,13 +40,14 @@ reach a fit or early stopping.
 Band calibration (issue #50): with the Model Config's ``calibrate_band``,
 conformalized quantile regression widens the q10 to q90 band, in square
 roots, by one widening for rows whose intersection the model saw counted
-before and one for rows it sees as never counted (``counted_before``). Each
-is set on its group's validation rows from the selection models
-(``conformal_widenings``), and applied unchanged to the refit's test sets
-(``widen``); the saved model keeps them for ``predict``. ``confirm`` without
-``only`` is the confirm step for the calibrated band: selection's three
-models predict validation and the Confirmation Set, and no test set is
-opened. No Confirmation Set or test label reaches a widening.
+before and one for rows it sees as never counted (``evaluate.COUNTED_BEFORE``,
+less the intersections whose history selection blanks). Each is set on its
+group's validation rows from the selection models (``conformal_widenings``),
+and applied unchanged to the refit's test sets (``widen``); the saved
+model keeps them for ``predict``. ``confirm`` without ``only`` is the confirm
+step for the calibrated band: selection's three models predict
+validation and the Confirmation Set, and no test set is opened. No
+Confirmation Set or test label reaches a widening.
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 import lightgbm as lgb
@@ -59,7 +63,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from traffic_sim.evaluate import QUANTILE_COLUMNS
+from traffic_sim.evaluate import COUNTED_BEFORE, QUANTILE_COLUMNS
 from traffic_sim.importance import mae_importance
 from traffic_sim.model_config import HISTORY_COLUMNS, PANDEMIC_START, ModelConfig
 from traffic_sim.raw import BuildError
@@ -77,6 +81,13 @@ from traffic_sim.staging import sql_string
 
 REFIT_NEIGHBOURS = ["street_neighbour_volume", "street_neighbour_km"]
 """Features whose ``refit_`` column (see ``examples``) the refit reads instead."""
+
+
+MIN_IMPROVEMENT_SHARES = {"q10": 0.43, "q50": 1.0, "q90": 0.58}
+"""Each model's ``min_delta`` over q50's with ``min_improvement_by_quantile``:
+its mean validation pinball loss over q50's, so that each minimum improvement is
+the same share of the model's own error. Measured in square-root units on part
+2a's final model (MLflow run ee4acfe8): q10 0.448, q50 1.051, q90 0.607."""
 
 
 def blank_history(
@@ -105,17 +116,6 @@ def blank_history(
         )
         x.loc[fit_rows & frame.intersection.isin(drawn_ids), history] = np.nan
     return x
-
-
-def counted_before(frame: pd.DataFrame, unseen_ids: set) -> np.ndarray:
-    """Each row's calibration group (issue #50): true where the model sees an
-    earlier count at the intersection. ``frame`` has ``never_counted``,
-    ``intersection`` and ``earlier_count`` (the examples'
-    ``years_since_last_count`` is not blank); rows ``blank_history`` blanks
-    for ``unseen_ids`` look never counted. The history mask blanks fit rows
-    only, which are never banded, so it doesn't enter."""
-    unseen = frame.never_counted | frame.intersection.isin(unseen_ids)
-    return (~unseen & frame.earlier_count).to_numpy(dtype=bool)
 
 
 class Widenings(BaseModel):
@@ -197,6 +197,17 @@ def widened(band: np.ndarray, w: np.ndarray | float) -> np.ndarray:
     return out
 
 
+def lightgbm_parameters(config: ModelConfig, alpha: float) -> dict:
+    """The LightGBM parameters of the model for the ``alpha`` quantile, from
+    its own Model Config (``ModelConfig.for_quantile``)."""
+    params = dict(config.hyperparameters) | config.typed_parameters
+    if "force_row_wise" not in params:
+        params.setdefault("force_col_wise", True)  # deterministic needs one
+    return params | {"objective": "quantile", "alpha": alpha,
+                     "random_state": config.seed, "deterministic": True,
+                     "verbosity": -1}  # fmt: skip
+
+
 def volume_from(config: ModelConfig) -> Callable[[np.ndarray], np.ndarray]:
     """The way from a model's predictions back to vehicles: with
     ``target_transform`` ``sqrt``, clipped at 0 and squared."""
@@ -230,9 +241,9 @@ def early_stopping_from(
 
 
 def pinball_min_delta(
-    config: ModelConfig, volume: np.ndarray, weight: np.ndarray
+    config: ModelConfig, volume: np.ndarray, weight: np.ndarray, name: str
 ) -> float:
-    """Early stopping's ``min_delta`` for the Model Config's minimum
+    """The ``name`` model's early stopping ``min_delta`` for the Model Config's minimum
     improvement, which is in vehicles of validation MAE; ``volume`` and
     ``weight`` are the validation rows' volumes and early-stopping weights.
 
@@ -245,11 +256,16 @@ def pinball_min_delta(
     error in square roots. So an improvement of d vehicles of MAE is one of
     d / (2 * mean(sqrt(c))) in square roots, and half that in pinball loss:
     ``min_delta = d / (4 * mean(sqrt(c)))``, the mean weighted like the loss.
-    The q10 and q90 models, which have no MAE, stop on the same ``min_delta``.
+    The q10 and q90 models have no MAE. They stop on the same ``min_delta``,
+    or, with ``min_improvement_by_quantile``, on its
+    ``MIN_IMPROVEMENT_SHARES``: their pinball losses are smaller than q50's, so
+    the same ``min_delta`` is a larger share of their error.
     """
     min_delta = config.early_stopping_min_improvement / 2
     if config.sqrt_target and min_delta:
         min_delta /= 2 * np.average(np.sqrt(volume), weights=weight)
+    if config.min_improvement_by_quantile:
+        min_delta *= MIN_IMPROVEMENT_SHARES[name]
     return float(min_delta)
 
 
@@ -319,7 +335,7 @@ class LightGBMResult:
     # quantile metric, the weighted pinball loss) at every round it trained,
     # columns ``round`` and ``validation_pinball_loss`` (issue #39)
     curve: pd.DataFrame
-    min_delta: float  # early stopping's, from ``pinball_min_delta``
+    min_delta: dict[str, float]  # per quantile, from ``pinball_min_delta``
     # per quantile, the refit model that predicted the test sets; empty with
     # ``only``, ``confirm`` or without test rows (issue #37)
     refit_models: dict[str, lgb.Booster]
@@ -332,13 +348,14 @@ def quantile_lightgbm(
     examples: Path,
     config: ModelConfig,
     out: Path,
-    only: str | None = None,
+    *,
+    only: Literal["q10", "q50", "q90"] | None = None,
     confirm: bool = False,
     importance: bool = True,
     callbacks: Sequence[Callable[[lgb.callback.CallbackEnv], None]] = (),
 ) -> LightGBMResult:
     """Write the predictions table to ``out``, with each row's calibration
-    group in ``counted_before`` (``counted_before``).
+    group in ``counted_before``.
 
     With the Model Config's ``calibrate_band`` (issue #50, not with
     ``only``), the selection models' validation band sets the two
@@ -363,7 +380,7 @@ def quantile_lightgbm(
     columns = ", ".join(needed)
     frame = con.sql(f"""SELECT row_id, split_set, never_counted, count_date, volume,
             centreline_intersection_id AS intersection,
-            years_since_last_count IS NOT NULL AS earlier_count, {columns}
+            {COUNTED_BEFORE} AS counted_before, {columns}
         FROM labelled WHERE split_set NOT IN ({", ".join(map(sql_string, left_out))})
         ORDER BY row_id""").df()
 
@@ -391,13 +408,7 @@ def quantile_lightgbm(
     )
     weight[pandemic.to_numpy(bool)] = config.pandemic_weight
 
-    params = dict(config.hyperparameters) | config.typed_parameters
-    # stopping scaled to the learning rate (issue #49); unscaled at 0.1
-    rounds, patience = config.num_boost_round, config.scaled_early_stopping_rounds
-    if "force_row_wise" not in params:
-        params.setdefault("force_col_wise", True)  # deterministic needs one
-    params |= {"objective": "quantile", "random_state": config.seed,
-               "deterministic": True, "verbosity": -1}  # fmt: skip
+    rounds = config.num_boost_round
 
     # the target the models learn, and the way back to vehicles
     to_volume = volume_from(config)
@@ -407,12 +418,12 @@ def quantile_lightgbm(
         target = y
 
     def fit(
-        x: pd.DataFrame, rows: pd.Series, alpha: float, n: int, **kwargs
+        x: pd.DataFrame, rows: pd.Series, params: dict, n: int, **kwargs
     ) -> lgb.LGBMRegressor:
-        model = lgb.LGBMRegressor(n_estimators=n, alpha=alpha, **params)
+        model = lgb.LGBMRegressor(n_estimators=n, **params)
         return model.fit(x[rows], target[rows], sample_weight=weight[rows], **kwargs)
 
-    min_delta = pinball_min_delta(config, y[valid], weight[valid])
+    min_delta: dict[str, float] = {}
     predicted = np.zeros((len(frame), len(QUANTILE_COLUMNS)))
     best: dict[str, int] = {}
     trained: dict[str, int] = {}
@@ -422,13 +433,19 @@ def quantile_lightgbm(
     ):
         if only and name != only:
             continue
+        own = config.for_quantile(name)
+        min_delta[name] = pinball_min_delta(config, y[valid], weight[valid], name)
+        params = lightgbm_parameters(own, alpha)
+        # stopping scaled to the learning rate (issue #49); unscaled at 0.1
         stopping = early_stopping_from(
-            patience, config.scaled_early_stopping_min_rounds, min_delta
+            own.scaled_early_stopping_rounds,
+            own.scaled_early_stopping_min_rounds,
+            min_delta[name],
         )
         selected = fit(
             x,
             train,
-            alpha,
+            params,
             rounds,
             eval_X=(x[valid],),
             eval_y=(target[valid],),
@@ -442,7 +459,7 @@ def quantile_lightgbm(
         if confirmation.any():
             predicted[confirmation, i] = to_volume(selected.predict(x[confirmation]))
         if test.any():
-            refit = fit(x_refit, fit_sets, alpha, best[name])
+            refit = fit(x_refit, fit_sets, params, best[name])
             predicted[test, i] = to_volume(refit.predict(x_refit[test]))
             refit_models[name] = refit.booster_
         if name == (only or "q50"):
@@ -461,9 +478,12 @@ def quantile_lightgbm(
 
     # the calibration group as each model saw the row: the refit's test rows
     # unblanked, the selection models' rows with validation (and the
-    # Confirmation Set) unseen
+    # Confirmation Set) unseen. The history mask blanks fit rows only, which
+    # are never banded, so it doesn't enter.
     counted = np.where(
-        test, counted_before(frame, set()), counted_before(frame, unseen)
+        test,
+        frame.counted_before,
+        frame.counted_before & ~frame.intersection.isin(unseen),
     )
     widenings = None
     if config.calibrate_band and not only:

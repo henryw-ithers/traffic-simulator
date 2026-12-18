@@ -1289,3 +1289,159 @@ def test_stopping_scales_by_0_1_over_the_learning_rate() -> None:
     assert stopping(config()) == (500, 2000, 0.05)
     legacy = config(hyperparameters={"learning_rate": 0.05})
     assert stopping(legacy) == (500, 2000, 0.05)
+
+
+# --- Settings for each quantile model (ADR-0015 amendment 1) ----------------
+
+SHARED = {"hyperparameters": BASE_HYPERPARAMETERS, "learning_rate": 0.1,
+          "bagging_fraction": 0.8, "bagging_freq": 1}  # fmt: skip
+Q90 = {"learning_rate": 0.05, "bagging_fraction": 0.5, "lambda_l1": 3.0,
+       "hyperparameters": {"num_leaves": 3}}  # fmt: skip
+Q90_WHOLE = {"learning_rate": 0.05, "bagging_fraction": 0.5, "bagging_freq": 1,
+             "lambda_l1": 3.0,
+             "hyperparameters": BASE_HYPERPARAMETERS | {"num_leaves": 3}}  # fmt: skip
+
+
+def test_a_quantile_s_settings_train_only_its_model(run_dir: Path) -> None:
+    shared, shared_params = full_run(run_dir, "shared", **SHARED, **STOPPING)
+    whole, whole_params = full_run(run_dir, "whole", **Q90_WHOLE, **STOPPING)
+    _, params = full_run(
+        run_dir, "mixed", quantile_settings={"q90": Q90}, **SHARED, **STOPPING
+    )
+    # q10 and q50 are the shared config's refit models, q90 is that of a config
+    # whose shared settings are q90's, min_data_in_leaf and bagging_freq
+    # included, which the entry leaves to the shared settings.
+    for q, run, its_params in [("q10", "shared", shared_params),
+                               ("q50", "shared", shared_params),
+                               ("q90", "whole", whole_params)]:  # fmt: skip
+        assert saved_trees(run_dir / "mixed", q) == saved_trees(run_dir / run, q)
+        for key in (f"best_iteration_{q}", f"rounds_trained_{q}"):
+            assert params[key] == its_params[key]
+    assert saved_trees(run_dir / "shared", "q90") != saved_trees(
+        run_dir / "whole", "q90"
+    )
+    saved = saved_parameters(run_dir / "mixed" / "model" / "q90.txt")
+    assert (saved["num_leaves"], saved["min_data_in_leaf"]) == ("3", "5")
+    # MLflow has what each model trained with, its scaled stopping included
+    assert params["hp_learning_rate"] == "0.1"
+    logged = {
+        q: [params[f"{name}_{q}"] for name in (
+            "hp_learning_rate", "hp_bagging_fraction", "hp_bagging_freq",
+            "hp_num_leaves", "hp_min_data_in_leaf", "early_stopping_rounds_used",
+            "early_stopping_min_rounds_used")]
+        for q in ("q10", "q50", "q90")
+    }  # fmt: skip
+    assert logged == {
+        "q10": ["0.1", "0.8", "1", "7", "5", "1", "20"],
+        "q50": ["0.1", "0.8", "1", "7", "5", "1", "20"],
+        "q90": ["0.05", "0.5", "1", "3", "5", "2", "40"],
+    }
+    assert params["hp_lambda_l1_q90"] == "3.0"
+    assert "hp_lambda_l1_q10" not in params
+    # and a config without the section logs none of these
+    assert not any(k.endswith(("_used_q50", "leaves_q50")) for k in shared_params)
+
+
+def test_q50_only_and_confirm_use_the_quantile_s_settings(run_dir: Path) -> None:
+    with_confirmation_set(run_dir)
+    entry = {"learning_rate": 0.05, "hyperparameters": {"num_leaves": 3}}
+    whole = {"learning_rate": 0.05,
+             "hyperparameters": BASE_HYPERPARAMETERS | {"num_leaves": 3}}  # fmt: skip
+    shared = {"learning_rate": 0.1, "hyperparameters": BASE_HYPERPARAMETERS}
+    configs = {
+        "mixed": shared | {"quantile_settings": {"q50": entry}},
+        "whole": whole,
+        "shared": shared,
+    }
+    for q50_only in (True, False):
+        q50 = {}
+        for name, fields in configs.items():
+            path = write_config(run_dir / f"{name}.yaml", **fields)
+            out = run_dir / f"{name}_{q50_only}"
+            train(path, run_dir / "examples.parquet", out, run_dir / "mlflow",
+                  q50_only=q50_only, confirm=True)  # fmt: skip
+            curve = pd.read_parquet(out / "validation_curve.parquet")
+            q50[name] = curve.validation_pinball_loss
+        pd.testing.assert_series_equal(q50["mixed"], q50["whole"])
+        assert not q50["mixed"].equals(q50["shared"])
+
+
+@pytest.mark.parametrize(
+    ("section", "message"),
+    [
+        ({"q25": {"learning_rate": 0.1}}, "q25"),
+        ({"q10": {"num_boost_round": 5}}, "num_boost_round"),
+        ({"q10": {"learning_rate": 2}}, "learning_rate"),
+        ({"q90": {"hyperparameters": {"objective": "l2"}}}, "objective"),
+        # checked once combined with the shared settings
+        ({"q90": {"bagging_fraction": 0.5}}, "bagging_freq"),
+        ({"q90": {"learning_rate": 0.05}}, "learning_rate"),  # shared has it
+    ],
+)
+def test_a_bad_quantile_setting_is_refused_naming_it(
+    tmp_path: Path, section: dict, message: str
+) -> None:
+    config = write_config(tmp_path / "bad.yaml", quantile_settings=section)
+    with pytest.raises(BuildError, match=message):
+        load_model_config(config)
+
+
+def test_quantile_settings_are_lightgbm_only() -> None:
+    with pytest.raises(ValidationError, match="quantile_settings"):
+        ModelConfig(
+            name="b", model="historical_average", seed=0, split="s.yaml",
+            quantile_settings={"q10": {"lambda_l1": 1}},
+        )  # fmt: skip
+
+
+# --- Each quantile model's own minimum improvement (spec #40, story 49) -----
+
+
+def test_each_model_can_stop_on_its_own_share_of_the_minimum_improvement(
+    run_dir: Path,
+) -> None:
+    fields = {
+        "num_boost_round": 400,
+        "early_stopping_rounds": 1,
+        "hyperparameters": BASE_HYPERPARAMETERS,
+        "target_transform": "sqrt",
+    }
+    same, same_params = full_run(
+        run_dir, "same", early_stopping_min_improvement=4, **fields
+    )
+    _, params = full_run(
+        run_dir, "shares", early_stopping_min_improvement=4,
+        min_improvement_by_quantile=True, **fields,
+    )  # fmt: skip
+    shared = float(same_params["early_stopping_min_delta"])
+    for q, share in [("q10", 0.43), ("q50", 1), ("q90", 0.58)]:
+        assert float(same_params[f"early_stopping_min_delta_{q}"]) == shared
+        own = float(params[f"early_stopping_min_delta_{q}"])
+        assert np.isclose(own, share * shared)
+    assert float(params["early_stopping_min_delta"]) == shared  # q50's, as before
+    assert params["hp_min_improvement_by_quantile"] == "True"
+    assert "hp_min_improvement_by_quantile" in same_params
+    assert saved_trees(run_dir / "shares", "q50") == saved_trees(
+        run_dir / "same", "q50"
+    )
+    # q10 stops where a config with 0.43 of the minimum improvement stops it
+    _, scaled = full_run(
+        run_dir, "scaled", early_stopping_min_improvement=4 * 0.43, **fields
+    )
+    assert params["best_iteration_q10"] == scaled["best_iteration_q10"]
+    assert params["best_iteration_q10"] != same_params["best_iteration_q10"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"model": "historical_average", "features": [], "hyperparameters": {}}],
+)
+def test_a_minimum_improvement_by_quantile_needs_lightgbm_and_sqrt(
+    tmp_path: Path, fields: dict
+) -> None:
+    config = write_config(
+        tmp_path / "bad.yaml", min_improvement_by_quantile=True, **fields
+    )
+    with pytest.raises(BuildError, match="min_improvement_by_quantile") as error:
+        load_model_config(config)
+    assert "Extra inputs" not in str(error.value)

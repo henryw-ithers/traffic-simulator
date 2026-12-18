@@ -10,7 +10,13 @@ with issue #33's area trends.
     or ``turn_banned_at_divided_road`` set where ``turn_banned`` isn't, and
     no turn graph feature (#32) from a graph with a restriction
     known only on or after it. No ``floor_space_500m_m2`` (#44) comes from a
-    3D Massing snapshot of a later year than the example's.
+    3D Massing snapshot published after the example's date, no
+    ``businesses_500m`` (#43) from a later OpenStreetMap snapshot, no
+    ``census_block_population`` or ``census_block_density`` (#45) from a census
+    taken after it, no ``ttc_surface_trips`` (#46) from a later timetable, and
+    no ``bike_facility`` (#47) but ``none`` from a bikeway installed or changed
+    in its year or later. The weather (#48) is the count's own hour's in
+    ``weather_hourly.parquet``, beside the examples.
 (b) None comes from a location test intersection, and no neighbour from a
     validation or Confirmation Set intersection (except a validation one in
     the refit's), nor any area trend neighbour; ``area_trend`` and
@@ -49,6 +55,7 @@ import duckdb
 
 from traffic_sim.model_config import HISTORY_COLUMNS, load_model_config
 from traffic_sim.quantile_lightgbm import blank_history
+from traffic_sim.raw import CENSUSES
 from traffic_sim.split import (
     CONFIRMATION,
     LOCATION_TEST,
@@ -66,6 +73,7 @@ TODAYS_MAP = (
     "today's Centreline, signals or intersection file; describes the current "
     "intersection (accepted in part 1, docs/data-sources.md)"
 )
+WEATHER = "(a) the weather of the count's own hour"
 FEATURE_CHECKS = {
     "hour": FROM_THE_COUNT,
     "day_of_week": FROM_THE_COUNT,
@@ -118,7 +126,16 @@ FEATURE_CHECKS = {
     "movement_betweenness_time": "(a) turn graph date, (f)",
     "expressway_ramp_km": "(f)",
     "next_signal_km": "(a)",
-    "floor_space_500m_m2": "(a) massing snapshot year",
+    "floor_space_500m_m2": "(a) massing snapshot date",
+    "businesses_500m": "(a) OpenStreetMap snapshot date",
+    "census_block_population": "(a) census day",
+    "census_block_density": "(a) census day",
+    "ttc_surface_trips": "(a) timetable date",
+    "bike_facility": "(a) year its bikeway was installed or changed",
+    "temperature_c": WEATHER,
+    "rain_or_snow_falling": WEATHER,
+    "rain_mm": WEATHER,
+    "snow_on_ground_cm": WEATHER,
 }
 """Every feature an example offers, with the checks that cover it or why it
 has no dated source (g)."""
@@ -131,6 +148,8 @@ NETWORK_TODAY = [
     "movement_betweenness_time",
     "expressway_ramp_km",
 ]
+WEATHER_COLUMNS = [c for c, check in FEATURE_CHECKS.items() if check == WEATHER]
+CENSUS_DAYS = ", ".join(f"({c.year}, DATE '{c.census_day}')" for c in CENSUSES)
 
 
 def main(examples: Path, config_path: Path) -> int:
@@ -144,6 +163,12 @@ def main(examples: Path, config_path: Path) -> int:
     held_out = id_list(split.location_test_ids + split.validation_ids + confirmation)
     location_test = id_list(split.location_test_ids)
     refit_held_out = id_list(split.location_test_ids + confirmation)
+    weather = examples.parent / "weather_hourly.parquet"
+    hours = (
+        f"read_parquet('{weather.as_posix()}')"
+        if weather.is_file()
+        else "(SELECT NULL::TIMESTAMP AS hour_start, * FROM examples WHERE false)"
+    )
     counts = {
         "(a) neighbour source on or after the example date": """
             street_neighbour_volume IS NOT NULL
@@ -194,12 +219,34 @@ def main(examples: Path, config_path: Path) -> int:
             AND NOT next_signal_activated < count_date""",
         "(a) next signal without an activation date": """
             next_signal_km IS NOT NULL AND next_signal_activated IS NULL""",
-        # Issue #44: the latest snapshot of the count's year or before.
-        "(a) massing snapshot after the example's year": """
+        # Issue #44: the latest snapshot published on or before the count.
+        "(a) massing snapshot published after the example date": """
             floor_space_500m_m2 IS NOT NULL
-            AND NOT floor_space_snapshot_year <= year(count_date)""",
-        "(a) floor space without a snapshot year": """
-            floor_space_500m_m2 IS NOT NULL AND floor_space_snapshot_year IS NULL""",
+            AND NOT floor_space_snapshot_date <= count_date""",
+        "(a) floor space without a snapshot date": """
+            floor_space_500m_m2 IS NOT NULL AND floor_space_snapshot_date IS NULL""",
+        # Issue #43: the latest January 1 snapshot on or before the count.
+        "(a) businesses snapshot missing or after the example date": """
+            businesses_500m IS NOT NULL
+            AND NOT coalesce(businesses_snapshot_date <= count_date, false)""",
+        # Issue #45: the latest census whose census day is on or before it.
+        "(a) census day missing or after the example date": f"""
+            coalesce(census_block_population, census_block_density) IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM (VALUES {CENSUS_DAYS}) AS c(y, census_day)
+                WHERE c.y = census_year AND c.census_day <= count_date)""",
+        # Issue #47: dated by year only, so a bikeway counts from the year after.
+        "(a) bike facility of a bikeway not dated before the example's year": """
+            bike_facility <> 'none'
+            AND NOT coalesce(bike_facility_known_from < year, false)""",
+        # Issue #48: the weather the count saw, not another hour's.
+        "(a) weather that isn't the example's own hour's": f"""
+            coalesce({", ".join(f"{c}::VARCHAR" for c in WEATHER_COLUMNS)})
+                IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM {hours} AS w
+                WHERE w.hour_start = count_date + to_hours(hour) AND {" AND ".join(
+                    f"(examples.{c} IS NULL OR examples.{c} = w.{c})"
+                    for c in WEATHER_COLUMNS
+                )})""",
         "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",

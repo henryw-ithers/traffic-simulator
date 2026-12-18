@@ -246,8 +246,15 @@ def build_ttc_marts(
     )
     con.execute(f"""
         COPY (
-            SELECT t.*, p.provenance FROM ttc_trips AS t
+            SELECT t.*, list_distinct(list_concat(p.provenance, s.provenance))
+                AS provenance
+            FROM ttc_trips AS t
             JOIN ttc_timetables AS p USING (timetable_date)
+            CROSS JOIN (SELECT list_concat(
+                (SELECT flatten(list(DISTINCT provenance))
+                    FROM read_parquet({hourly})),
+                (SELECT any_value(provenance) FROM read_parquet({intersections}))
+            ) AS provenance) AS s
             ORDER BY ALL
         ) TO {sql_string(out_trips)} (FORMAT parquet)
         """)

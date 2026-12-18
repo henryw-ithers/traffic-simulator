@@ -104,7 +104,7 @@ def trailing_comma(path: Path) -> None:
 
 
 @pytest.fixture(scope="module")
-def rows(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[int, int], dict]:
+def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp = tmp_path_factory.mktemp("ttc")
     study_area = tmp / "study_area.geojson"
     study_area.write_text(json.dumps(STUDY_AREA))
@@ -151,10 +151,15 @@ def rows(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[int, int], dict
     history.write_text("[]\n")
     build(raw_dir, data_dir, study_area=study_area, layout_history=history)
     examples(data_dir, tmp / "examples")
+    return tmp
+
+
+@pytest.fixture(scope="module")
+def rows(made: Path) -> dict[tuple[int, int], dict]:
     result = duckdb.connect().execute(f"""
         SELECT DISTINCT count_id, hour, ttc_surface_trips, ttc_timetable_date,
             provenance
-        FROM '{tmp / "examples" / "examples.parquet"}'
+        FROM '{made / "examples" / "examples.parquet"}'
         """)
     names = [column[0] for column in result.description]
     found = [dict(zip(names, row, strict=True)) for row in result.fetchall()]
@@ -208,3 +213,23 @@ def test_2021_to_2023_stay_blank(rows: dict) -> None:
 def test_provenance_names_the_archive(rows: dict) -> None:
     datasets = {item["dataset"] for item in rows[1, 8]["provenance"]}
     assert {"ttc-gtfs-archive", "ttc-routes-and-schedules"} <= datasets
+
+
+def test_ttc_trips_record_the_counts_and_intersections_they_are_near(
+    made: Path,
+) -> None:
+    found = duckdb.sql(f"""
+        SELECT DISTINCT timetable_date::VARCHAR,
+            list_sort([p.dataset FOR p IN provenance])
+        FROM '{made / "data" / "marts" / "ttc_trips.parquet"}'
+        WHERE timetable_date < DATE '2026-01-01'
+        ORDER BY ALL
+        """).fetchall()
+    # The hourly counts carry the TMC file and the files they were matched with.
+    assert [day for day, _ in found] == ["2014-05-04", "2020-10-11"]
+    for _, datasets in found:
+        assert {
+            "ttc-gtfs-archive",
+            "traffic-volumes-at-intersections-for-all-modes",
+            "intersection-file-city-of-toronto",
+        } <= set(datasets)

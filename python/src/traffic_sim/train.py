@@ -156,7 +156,11 @@ def train(
         params |= {f"fallback_{k}": v for k, v in fallbacks.items()}
     else:
         fitted = quantile_lightgbm(
-            examples, config, predictions, "q50" if q50_only else None, confirm
+            examples,
+            config,
+            predictions,
+            only="q50" if q50_only else None,
+            confirm=confirm,
         )
         importance_file = out_dir / "importance.parquet"
         con.register("importance", fitted.importance)
@@ -167,7 +171,10 @@ def train(
         artifacts += [importance_file, curve_file]
         params |= {f"best_iteration_{k}": v for k, v in fitted.best_iteration.items()}
         params |= {f"rounds_trained_{k}": v for k, v in fitted.rounds_trained.items()}
-        params["early_stopping_min_delta"] = fitted.min_delta
+        params["early_stopping_min_delta"] = fitted.min_delta["q50"]
+        params |= {
+            f"early_stopping_min_delta_{k}": v for k, v in fitted.min_delta.items()
+        }
         if fitted.widenings is not None:
             params |= {
                 f"widening_{group}": value
@@ -232,12 +239,25 @@ def train(
             "hp_early_stopping_min_improvement": (
                 config.early_stopping_min_improvement
             ),
+            "hp_min_improvement_by_quantile": config.min_improvement_by_quantile,
             "hp_target_transform": config.target_transform,
             "calibrate_band": config.calibrate_band,
             # as scaled to the learning rate (issue #49)
             "early_stopping_rounds_used": config.scaled_early_stopping_rounds,
             "early_stopping_min_rounds_used": config.scaled_early_stopping_min_rounds,
         }
+    if config.quantile_settings is not None:  # what each model trained with
+        for name in fitted.best_iteration:
+            own = config.for_quantile(name)
+            params |= {
+                f"hp_{k}_{name}": v
+                for k, v in (own.hyperparameters | own.typed_parameters).items()
+            } | {
+                f"early_stopping_rounds_used_{name}": own.scaled_early_stopping_rounds,
+                f"early_stopping_min_rounds_used_{name}": (
+                    own.scaled_early_stopping_min_rounds
+                ),
+            }
     with mlflow.start_run(
         experiment_id=use_mlflow(mlflow_dir), run_name=config.name
     ) as run:

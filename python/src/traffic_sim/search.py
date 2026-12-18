@@ -19,6 +19,11 @@ it is in the worst quarter. Candidates and the point are rounds at learning
 rate 0.1: a try at learning rate ``lr`` is checked at round point x 0.1 / lr,
 as its stopping is scaled (``ModelConfig.stopping_scale``).
 
+The time budget stops the running try too, at its next round. Such a try is
+recorded as failed, with ``stopped_by_budget_at_round``: it has no result, and
+neither the pruning point nor the pruning check reads it. A budget that runs
+out before any try finishes leaves no winner.
+
 Records, in the output folder: the Optuna study (``study.db``, SQLite), which
 a rerun with the same settings file resumes, the time budget counting the
 tries already run; each try's validation curve (``curves/``); and the winner
@@ -32,6 +37,7 @@ import hashlib
 import os
 from collections.abc import Callable
 from pathlib import Path
+from time import monotonic
 from typing import Literal
 
 import lightgbm as lgb
@@ -67,6 +73,10 @@ SEARCHED_HYPERPARAMETERS = [
 """Searched settings a Model Config holds in ``hyperparameters``; the other
 three (learning rate, bagging, L1) are its typed fields (issue #49)."""
 WHOLE_NUMBERS = {"num_leaves", "min_data_in_leaf"}
+
+
+class BudgetSpent(Exception):
+    """The search's time budget ran out while a try was training."""
 
 
 class Range(BaseModel):
@@ -200,10 +210,14 @@ def loss_at(curve: pd.DataFrame, round_: int) -> float:
     return float(curve.validation_pinball_loss.iloc[min(round_, len(curve)) - 1])
 
 
+def study_url(out_dir: Path) -> str:
+    """The SQLite URL of the study file in ``out_dir``."""
+    return f"sqlite:///{(Path(out_dir) / STUDY_FILE).resolve().as_posix()}"
+
+
 def study_of(out_dir: Path) -> optuna.Study:
     """The Optuna study a search keeps in ``out_dir``."""
-    storage = f"sqlite:///{(Path(out_dir) / STUDY_FILE).resolve().as_posix()}"
-    return optuna.load_study(study_name=None, storage=storage)
+    return optuna.load_study(study_name=None, storage=study_url(out_dir))
 
 
 def write_model_config(config: ModelConfig, path: Path, comment: str) -> None:
@@ -228,6 +242,8 @@ def search(
     base = load_model_config(settings.base_config)
     if base.model != "lightgbm":
         raise BuildError(f"{settings.base_config} is not a lightgbm Model Config")
+    # any settings it has for this quantile; the winner is for one model
+    base = base.for_quantile(settings.quantile)
     for corner in ("low", "high"):  # every try's config must validate
         params = {k: getattr(r, corner) for k, r in settings.ranges}
         try:
@@ -241,7 +257,7 @@ def search(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "curves").mkdir(exist_ok=True)
-    storage = RDBStorage(f"sqlite:///{(out_dir / STUDY_FILE).resolve().as_posix()}")
+    storage = RDBStorage(study_url(out_dir))
     study = optuna.create_study(
         storage=storage,
         study_name=settings.name,
@@ -284,7 +300,8 @@ def search(
         callbacks = []
         if isinstance(point, int):
             callbacks.append(pruning_check(trial, study, point, config.stopping_scale))
-        pruned = False
+        callbacks.append(budget_check(trial, deadline))
+        pruned = spent = False
         with mlflow.start_run(
             experiment_id=experiment_id, run_name=config.name, nested=True
         ):
@@ -301,6 +318,12 @@ def search(
                     only=settings.quantile,
                     importance=False,
                     callbacks=callbacks,
+                )
+            except BudgetSpent:
+                spent = True
+                mlflow.set_tag("state", "stopped by the time budget")
+                mlflow.log_metric(
+                    "stopped_at_round", trial.user_attrs["stopped_by_budget_at_round"]
                 )
             except optuna.TrialPruned:
                 pruned = True
@@ -322,9 +345,14 @@ def search(
                 mlflow.set_tag("state", "complete")
                 mlflow.log_metrics(
                     {"validation_pinball_loss": loss, "best_iteration": best,
-                     "rounds_trained": fitted.rounds_trained[settings.quantile]}
+                     "rounds_trained": fitted.rounds_trained[settings.quantile],
+                     "early_stopping_min_delta":
+                         fitted.min_delta[settings.quantile]}
                 )  # fmt: skip
                 mlflow.log_artifact(str(curve_file))
+        if spent:
+            study.stop()
+            raise BudgetSpent
         if pruned:
             raise optuna.TrialPruned()
         return loss
@@ -356,10 +384,12 @@ def search(
             )
             mlflow.log_artifact(str(settings_path))
             mlflow.log_artifact(str(settings.base_config))
+        deadline = monotonic() + remaining
         if remaining > 0 and left:
             study.optimize(
                 objective,
-                timeout=remaining,
+                timeout=remaining,  # checked between tries; budget_check within one
+                catch=(BudgetSpent,),
                 n_jobs=1,
                 callbacks=[decide_pruning_point]
                 + (
@@ -389,6 +419,20 @@ def search(
         )  # fmt: skip
         mlflow.log_artifact(str(winner))
     return winner
+
+
+def budget_check(
+    trial: Trial, deadline: float
+) -> Callable[[lgb.callback.CallbackEnv], None]:
+    """A LightGBM callback that stops the try (``BudgetSpent``) at the first
+    round ending at or after ``deadline`` (``monotonic`` seconds)."""
+
+    def callback(env: lgb.callback.CallbackEnv) -> None:
+        if monotonic() >= deadline:
+            trial.set_user_attr("stopped_by_budget_at_round", env.iteration + 1)
+            raise BudgetSpent
+
+    return callback
 
 
 def pruning_check(

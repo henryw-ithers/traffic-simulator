@@ -172,11 +172,49 @@ def test_the_time_budget_stops_the_search_and_a_resume_keeps_to_it(
     world: Path,
 ) -> None:
     budget = 0.01 / 3600  # a hundredth of a second: the first try takes longer
-    run_search(world, max_tries=None, time_budget_hours=budget)
-    assert len(study_of(world / "search").trials) == 1
-    winner = run_search(world, max_tries=None, time_budget_hours=budget)
-    assert len(study_of(world / "search").trials) == 1  # nothing left to spend
-    assert winner.is_file()
+    for _ in range(2):  # the second time there's nothing left to spend
+        with pytest.raises(BuildError, match="no finished try"):
+            run_search(world, max_tries=None, time_budget_hours=budget)
+        [only] = study_of(world / "search").trials
+        assert only.user_attrs["stopped_by_budget_at_round"] == 1
+
+
+def test_a_try_running_when_the_budget_runs_out_is_stopped_and_never_counts(
+    world: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, started, reads = traffic_sim.search.quantile_lightgbm, [], []
+
+    def counted(*args, **kwargs):
+        started.append(1)
+        return real(*args, **kwargs)
+
+    def clock() -> float:  # the hour's budget runs out in the third try's round 5
+        if len(started) == 3:
+            reads.append(1)
+        return 4000.0 if len(reads) >= 5 else 0.0
+
+    monkeypatch.setattr(traffic_sim.search, "quantile_lightgbm", counted)
+    monkeypatch.setattr(traffic_sim.search, "monotonic", clock)
+    # the candidate is reached at round 1 or 2, before the budget runs out
+    run_search(world, pruning_candidates=[1], min_rank_correlation=-1)
+    study = study_of(world / "search")
+    assert [t.state.name for t in study.trials] == ["COMPLETE", "COMPLETE", "FAIL"]
+    stopped = study.trials[2]
+    assert stopped.value is None
+    assert stopped.user_attrs["stopped_by_budget_at_round"] == 5
+    assert not (world / "search" / "curves" / "try_0002.parquet").exists()
+    assert "pruning_point" not in study.user_attrs  # waits for 3 finished tries
+    mlflow.set_tracking_uri(f"sqlite:///{(world / 'mlflow' / 'mlflow.db').as_posix()}")
+    [run] = mlflow.search_runs(search_all_experiments=True, output_format="list",
+                               filter_string="params.try = '2'")  # fmt: skip
+    assert run.data.tags["state"] == "stopped by the time budget"
+    assert "validation_pinball_loss" not in run.data.metrics
+
+    monkeypatch.undo()
+    run_search(world, pruning_candidates=[1], min_rank_correlation=-1)
+    resumed = study_of(world / "search").trials
+    assert [t.state.name for t in resumed].count("FAIL") == 1 and len(resumed) == 6
+    assert resumed[3].user_attrs["uncut"]  # the stopped try wasn't one of the 3
 
 
 def test_an_interrupted_search_resumes_where_it_stopped(
@@ -261,3 +299,41 @@ def test_cli_search(world: Path, capsys) -> None:
     bad = write_settings(world, "bad", quantile="q25")
     assert main(["search", str(bad)]) == 1
     assert "bad.yaml" in capsys.readouterr().err
+
+
+def test_a_base_config_s_quantile_settings_leave_an_ordinary_winner(
+    world: Path,
+) -> None:
+    base = yaml.safe_load((world / "base.yaml").read_text())
+    base["quantile_settings"] = {
+        "q10": {"hyperparameters": {"max_depth": 2}},
+        "q90": {"hyperparameters": {"max_depth": 3}},
+    }
+    (world / "base.yaml").write_text(yaml.safe_dump(base))
+    winner = load_model_config(run_search(world, quantile="q10", max_tries=1))
+    assert winner.quantile_settings is None
+    assert winner.hyperparameters["max_depth"] == 2
+
+
+def test_a_search_stops_its_quantile_on_its_share_of_the_minimum_improvement(
+    world: Path,
+) -> None:
+    write_config(
+        world / "base.yaml", target_transform="sqrt",
+        early_stopping_min_improvement=2, min_improvement_by_quantile=True,
+    )  # fmt: skip
+    min_delta = {}
+    for q in ("q10", "q50", "q90"):
+        winner = run_search(world, q, quantile=q, max_tries=1)
+        assert load_model_config(winner).min_improvement_by_quantile
+        mlflow.set_tracking_uri(
+            f"sqlite:///{(world / 'mlflow' / 'mlflow.db').as_posix()}"
+        )
+        [run] = mlflow.search_runs(
+            search_all_experiments=True, output_format="list",
+            filter_string=f"params.try = '0' and params.quantile = '{q}'",
+        )  # fmt: skip
+        min_delta[q] = run.data.metrics["early_stopping_min_delta"]
+    assert min_delta["q50"] > 0
+    assert min_delta["q10"] == pytest.approx(0.43 * min_delta["q50"])
+    assert min_delta["q90"] == pytest.approx(0.58 * min_delta["q50"])

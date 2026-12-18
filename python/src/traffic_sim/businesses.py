@@ -234,7 +234,9 @@ def stage_osm_businesses(
                     shop, office, amenity,
                     ST_SetCRS(ST_Centroid(ST_GeomFromText(wkt)), 'OGC:CRS84')
                         AS location,
-                    {provenance_sql(raw)} AS provenance
+                    list_distinct(list_concat({provenance_sql(raw)},
+                        (SELECT any_value(provenance)
+                            FROM read_parquet({intersections})))) AS provenance
                 FROM read_json({sql_string(path)}, format = 'newline_delimited',
                     columns = {{'osm_type': 'VARCHAR', 'osm_id': 'BIGINT',
                         'shop': 'VARCHAR', 'office': 'VARCHAR',

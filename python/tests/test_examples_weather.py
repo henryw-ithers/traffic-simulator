@@ -77,13 +77,15 @@ HOURS = [
     (CITY, "2015-03-10 09:00", "7.5", "3.0", ""),
 ]
 DAYS = [
-    (OLD, "2013-06-04", "0"),
-    (PEARSON, "2013-06-04", "5"),
-    (OLD, "2013-07-09", "5"),
-    (PEARSON, "2013-07-09", "0"),
-    (PEARSON, "2014-11-04", "2"),
-    (PEARSON, "2015-03-10", "12"),
-    (PEARSON, "2015-03-03", ""),
+    # A blank depth on a day with another observation is no snow, at either
+    # station; on a day with none (2015-03-03) it's unknown.
+    (OLD, "2013-06-04", "", {"Mean Temp (°C)": "15.0"}),
+    (PEARSON, "2013-06-04", "5", {}),
+    (OLD, "2013-07-09", "5", {}),
+    (PEARSON, "2013-07-09", "", {"Total Precip (mm)": "0.0"}),
+    (PEARSON, "2014-11-04", "2", {}),
+    (PEARSON, "2015-03-10", "12", {}),
+    (PEARSON, "2015-03-03", "", {}),
 ]
 COUNTS = {"1": "1990-05-01", "2": "2013-06-04", "3": "2013-07-09",
           "4": "2014-11-04", "5": "2015-03-03", "6": "2015-03-10"}  # fmt: skip
@@ -142,8 +144,8 @@ def test_standard_time_converts_to_toronto_time_across_daylight_saving(
     rows: dict[int, dict],
 ) -> None:
     # 08:00 to 09:00 EST: the 09:00 EST row. Blowing snow and ice crystals
-    # aren't rain or snow falling; Toronto City measured no rain; no snow
-    # depth on file.
+    # aren't rain or snow falling; Toronto City measured no rain; no
+    # observation of any kind in the day's record.
     assert weather(rows, 5) == (-10.0, False, 0.0, None)
     # 08:00 to 09:00 EDT, after the change: the 08:00 EST row, whose blank
     # description reads as not falling and whose rain amount is missing.
@@ -163,6 +165,13 @@ def test_pearsons_two_records_join_at_the_june_2013_handover(
     # before December 2013.
     assert weather(rows, 2) == (15.0, True, None, 0.0)
     assert weather(rows, 3) == (22.0, False, None, 0.0)
+
+
+def test_a_blank_snow_depth_is_0_unless_the_day_has_no_observation(
+    rows: dict[int, dict],
+) -> None:
+    depth = {c: rows[c]["snow_on_ground_cm"] for c in (2, 3, 5)}
+    assert depth == {2: 0.0, 3: 0.0, 5: None}
 
 
 def test_an_hour_pearson_did_not_observe_is_blank(rows: dict[int, dict]) -> None:

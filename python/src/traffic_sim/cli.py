@@ -145,6 +145,13 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_parser.add_argument(
         "--out", type=Path, help="default: metrics.parquet next to the predictions"
     )
+    evaluate_parser.add_argument(
+        "--filled",
+        nargs="+",
+        default=[],
+        metavar="COLUMN",
+        help="also slice by whether these examples columns are all filled",
+    )
 
     predict_parser = commands.add_parser(
         "predict",
@@ -221,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "evaluate":
             out = args.out or args.predictions.with_name("metrics.parquet")
-            evaluate(args.predictions, out)
+            evaluate(args.predictions, out, args.filled)
             print(f"wrote {out}")
             return 0
         build(args.raw_dir, args.out_dir, study_area=args.study_area)

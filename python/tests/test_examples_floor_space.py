@@ -1,7 +1,7 @@
 """Examples seam tests for floor space (issue #44, group 3 of #40).
 
 One four-way intersection, 100 at (-79.37, 43.65), and buildings around it in
-the City's yearly 3D Massing snapshots (2016 to 2026, none for 2024). The
+the City's yearly 3D Massing snapshots (2016 to 2025, none for 2024). The
 massing has heights but no storeys and no use attribute, so a building's floor
 space is its footprint area times its height over 3 m a storey:
 
@@ -14,9 +14,17 @@ space is its footprint area times its height over 3 m a storey:
 - D, 200 m south, 10 x 10 m and 6 m high: 200 m², from the 2023 snapshot.
 - E, 300 m east, 10 x 10 m and 3 m high: 100 m², from the 2025 snapshot.
 
-Counts at 08:00 on 2015-05-05 (before the first snapshot), 2016-05-03,
-2022-05-03, 2024-05-07 (no 2024 snapshot: the 2023 one) and 2026-05-05 (the
-2026 snapshot maps each building as two rows under one ``buildingid``).
+A count uses the latest snapshot published on or before its date (2016's on
+2016-11-15, 2019's on 2019-11-07, 2021's on 2021-11-15, 2022's on 2022-11-30,
+2023's on 2023-12-08). Counts at 08:00, by ID:
+
+1. 2016-05-03: 2016's isn't published yet, so blank.
+2. 2016-11-15: the day 2016's is published.
+3. 2022-05-03: 2022's isn't published yet, so 2021's, with G.
+4. 2022-12-06: 2022's, without G.
+5. 2024-05-07: no 2024 snapshot, so 2023's.
+6. 2019-11-06: 2019's shapefile is dated the day before, but it was published
+   the day after, so 2018's.
 """
 
 import json
@@ -98,12 +106,13 @@ def write_world(tmp, massing: dict) -> tuple:
                                        node_id="100")])  # fmt: skip
     write_centreline(raw_dir, segments=SEGMENTS, intersections=INTERSECTIONS)
     write_tmc(raw_dir, "tmc_raw_data_2010_2019.csv", "2026-11-21",
-              hour(count("1", "2015-05-05"), 8)
-              + hour(count("2", "2016-05-03"), 8))  # fmt: skip
+              hour(count("1", "2016-05-03"), 8)
+              + hour(count("2", "2016-11-15"), 8)
+              + hour(count("6", "2019-11-06"), 8))  # fmt: skip
     write_tmc(raw_dir, "tmc_raw_data_2020_2029.csv", "2026-11-21",
               hour(count("3", "2022-05-03"), 8)
-              + hour(count("4", "2024-05-07"), 8)
-              + hour(count("5", "2026-05-05"), 8))  # fmt: skip
+              + hour(count("4", "2022-12-06"), 8)
+              + hour(count("5", "2024-05-07"), 8))  # fmt: skip
     write_timing_fixture(raw_dir)
     write_extract(raw_dir)
     write_gtfs(raw_dir)
@@ -120,7 +129,8 @@ def rows(tmp_path_factory: pytest.TempPathFactory) -> dict[int, dict]:
     build(raw_dir, data_dir, study_area=study_area)
     examples(data_dir, tmp / "examples")
     result = duckdb.connect().execute(f"""
-        SELECT count_id, floor_space_500m_m2, floor_space_snapshot_year,
+        SELECT count_id, floor_space_500m_m2,
+            floor_space_snapshot_date::VARCHAR AS floor_space_snapshot_date,
             list_transform(provenance, lambda p: p.dataset) AS datasets
         FROM '{tmp / "examples" / "examples.parquet"}'
         WHERE approach = 'W' AND movement = 'through'
@@ -137,29 +147,29 @@ def test_floor_space_counts_whole_buildings_whose_centre_is_within_500_m(
     assert rows[2]["floor_space_500m_m2"] == pytest.approx(1200 + 1000 + 100, rel=0.01)
 
 
-def test_floor_space_uses_the_latest_snapshot_on_or_before_the_count(
+def test_floor_space_uses_the_latest_snapshot_published_on_or_before_the_count(
     rows: dict[int, dict],
 ) -> None:
-    # 2022: G is gone, D not yet built.
-    assert rows[3]["floor_space_500m_m2"] == pytest.approx(1200 + 1000, rel=0.01)
-    assert rows[3]["floor_space_snapshot_year"] == 2022
-    # 2024 has no snapshot: 2023's, with D but not 2025's E.
-    assert rows[4]["floor_space_500m_m2"] == pytest.approx(1200 + 1000 + 200, rel=0.01)
-    assert rows[4]["floor_space_snapshot_year"] == 2023
+    dates = {c: row["floor_space_snapshot_date"] for c, row in rows.items()}
+    assert dates == {
+        1: None,
+        2: "2016-11-15",
+        3: "2021-11-15",
+        4: "2022-11-30",
+        5: "2023-12-08",
+        6: "2018-11-14",
+    }
+    # Early 2022 still sees G; December 2022 doesn't, nor D, not yet built.
+    assert rows[3]["floor_space_500m_m2"] == pytest.approx(1200 + 1000 + 100, rel=0.01)
+    assert rows[4]["floor_space_500m_m2"] == pytest.approx(1200 + 1000, rel=0.01)
+    # 2023's, with D but not 2025's E.
+    assert rows[5]["floor_space_500m_m2"] == pytest.approx(1200 + 1000 + 200, rel=0.01)
 
 
-def test_a_building_mapped_as_several_rows_counts_once(rows: dict[int, dict]) -> None:
-    # 2026: A, B, D and E, each once.
-    assert rows[5]["floor_space_500m_m2"] == pytest.approx(
-        1200 + 1000 + 200 + 100, rel=0.01
-    )
-    assert rows[5]["floor_space_snapshot_year"] == 2026
-
-
-def test_floor_space_is_blank_before_the_first_snapshot(rows: dict[int, dict]) -> None:
+def test_floor_space_is_blank_before_the_first_snapshot_is_published(
+    rows: dict[int, dict],
+) -> None:
     assert rows[1]["floor_space_500m_m2"] is None
-    assert rows[1]["floor_space_snapshot_year"] is None
-    assert rows[2]["floor_space_snapshot_year"] == 2016
 
 
 def test_examples_record_the_massing_download(rows: dict[int, dict]) -> None:

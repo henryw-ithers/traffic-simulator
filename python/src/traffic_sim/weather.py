@@ -22,7 +22,9 @@ observed at the hour's end.
   has none in the hourly data. It is blank before December 2013, which the
   examples enforce (``traffic_sim.examples.weather``).
 - ``snow_on_ground_cm`` is Pearson's daily snow depth on the hour's date,
-  from the station of that date.
+  from the station of that date. A blank depth reads as 0 (Henry,
+  2026-12-18), unless the day's row has no temperature or precipitation value
+  either: then the station recorded nothing, and it stays blank.
 """
 
 from __future__ import annotations
@@ -64,7 +66,16 @@ HOURLY_COLUMNS = [
     "Precip. Amount (mm)",
     "Weather",
 ]
-DAILY_COLUMNS = ["Date/Time", "Snow on Grnd (cm)"]
+OBSERVATIONS = [
+    "Max Temp (°C)",
+    "Min Temp (°C)",
+    "Mean Temp (°C)",
+    "Total Rain (mm)",
+    "Total Snow (cm)",
+    "Total Precip (mm)",
+]
+"""The daily columns that show a station was recording that day."""
+DAILY_COLUMNS = ["Date/Time", "Snow on Grnd (cm)", *OBSERVATIONS]
 
 __all__ = ["FALLING", "PEARSON_HANDOVER", "build_weather"]
 
@@ -160,6 +171,8 @@ def build_weather(
         COPY (
             SELECT station_id, CAST("Date/Time" AS DATE) AS day,
                 {number("Snow on Grnd (cm)")} AS snow_on_ground_cm,
+                coalesce({", ".join(map(number, OBSERVATIONS))}) IS NOT NULL
+                    AS other_observation,
                 {provenance_of(daily)} AS provenance
             FROM {read_climate(con, daily, DAILY_COLUMNS)}
             ORDER BY station_id, day
@@ -200,7 +213,9 @@ def build_weather(
                 FROM observed WHERE station_id = {TORONTO_CITY}
             ),
             snow AS (
-                SELECT day, snow_on_ground_cm
+                SELECT day, CASE WHEN other_observation
+                        THEN coalesce(snow_on_ground_cm, 0)
+                        ELSE snow_on_ground_cm END AS snow_on_ground_cm
                 FROM read_parquet({sql_string(staged_daily)})
                 WHERE (station_id = {PEARSON_UNTIL_2013}
                         AND day <= CAST(TIMESTAMP {handover} AS DATE))
