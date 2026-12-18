@@ -69,8 +69,9 @@ TTC_GTFS_ZIP = Resource(
 TTC_GTFS = Source("ttc-routes-and-schedules", (TTC_GTFS_ZIP,))
 
 # 3D Massing (issue #44): one building-footprint shapefile per year, 2016 to
-# 2026; the City published none for 2024. The package's Multipatch zips (3D
-# solids of the same buildings) aren't fetched.
+# 2025; the City published none for 2024. 2026's isn't fetched: it was
+# published after the latest count, 2026-11-24. Nor are the package's
+# Multipatch zips (3D solids of the same buildings).
 MASSING_RESOURCE_IDS = {
     2016: "18cd7933-a44a-454b-92f1-73384661b61b",
     2017: "2edb15fb-5f8a-4e70-b71b-57e11402dd1b",
@@ -81,8 +82,22 @@ MASSING_RESOURCE_IDS = {
     2022: "e6e0596e-8cb5-4ec4-b543-22ba21acbc07",
     2023: "246c8ae2-3d5a-40e4-a8c0-9d597725cf70",
     2025: "667237d6-4d3c-4cf3-8cb7-e91c48d59375",
-    2026: "41b2075d-1aad-4b17-9f61-7bf2de404cd8",
 }
+MASSING_PUBLISHED = {
+    2016: date(2016, 11, 15),
+    2017: date(2017, 11, 15),
+    2018: date(2018, 11, 14),
+    2019: date(2019, 11, 7),
+    2020: date(2020, 11, 20),
+    2021: date(2021, 11, 15),
+    2022: date(2022, 11, 30),
+    2023: date(2023, 12, 8),
+    2025: date(2025, 12, 2),
+}
+"""The day each snapshot was published: its CKAN resource's ``last_modified``,
+read 2026-12-18. None is before its shapefile's own date, and only 2019's is
+after it (2019-11-05). The resources' ``created`` dates, all 2026-04-13, are a
+re-upload's. See docs/data-sources.md."""
 
 
 def massing_shapefile(year: int) -> Resource:

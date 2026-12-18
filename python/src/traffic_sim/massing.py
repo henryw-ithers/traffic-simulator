@@ -1,15 +1,14 @@
 """The City's 3D Massing in the staged stage (issue #44).
 
-``stage_massing`` reads each yearly snapshot's shapefile (2016 to 2026, none for
+``stage_massing`` reads each yearly snapshot's shapefile (2016 to 2025, none for
 2024) and writes ``staged/massing_buildings.parquet``, one row per building and
 snapshot. The examples' floor space (``traffic_sim.examples.floor_space``)
 reads it.
 
 The snapshots' layout changes over the years: the height column is ``EleZ``
-(2016), ``AVG_HEIGHT`` (2017 to 2025) or ``bldgheight`` (2026), the geometry is
-in EPSG:4326 (2016) or EPSG:3857 (2017 on) despite the files' ``WGS84`` names,
-and 2026 maps some buildings as many rows sharing one ``buildingid``. None has
-a use or storey attribute.
+(2016) or ``AVG_HEIGHT`` (2017 on), and the geometry is in EPSG:4326 (2016) or
+EPSG:3857 (2017 on) despite the files' ``WGS84`` names. None has a use or
+storey attribute.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ import duckdb
 from traffic_sim.marts import PROJECTED_CRS
 from traffic_sim.raw import (
     MASSING,
+    MASSING_PUBLISHED,
     MASSING_RESOURCE_IDS,
     BuildError,
     RawFile,
@@ -31,7 +31,7 @@ from traffic_sim.raw import (
 )
 from traffic_sim.staging import provenance_sql, sql_string
 
-HEIGHT_COLUMNS = ["EleZ", "AVG_HEIGHT", "bldgheight"]
+HEIGHT_COLUMNS = ["EleZ", "AVG_HEIGHT"]
 """A building's height above ground in metres, by the column each year names
 it. ``AVG_HEIGHT`` is the average roof height; ``MAX_HEIGHT`` would count
 spires and rooftop structures."""
@@ -41,8 +41,8 @@ STOREY_HEIGHT_M = 3.0
 
 
 def building_rows_sql(con: duckdb.DuckDBPyConnection, year: int, raw: RawFile) -> str:
-    """A query giving ``snapshot_year``, ``height_m`` and ``footprint`` (in
-    ``PROJECTED_CRS``) for each building of one snapshot."""
+    """A query giving ``snapshot_date`` (the day it was published), ``height_m``
+    and ``footprint`` (in ``PROJECTED_CRS``) for each building of one snapshot."""
     with zipfile.ZipFile(raw.path) as archive:
         members = [n for n in archive.namelist() if n.lower().endswith(".shp")]
     if len(members) != 1:
@@ -67,14 +67,9 @@ def building_rows_sql(con: duckdb.DuckDBPyConnection, year: int, raw: RawFile) -
         f"ST_Force2D(ST_Transform(geom, {sql_string(crs.group(1))}, "
         f"{sql_string(PROJECTED_CRS)}))"
     )
-    if "buildingid" in described:  # one building, many rows (2026)
-        return f"""
-            SELECT {year} AS snapshot_year, max({heights[0]}) AS height_m,
-                ST_Union_Agg({footprint}) AS footprint
-            FROM {relation} GROUP BY buildingid
-            """
+    published = sql_string(MASSING_PUBLISHED[year].isoformat())
     return f"""
-        SELECT {year} AS snapshot_year, {heights[0]} AS height_m,
+        SELECT DATE {published} AS snapshot_date, {heights[0]} AS height_m,
             {footprint} AS footprint
         FROM {relation}
         """
@@ -83,7 +78,7 @@ def building_rows_sql(con: duckdb.DuckDBPyConnection, year: int, raw: RawFile) -
 def stage_massing(
     con: duckdb.DuckDBPyConnection, raw_dir: Path, staged_dir: Path
 ) -> Path | None:
-    """``staged/massing_buildings.parquet``: ``snapshot_year``, ``height_m``,
+    """``staged/massing_buildings.parquet``: ``snapshot_date``, ``height_m``,
     ``footprint_m2``, ``floor_space_m2`` (footprint times height over
     ``STOREY_HEIGHT_M``), ``centre`` (the footprint's centroid, lon/lat) and
     ``provenance`` (every year's download).
@@ -110,7 +105,7 @@ def stage_massing(
     out = staged_dir / "massing_buildings.parquet"
     con.execute(f"""
         COPY (
-            SELECT snapshot_year, height_m, ST_Area(footprint) AS footprint_m2,
+            SELECT snapshot_date, height_m, ST_Area(footprint) AS footprint_m2,
                 ST_Area(footprint) * height_m / {STOREY_HEIGHT_M} AS floor_space_m2,
                 ST_SetCRS(ST_Transform(ST_Centroid(footprint),
                     {sql_string(PROJECTED_CRS)}, 'OGC:CRS84'), 'OGC:CRS84') AS centre,

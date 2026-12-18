@@ -237,15 +237,30 @@ In the examples, `ttc_surface_trips` is the count's intersection and clock hour 
 
 ### Floor space
 
-Issue #44 (group 3 of #40). `traffic-sim fetch` downloads the City's [3D Massing](https://open.toronto.ca/dataset/3d-massing/) yearly building-footprint shapefiles, `3DMassingShapefile_<year>_WGS84.zip` for 2016 to 2023, 2025 and 2026 (the City published none for 2024; the package's Multipatch zips aren't fetched), to `/data/raw/3d-massing/<download date>/`, skipped once downloaded unless `--force`. About 1 GB in all; first downloaded 2026-12-14. A new year needs its CKAN resource ID added to `MASSING_RESOURCE_IDS` in `traffic_sim/raw.py`.
+Issue #44 (group 3 of #40). `traffic-sim fetch` downloads the City's [3D Massing](https://open.toronto.ca/dataset/3d-massing/) yearly building-footprint shapefiles, `3DMassingShapefile_<year>_WGS84.zip` for 2016 to 2023 and 2025 (the City published none for 2024; 2026's was published on 2026-12-09, after the latest count, 2026-11-24, so no count could use it; the package's Multipatch zips aren't fetched), to `/data/raw/3d-massing/<download date>/`, skipped once downloaded unless `--force`. About 820 MB in all; first downloaded 2026-12-14. A new year needs its CKAN resource ID and publication date added to `MASSING_RESOURCE_IDS` and `MASSING_PUBLISHED` in `traffic_sim/raw.py`.
 
-`traffic-sim build` writes `staged/massing_buildings.parquet` (`traffic_sim/massing.py`): one row per building and snapshot, with `snapshot_year`, `height_m`, `footprint_m2` (measured in EPSG:2952), `floor_space_m2`, `centre` (the footprint's centroid) and `provenance`. With no massing downloaded it prints a message and skips the table; with only some years downloaded it fails. The layout changes over the years, and the build reads each:
+`traffic-sim build` writes `staged/massing_buildings.parquet` (`traffic_sim/massing.py`): one row per building and snapshot, with `snapshot_date` (the day the snapshot was published), `height_m`, `footprint_m2` (measured in EPSG:2952), `floor_space_m2`, `centre` (the footprint's centroid) and `provenance`. With no massing downloaded it prints a message and skips the table; with only some years downloaded it fails. The layout changes over the years, and the build reads each:
 
-- height: `EleZ` in 2016, `AVG_HEIGHT` (average roof height) in 2017 to 2025, `bldgheight` in 2026. On 362,090 buildings with the same footprint in 2016 and 2017, `EleZ` is a median 0.23 m below `AVG_HEIGHT` (correlation 0.91) and 3.6 m below `MAX_HEIGHT`.
+- height: `EleZ` in 2016, `AVG_HEIGHT` (average roof height) from 2017. On 362,090 buildings with the same footprint in 2016 and 2017, `EleZ` is a median 0.23 m below `AVG_HEIGHT` (correlation 0.91) and 3.6 m below `MAX_HEIGHT`.
 - geometry: EPSG:4326 in 2016 and EPSG:3857 from 2017, despite the `WGS84` file names. The published area fields aren't used (2019 and 2020's `POLY_AREA` is in Web Mercator units).
-- 2026 is a new product: 3.2 million rows, many of them repeated pieces of one building under a `buildingid` (City Planning's 3D models). The build merges each `buildingid` into one building, the union of its footprints at its greatest height, giving 440,034 buildings and 117.4 km² of footprint (2025: 428,184 and 116.3 km²). Its height reads higher than 2025's: on 157,519 buildings matched to 2025, `bldgheight` is a median 2.1 m above `AVG_HEIGHT` and 0.8 m below `MAX_HEIGHT`.
 
-No year has a use, type or storey attribute, so floor space is one total, estimated as footprint area times height over 3 m a storey. The examples column is `floor_space_500m_m2`: the floor space of every building whose footprint centre is within 500 m (straight-line) of the intersection, each counted whole. A count uses the latest snapshot whose year is on or before the count's year (2024 uses 2023), recorded in `floor_space_snapshot_year` for the leak audit (never a feature); counts before 2016 are blank. A snapshot is dated by its year, though each was published in November or December of it, so a count early in a year can see buildings finished later that year.
+No year has a use, type or storey attribute, so floor space is one total, estimated as footprint area times height over 3 m a storey. The examples column is `floor_space_500m_m2`: the floor space of every building whose footprint centre is within 500 m (straight-line) of the intersection, each counted whole. A count uses the latest snapshot published on or before its date, recorded in `floor_space_snapshot_date` for the leak audit (never a feature); counts before 2016-11-15 are blank. So a 2024 count uses 2023's, and a count in the spring uses the snapshot of the year before.
+
+A snapshot's publication date (`MASSING_PUBLISHED` in `traffic_sim/raw.py`) is its CKAN resource's `last_modified`, read on 2026-12-18 (the same date in UTC and Toronto time). It falls on the same day as the date of the `.shp` file inside the zip, except in 2019:
+
+| Snapshot | `.shp` file | CKAN `last_modified` (used) |
+|---|---|---|
+| 2016 | 2016-11-15 | 2016-11-15 |
+| 2017 | 2017-11-15 | 2017-11-15 |
+| 2018 | 2018-11-14 | 2018-11-14 |
+| 2019 | 2019-11-05 | 2019-11-07 |
+| 2020 | 2020-11-20 | 2020-11-20 |
+| 2021 | 2021-11-15 | 2021-11-15 |
+| 2022 | 2022-11-30 | 2022-11-30 |
+| 2023 | 2023-12-08 | 2023-12-08 |
+| 2025 | 2025-12-02 | 2025-12-02 |
+
+CKAN's `created` dates aren't used: they are all 2026-04-13, when the City re-uploaded the files. `last_modified` looks to be when the file was uploaded, which may come slightly before the page showed it: 2026's Multipatch zip was uploaded on 2026-12-09 and its resource created on 2026-12-10.
 
 ### Trip generators
 

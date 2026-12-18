@@ -467,7 +467,7 @@ def examples(
                     pop.census_block_population, pop.census_block_density,
                     pop.census_year,
                     fs.floor_space_500m_m2,
-                    fs.snapshot_year AS floor_space_snapshot_year,
+                    fs.snapshot_date AS floor_space_snapshot_date,
                     {bike_facility_sql(bool(bike_sources))} AS bike_facility,
                     bz.businesses_500m, bz.businesses_snapshot_date,
                     w.temperature_c, w.rain_or_snow_falling, w.rain_mm,

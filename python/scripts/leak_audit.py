@@ -10,7 +10,7 @@ with issue #33's area trends.
     or ``turn_banned_at_divided_road`` set where ``turn_banned`` isn't, and
     no turn graph feature (#32) from a graph with a restriction
     known only on or after it. No ``floor_space_500m_m2`` (#44) comes from a
-    3D Massing snapshot of a later year than the example's.
+    3D Massing snapshot published after the example's date.
 (b) None comes from a location test intersection, and no neighbour from a
     validation or Confirmation Set intersection (except a validation one in
     the refit's), nor any area trend neighbour; ``area_trend`` and
@@ -118,7 +118,7 @@ FEATURE_CHECKS = {
     "movement_betweenness_time": "(a) turn graph date, (f)",
     "expressway_ramp_km": "(f)",
     "next_signal_km": "(a)",
-    "floor_space_500m_m2": "(a) massing snapshot year",
+    "floor_space_500m_m2": "(a) massing snapshot date",
 }
 """Every feature an example offers, with the checks that cover it or why it
 has no dated source (g)."""
@@ -194,12 +194,12 @@ def main(examples: Path, config_path: Path) -> int:
             AND NOT next_signal_activated < count_date""",
         "(a) next signal without an activation date": """
             next_signal_km IS NOT NULL AND next_signal_activated IS NULL""",
-        # Issue #44: the latest snapshot of the count's year or before.
-        "(a) massing snapshot after the example's year": """
+        # Issue #44: the latest snapshot published on or before the count.
+        "(a) massing snapshot published after the example date": """
             floor_space_500m_m2 IS NOT NULL
-            AND NOT floor_space_snapshot_year <= year(count_date)""",
-        "(a) floor space without a snapshot year": """
-            floor_space_500m_m2 IS NOT NULL AND floor_space_snapshot_year IS NULL""",
+            AND NOT floor_space_snapshot_date <= count_date""",
+        "(a) floor space without a snapshot date": """
+            floor_space_500m_m2 IS NOT NULL AND floor_space_snapshot_date IS NULL""",
         "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",

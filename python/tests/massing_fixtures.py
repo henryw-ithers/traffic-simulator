@@ -6,9 +6,7 @@ the City published that year:
 - 2016: ``3DMassing_2016_WGS84.*`` in EPSG:4326, height in ``EleZ``;
 - 2017 to 2025: ``3DMassing_<year>_WGS84.*`` or (2021 on)
   ``3DMassingShapefile_<year>_WGS84.*`` in EPSG:3857, the average roof height
-  in ``AVG_HEIGHT`` beside a taller ``MAX_HEIGHT``;
-- 2026: in EPSG:3857, height in ``bldgheight``, each building mapped as two
-  identical rows sharing a ``buildingid``.
+  in ``AVG_HEIGHT`` beside a taller ``MAX_HEIGHT``.
 """
 
 from __future__ import annotations
@@ -21,7 +19,7 @@ from pathlib import Path
 import duckdb
 
 DOWNLOAD_DATE = "2026-12-14"
-YEARS = [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2025, 2026]
+YEARS = [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2025]
 
 # (centre longitude, centre latitude, width east-west in m, depth north-south
 # in m, height in m)
@@ -58,13 +56,6 @@ def layout_sql(year: int, buildings: list[Building]) -> tuple[str, str]:
             f"SELECT 100.0 + height AS Elevation, 100.0 AS Z, height AS EleZ, "
             f"{lonlat} AS geom FROM {source}",
             "EPSG:4326",
-        )
-    if year == 2026:
-        return (
-            f"SELECT 4000000 + id AS buildingid, 'City Planning' AS source, "
-            f"height AS bldgheight, {mercator} AS geom "
-            f"FROM {source}, (SELECT unnest([1, 2])) AS piece",
-            "EPSG:3857",
         )
     return (
         f"SELECT 0.0 AS MIN_HEIGHT, height + 10 AS MAX_HEIGHT, "

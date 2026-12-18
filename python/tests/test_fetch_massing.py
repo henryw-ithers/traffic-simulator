@@ -10,8 +10,8 @@ from osm_fixtures import fake_download, fake_get
 from traffic_sim.fetch import fetch
 
 TODAY = date(2026, 12, 14)
-# 2016 to 2026, no 2024: the City published none.
-YEARS = [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2025, 2026]
+# No 2024: the City published none. Not 2026: published after the latest count.
+YEARS = [2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2025]
 
 
 def run_fetch(raw_dir: Path, force: bool = False, today: date = TODAY) -> None:
@@ -37,4 +37,4 @@ def test_fetch_skips_massing_already_downloaded_unless_forced(tmp_path: Path) ->
     run_fetch(tmp_path, today=date(2026, 12, 15))
     assert not (tmp_path / "3d-massing" / "2026-12-15").exists()
     run_fetch(tmp_path, force=True, today=date(2026, 12, 15))
-    assert len(list((tmp_path / "3d-massing" / "2026-12-15").iterdir())) == 10
+    assert len(list((tmp_path / "3d-massing" / "2026-12-15").iterdir())) == 9
