@@ -95,6 +95,19 @@ LightGBM names and aliases ``hyperparameters`` can't also set when it is set.
 Configs from before #49 set them, if at all, in ``hyperparameters``."""
 
 
+class QuantileSettings(BaseModel):
+    """One quantile model's own LightGBM settings (ADR-0015 amendment 1). One
+    left out is the shared one; ``hyperparameters`` lists only what differs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    learning_rate: float | None = None
+    bagging_fraction: float | None = None
+    bagging_freq: int | None = None
+    lambda_l1: float | None = None
+    hyperparameters: dict[str, int | float | str | bool] = {}
+
+
 class ModelConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -153,6 +166,27 @@ class ModelConfig(BaseModel):
     bagging_freq: int | None = Field(default=None, ge=1)
     # lightgbm only (issue #49): the L1 penalty on leaf values
     lambda_l1: float | None = Field(default=None, ge=0)
+    # lightgbm only (ADR-0015 amendment 1): settings of one quantile's model,
+    # over the shared ones above; ``for_quantile`` combines them
+    quantile_settings: dict[Literal["q10", "q50", "q90"], QuantileSettings] | None = (
+        None
+    )
+
+    def for_quantile(self, name: str) -> ModelConfig:
+        """The Model Config the ``name`` (``q10``, ``q50`` or ``q90``) model
+        trains with: this one with that entry of ``quantile_settings``, if any,
+        in place of the shared settings, and no such section. Raises
+        ValidationError if the combined settings aren't a valid config."""
+        if self.quantile_settings is None:
+            return self
+        own = self.quantile_settings.get(name, QuantileSettings())
+        # shortcut: a hyperparameter is replaced by its own name only; an entry
+        # naming a shared one by a LightGBM alias would need the alias resolved
+        return ModelConfig.model_validate(
+            self.model_dump(exclude={"quantile_settings"})
+            | own.model_dump(exclude_none=True)
+            | {"hyperparameters": self.hyperparameters | own.hyperparameters}
+        )
 
     @property
     def typed_parameters(self) -> dict[str, int | float]:
@@ -208,6 +242,7 @@ class ModelConfig(BaseModel):
                 or self.target_transform != "none"
                 or self.calibrate_band
                 or self.typed_parameters
+                or self.quantile_settings is not None
                 or {
                     "num_boost_round",
                     "early_stopping_rounds",
@@ -221,7 +256,8 @@ class ModelConfig(BaseModel):
                     "num_boost_round, early_stopping_rounds, "
                     "early_stopping_min_rounds, early_stopping_min_improvement, "
                     "pandemic_weight, history_mask_share, target_transform, "
-                    f"calibrate_band or {', '.join(TYPED_PARAMETERS)} "
+                    f"calibrate_band, {', '.join(TYPED_PARAMETERS)} "
+                    "or quantile_settings "
                     "(its grouping keys are fixed)"
                 )
         else:
@@ -247,6 +283,11 @@ class ModelConfig(BaseModel):
                     "exclude_pandemic_period is historical_average only; "
                     "lightgbm uses pandemic_weight or the pandemic_period feature"
                 )
+            for name in self.quantile_settings or {}:
+                try:
+                    self.for_quantile(name)
+                except ValidationError as error:
+                    raise ValueError(f"quantile_settings {name}: {error}") from error
         return self
 
 

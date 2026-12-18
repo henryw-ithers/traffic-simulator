@@ -17,7 +17,9 @@ from the ``refit_`` columns, whose neighbours may be validation intersections.
 With the Model Config's ``target_transform``
 ``sqrt`` (issue #39) every model, selection and refit, learns the square root
 of the volume, and each prediction is clipped at 0 and squared back to
-vehicles before anything else reads it. The three predictions are sorted per
+vehicles before anything else reads it. Each model trains with its own
+``quantile_settings``, if any, over the shared ones, its stopping scaled to its
+own learning rate (ADR-0015 amendment 1). The three predictions are sorted per
 row so q10 <= q50 <= q90.
 
 Permutation importance (``importance.mae_importance``): the validation q50
@@ -186,6 +188,17 @@ def widened(band: np.ndarray, w: np.ndarray | float) -> np.ndarray:
     out[:, 0] = np.minimum(low, band[:, 1])
     out[:, 2] = np.maximum(high, band[:, 1])
     return out
+
+
+def lightgbm_parameters(config: ModelConfig, alpha: float) -> dict:
+    """The LightGBM parameters of the model for the ``alpha`` quantile, from
+    its own Model Config (``ModelConfig.for_quantile``)."""
+    params = dict(config.hyperparameters) | config.typed_parameters
+    if "force_row_wise" not in params:
+        params.setdefault("force_col_wise", True)  # deterministic needs one
+    return params | {"objective": "quantile", "alpha": alpha,
+                     "random_state": config.seed, "deterministic": True,
+                     "verbosity": -1}  # fmt: skip
 
 
 def volume_from(config: ModelConfig) -> Callable[[np.ndarray], np.ndarray]:
@@ -383,13 +396,7 @@ def quantile_lightgbm(
     )
     weight[pandemic.to_numpy(bool)] = config.pandemic_weight
 
-    params = dict(config.hyperparameters) | config.typed_parameters
-    # stopping scaled to the learning rate (issue #49); unscaled at 0.1
-    rounds, patience = config.num_boost_round, config.scaled_early_stopping_rounds
-    if "force_row_wise" not in params:
-        params.setdefault("force_col_wise", True)  # deterministic needs one
-    params |= {"objective": "quantile", "random_state": config.seed,
-               "deterministic": True, "verbosity": -1}  # fmt: skip
+    rounds = config.num_boost_round
 
     # the target the models learn, and the way back to vehicles
     to_volume = volume_from(config)
@@ -399,9 +406,9 @@ def quantile_lightgbm(
         target = y
 
     def fit(
-        x: pd.DataFrame, rows: pd.Series, alpha: float, n: int, **kwargs
+        x: pd.DataFrame, rows: pd.Series, params: dict, n: int, **kwargs
     ) -> lgb.LGBMRegressor:
-        model = lgb.LGBMRegressor(n_estimators=n, alpha=alpha, **params)
+        model = lgb.LGBMRegressor(n_estimators=n, **params)
         return model.fit(x[rows], target[rows], sample_weight=weight[rows], **kwargs)
 
     min_delta = pinball_min_delta(config, y[valid], weight[valid])
@@ -414,13 +421,18 @@ def quantile_lightgbm(
     ):
         if only and name != only:
             continue
+        own = config.for_quantile(name)
+        params = lightgbm_parameters(own, alpha)
+        # stopping scaled to the learning rate (issue #49); unscaled at 0.1
         stopping = early_stopping_from(
-            patience, config.scaled_early_stopping_min_rounds, min_delta
+            own.scaled_early_stopping_rounds,
+            own.scaled_early_stopping_min_rounds,
+            min_delta,
         )
         selected = fit(
             x,
             train,
-            alpha,
+            params,
             rounds,
             eval_X=(x[valid],),
             eval_y=(target[valid],),
@@ -434,7 +446,7 @@ def quantile_lightgbm(
         if confirmation.any():
             predicted[confirmation, i] = to_volume(selected.predict(x[confirmation]))
         if test.any():
-            refit = fit(x_refit, fit_sets, alpha, best[name])
+            refit = fit(x_refit, fit_sets, params, best[name])
             predicted[test, i] = to_volume(refit.predict(x_refit[test]))
             refit_models[name] = refit.booster_
         if name == (only or "q50"):

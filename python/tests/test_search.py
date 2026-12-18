@@ -299,3 +299,17 @@ def test_cli_search(world: Path, capsys) -> None:
     bad = write_settings(world, "bad", quantile="q25")
     assert main(["search", str(bad)]) == 1
     assert "bad.yaml" in capsys.readouterr().err
+
+
+def test_a_base_config_s_quantile_settings_leave_an_ordinary_winner(
+    world: Path,
+) -> None:
+    base = yaml.safe_load((world / "base.yaml").read_text())
+    base["quantile_settings"] = {
+        "q10": {"hyperparameters": {"max_depth": 2}},
+        "q90": {"hyperparameters": {"max_depth": 3}},
+    }
+    (world / "base.yaml").write_text(yaml.safe_dump(base))
+    winner = load_model_config(run_search(world, quantile="q10", max_tries=1))
+    assert winner.quantile_settings is None
+    assert winner.hyperparameters["max_depth"] == 2

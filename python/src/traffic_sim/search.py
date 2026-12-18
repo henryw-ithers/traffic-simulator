@@ -242,6 +242,8 @@ def search(
     base = load_model_config(settings.base_config)
     if base.model != "lightgbm":
         raise BuildError(f"{settings.base_config} is not a lightgbm Model Config")
+    # any settings it has for this quantile; the winner is for one model
+    base = base.for_quantile(settings.quantile)
     for corner in ("low", "high"):  # every try's config must validate
         params = {k: getattr(r, corner) for k, r in settings.ranges}
         try:

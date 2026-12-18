@@ -82,4 +82,4 @@ quantile_settings:
 **Action items.**
 
 1. [x] Henry: accept or amend this amendment. Accepted 2026-12-18.
-2. [ ] Add the section to the Model Config and training, before the settings search runs (#53).
+2. [x] Add the section to the Model Config and training, before the settings search runs (#53).

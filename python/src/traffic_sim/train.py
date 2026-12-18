@@ -242,6 +242,18 @@ def train(
             "early_stopping_rounds_used": config.scaled_early_stopping_rounds,
             "early_stopping_min_rounds_used": config.scaled_early_stopping_min_rounds,
         }
+    if config.quantile_settings is not None:  # what each model trained with
+        for name in fitted.best_iteration:
+            own = config.for_quantile(name)
+            params |= {
+                f"hp_{k}_{name}": v
+                for k, v in (own.hyperparameters | own.typed_parameters).items()
+            } | {
+                f"early_stopping_rounds_used_{name}": own.scaled_early_stopping_rounds,
+                f"early_stopping_min_rounds_used_{name}": (
+                    own.scaled_early_stopping_min_rounds
+                ),
+            }
     with mlflow.start_run(
         experiment_id=use_mlflow(mlflow_dir), run_name=config.name
     ) as run:
