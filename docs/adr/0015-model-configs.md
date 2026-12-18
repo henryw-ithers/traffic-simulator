@@ -39,3 +39,47 @@
 
 1. [x] Henry: review and accept or amend this ADR. Accepted 2026-12-04.
 2. [ ] Add the Model Config pydantic model and `train CONFIG` (issue #18).
+
+---
+
+## Amendment 1: optional settings for each quantile model
+
+**Status:** Accepted (Henry, 2026-12-18)
+
+**Context.** The Volume Model is three LightGBM models: q10, q50 and q90. Part 2b ([#40](https://github.com/henryw-ithers/traffic-simulator/issues/40)) searches settings for each one separately ([ADR-0018](0018-optuna-settings-search.md)), but a Model Config holds one set of LightGBM settings that all three share. Three search winners can't be trained as one Volume Model.
+
+**Decision.** Section 1 gains:
+
+- A LightGBM Model Config may have a `quantile_settings` section with an entry for any of `q10`, `q50` and `q90`. An entry can set only what the search tunes: `learning_rate`, `bagging_fraction`, `bagging_freq`, `lambda_l1` and `hyperparameters`.
+- A setting in an entry replaces the shared one for that model. `hyperparameters` are replaced name by name, so an entry lists only what differs. Anything not listed comes from the shared settings.
+- Each model's minimum rounds and patience are scaled by its own learning rate.
+- The same checks apply to an entry as to the shared settings, after the two are combined. `historical_average` configs refuse the section.
+- Everything else stays shared: the features, seed, split, provenance, target transform, sample weights, history masking, stopping rules and calibration.
+
+```yaml
+learning_rate: 0.1          # shared
+hyperparameters: {num_leaves: 63, min_data_in_leaf: 50}
+quantile_settings:
+  q90:
+    learning_rate: 0.05     # q90 only
+    hyperparameters: {num_leaves: 31}   # min_data_in_leaf stays 50
+```
+
+**Options considered.**
+
+| Option | Assessment |
+|---|---|
+| A section for each model in one file (chosen) | One file still says what produced a result. Existing configs don't change. |
+| Three Model Configs, one per model | A result would depend on three files that must agree on features, seed and split, and something would have to check that they do. |
+| The q50 winner's settings for all three models | No new code, but the q10 and q90 searches would be wasted. |
+
+**Consequences.**
+
+- Configs without the section train exactly as before, so earlier results still reproduce.
+- MLflow logs the settings each model was trained with, not only the shared ones.
+- How the q10 and q90 models' minimum improvement for early stopping is set is a separate decision, not covered here.
+
+**Action items.**
+
+1. [x] Henry: accept or amend this amendment. Accepted 2026-12-18.
+2. [ ] Add the section to the Model Config and training, before the settings search runs (#53).
