@@ -19,6 +19,7 @@ One count a year in 2000, 2001, 2002, 2009, 2014, 2015, 2017, 2018, 2020 and
 """
 
 import json
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -83,10 +84,8 @@ def hour(c: dict) -> list[dict]:
     ]  # fmt: skip
 
 
-@pytest.fixture(scope="module")
-def facility(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[int, str], str]:
-    """``bike_facility`` by (count year, approach)."""
-    tmp = tmp_path_factory.mktemp("bike_lanes")
+def write_world(tmp: Path) -> Path:
+    """Build the world under ``tmp``; returns its examples table."""
     study_area = tmp / "study_area.geojson"
     study_area.write_text(json.dumps(STUDY_AREA))
     data_dir, raw_dir = tmp / "data", tmp / "data" / "raw"
@@ -100,14 +99,25 @@ def facility(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[int, str], 
     write_gtfs(raw_dir)
     write_cycling_network(raw_dir, BIKEWAYS)
     build(raw_dir, data_dir, study_area=study_area)
-    examples(data_dir, tmp / "examples")
-    result = duckdb.connect().execute(f"""
-        SELECT DISTINCT year, approach, bike_facility
-        FROM '{tmp / "examples" / "examples.parquet"}'
-        """)
-    rows = result.fetchall()
-    assert len(rows) == len({(year, approach) for year, approach, _ in rows})
-    return {(year, approach): kind for year, approach, kind in rows}
+    examples(data_dir, data_dir / "marts")
+    return data_dir / "marts" / "examples.parquet"
+
+
+@pytest.fixture(scope="module")
+def rows(tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[int, str], tuple]:
+    """``bike_facility`` and its source year by (count year, approach)."""
+    made = write_world(tmp_path_factory.mktemp("bike_lanes"))
+    found = duckdb.sql(f"""
+        SELECT DISTINCT year, approach, bike_facility, bike_facility_known_from
+        FROM '{made}'
+        """).fetchall()
+    assert len(found) == len({row[:2] for row in found})
+    return {row[:2]: row[2:] for row in found}
+
+
+@pytest.fixture(scope="module")
+def facility(rows: dict) -> dict[tuple[int, str], str]:
+    return {key: kind for key, (kind, _) in rows.items()}
 
 
 def test_each_approach_gets_the_facility_on_its_own_leg(facility: dict) -> None:
@@ -143,3 +153,14 @@ def test_between_install_and_upgrade_the_type_is_unknown(facility: dict) -> None
     assert facility[2014, "S"] == unknown
     assert facility[2018, "S"] is None
     assert facility[2020, "S"] == "buffered lane"
+
+
+def test_the_year_a_facility_rests_on_is_recorded_for_the_leak_audit(
+    rows: dict,
+) -> None:
+    assert rows[2017, "W"][1] == 2015  # installed; its earlier type unknown
+    assert rows[2023, "W"][1] == 2020  # today's type, from the upgrade
+    assert rows[2023, "S"][1] == 2018  # from the conversion
+    assert rows[2023, "E"][1] == 2001
+    assert rows[2014, "W"][1] is None  # not installed yet
+    assert rows[2023, "N"][1] is None  # no bikeway

@@ -469,6 +469,7 @@ def examples(
                     fs.floor_space_500m_m2,
                     fs.snapshot_date AS floor_space_snapshot_date,
                     {bike_facility_sql(bool(bike_sources))} AS bike_facility,
+                    bl.known_from AS bike_facility_known_from,
                     bz.businesses_500m, bz.businesses_snapshot_date,
                     w.temperature_c, w.rain_or_snow_falling, w.rain_mm,
                     w.snow_on_ground_cm,

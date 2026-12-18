@@ -41,6 +41,7 @@ NOT_FEATURES = {
     "ttc_timetable_date",  # issue #46
     "floor_space_snapshot_date",  # issue #44
     "businesses_snapshot_date",
+    "bike_facility_known_from",  # issue #47
     # Which source filled the lane features (issue #31).
     "lanes_source",
     "parking_source",
