@@ -44,7 +44,7 @@
 
 ## Amendment 1: optional settings for each quantile model
 
-**Status:** Proposed (2026-12-18). Henry chose this option on 2026-12-18; the text below awaits his acceptance.
+**Status:** Accepted (Henry, 2026-12-18)
 
 **Context.** The Volume Model is three LightGBM models: q10, q50 and q90. Part 2b ([#40](https://github.com/henryw-ithers/traffic-simulator/issues/40)) searches settings for each one separately ([ADR-0018](0018-optuna-settings-search.md)), but a Model Config holds one set of LightGBM settings that all three share. Three search winners can't be trained as one Volume Model.
 
@@ -81,5 +81,5 @@ quantile_settings:
 
 **Action items.**
 
-1. [ ] Henry: accept or amend this amendment.
+1. [x] Henry: accept or amend this amendment. Accepted 2026-12-18.
 2. [ ] Add the section to the Model Config and training, before the settings search runs (#53).
