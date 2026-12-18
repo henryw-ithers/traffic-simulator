@@ -345,7 +345,9 @@ def search(
                 mlflow.set_tag("state", "complete")
                 mlflow.log_metrics(
                     {"validation_pinball_loss": loss, "best_iteration": best,
-                     "rounds_trained": fitted.rounds_trained[settings.quantile]}
+                     "rounds_trained": fitted.rounds_trained[settings.quantile],
+                     "early_stopping_min_delta":
+                         fitted.min_delta[settings.quantile]}
                 )  # fmt: skip
                 mlflow.log_artifact(str(curve_file))
         if spent:

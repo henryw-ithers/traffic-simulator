@@ -171,7 +171,10 @@ def train(
         artifacts += [importance_file, curve_file]
         params |= {f"best_iteration_{k}": v for k, v in fitted.best_iteration.items()}
         params |= {f"rounds_trained_{k}": v for k, v in fitted.rounds_trained.items()}
-        params["early_stopping_min_delta"] = fitted.min_delta
+        params["early_stopping_min_delta"] = fitted.min_delta["q50"]
+        params |= {
+            f"early_stopping_min_delta_{k}": v for k, v in fitted.min_delta.items()
+        }
         if fitted.widenings is not None:
             params |= {
                 f"widening_{group}": value
@@ -236,6 +239,7 @@ def train(
             "hp_early_stopping_min_improvement": (
                 config.early_stopping_min_improvement
             ),
+            "hp_min_improvement_by_quantile": config.min_improvement_by_quantile,
             "hp_target_transform": config.target_transform,
             "calibrate_band": config.calibrate_band,
             # as scaled to the learning rate (issue #49)

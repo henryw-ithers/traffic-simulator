@@ -83,6 +83,13 @@ REFIT_NEIGHBOURS = ["street_neighbour_volume", "street_neighbour_km"]
 """Features whose ``refit_`` column (see ``examples``) the refit reads instead."""
 
 
+MIN_IMPROVEMENT_SHARES = {"q10": 0.43, "q50": 1.0, "q90": 0.58}
+"""Each model's ``min_delta`` over q50's with ``min_improvement_by_quantile``:
+its mean validation pinball loss over q50's, so that each minimum improvement is
+the same share of the model's own error. Measured in square-root units on part
+2a's final model (MLflow run ee4acfe8): q10 0.448, q50 1.051, q90 0.607."""
+
+
 def blank_history(
     x: pd.DataFrame,
     frame: pd.DataFrame,
@@ -234,9 +241,9 @@ def early_stopping_from(
 
 
 def pinball_min_delta(
-    config: ModelConfig, volume: np.ndarray, weight: np.ndarray
+    config: ModelConfig, volume: np.ndarray, weight: np.ndarray, name: str
 ) -> float:
-    """Early stopping's ``min_delta`` for the Model Config's minimum
+    """The ``name`` model's early stopping ``min_delta`` for the Model Config's minimum
     improvement, which is in vehicles of validation MAE; ``volume`` and
     ``weight`` are the validation rows' volumes and early-stopping weights.
 
@@ -249,11 +256,16 @@ def pinball_min_delta(
     error in square roots. So an improvement of d vehicles of MAE is one of
     d / (2 * mean(sqrt(c))) in square roots, and half that in pinball loss:
     ``min_delta = d / (4 * mean(sqrt(c)))``, the mean weighted like the loss.
-    The q10 and q90 models, which have no MAE, stop on the same ``min_delta``.
+    The q10 and q90 models have no MAE. They stop on the same ``min_delta``,
+    or, with ``min_improvement_by_quantile``, on its
+    ``MIN_IMPROVEMENT_SHARES``: their pinball losses are smaller than q50's, so
+    the same ``min_delta`` is a larger share of their error.
     """
     min_delta = config.early_stopping_min_improvement / 2
     if config.sqrt_target and min_delta:
         min_delta /= 2 * np.average(np.sqrt(volume), weights=weight)
+    if config.min_improvement_by_quantile:
+        min_delta *= MIN_IMPROVEMENT_SHARES[name]
     return float(min_delta)
 
 
@@ -323,7 +335,7 @@ class LightGBMResult:
     # quantile metric, the weighted pinball loss) at every round it trained,
     # columns ``round`` and ``validation_pinball_loss`` (issue #39)
     curve: pd.DataFrame
-    min_delta: float  # early stopping's, from ``pinball_min_delta``
+    min_delta: dict[str, float]  # per quantile, from ``pinball_min_delta``
     # per quantile, the refit model that predicted the test sets; empty with
     # ``only``, ``confirm`` or without test rows (issue #37)
     refit_models: dict[str, lgb.Booster]
@@ -411,7 +423,7 @@ def quantile_lightgbm(
         model = lgb.LGBMRegressor(n_estimators=n, **params)
         return model.fit(x[rows], target[rows], sample_weight=weight[rows], **kwargs)
 
-    min_delta = pinball_min_delta(config, y[valid], weight[valid])
+    min_delta: dict[str, float] = {}
     predicted = np.zeros((len(frame), len(QUANTILE_COLUMNS)))
     best: dict[str, int] = {}
     trained: dict[str, int] = {}
@@ -422,12 +434,13 @@ def quantile_lightgbm(
         if only and name != only:
             continue
         own = config.for_quantile(name)
+        min_delta[name] = pinball_min_delta(config, y[valid], weight[valid], name)
         params = lightgbm_parameters(own, alpha)
         # stopping scaled to the learning rate (issue #49); unscaled at 0.1
         stopping = early_stopping_from(
             own.scaled_early_stopping_rounds,
             own.scaled_early_stopping_min_rounds,
-            min_delta,
+            min_delta[name],
         )
         selected = fit(
             x,

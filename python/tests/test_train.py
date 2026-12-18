@@ -1392,3 +1392,56 @@ def test_quantile_settings_are_lightgbm_only() -> None:
             name="b", model="historical_average", seed=0, split="s.yaml",
             quantile_settings={"q10": {"lambda_l1": 1}},
         )  # fmt: skip
+
+
+# --- Each quantile model's own minimum improvement (spec #40, story 49) -----
+
+
+def test_each_model_can_stop_on_its_own_share_of_the_minimum_improvement(
+    run_dir: Path,
+) -> None:
+    fields = {
+        "num_boost_round": 400,
+        "early_stopping_rounds": 1,
+        "hyperparameters": BASE_HYPERPARAMETERS,
+        "target_transform": "sqrt",
+    }
+    same, same_params = full_run(
+        run_dir, "same", early_stopping_min_improvement=4, **fields
+    )
+    _, params = full_run(
+        run_dir, "shares", early_stopping_min_improvement=4,
+        min_improvement_by_quantile=True, **fields,
+    )  # fmt: skip
+    shared = float(same_params["early_stopping_min_delta"])
+    for q, share in [("q10", 0.43), ("q50", 1), ("q90", 0.58)]:
+        assert float(same_params[f"early_stopping_min_delta_{q}"]) == shared
+        own = float(params[f"early_stopping_min_delta_{q}"])
+        assert np.isclose(own, share * shared)
+    assert float(params["early_stopping_min_delta"]) == shared  # q50's, as before
+    assert params["hp_min_improvement_by_quantile"] == "True"
+    assert "hp_min_improvement_by_quantile" in same_params
+    assert saved_trees(run_dir / "shares", "q50") == saved_trees(
+        run_dir / "same", "q50"
+    )
+    # q10 stops where a config with 0.43 of the minimum improvement stops it
+    _, scaled = full_run(
+        run_dir, "scaled", early_stopping_min_improvement=4 * 0.43, **fields
+    )
+    assert params["best_iteration_q10"] == scaled["best_iteration_q10"]
+    assert params["best_iteration_q10"] != same_params["best_iteration_q10"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"model": "historical_average", "features": [], "hyperparameters": {}}],
+)
+def test_a_minimum_improvement_by_quantile_needs_lightgbm_and_sqrt(
+    tmp_path: Path, fields: dict
+) -> None:
+    config = write_config(
+        tmp_path / "bad.yaml", min_improvement_by_quantile=True, **fields
+    )
+    with pytest.raises(BuildError, match="min_improvement_by_quantile") as error:
+        load_model_config(config)
+    assert "Extra inputs" not in str(error.value)

@@ -77,7 +77,7 @@ quantile_settings:
 
 - Configs without the section train exactly as before, so earlier results still reproduce.
 - MLflow logs the settings each model was trained with, not only the shared ones.
-- How the q10 and q90 models' minimum improvement for early stopping is set is a separate decision, not covered here.
+- How the q10 and q90 models' minimum improvement for early stopping is set is a separate decision, not covered here (see `min_improvement_by_quantile` in `python/src/traffic_sim/model_config.py`).
 
 **Action items.**
 

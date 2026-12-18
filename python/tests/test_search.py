@@ -313,3 +313,27 @@ def test_a_base_config_s_quantile_settings_leave_an_ordinary_winner(
     winner = load_model_config(run_search(world, quantile="q10", max_tries=1))
     assert winner.quantile_settings is None
     assert winner.hyperparameters["max_depth"] == 2
+
+
+def test_a_search_stops_its_quantile_on_its_share_of_the_minimum_improvement(
+    world: Path,
+) -> None:
+    write_config(
+        world / "base.yaml", target_transform="sqrt",
+        early_stopping_min_improvement=2, min_improvement_by_quantile=True,
+    )  # fmt: skip
+    min_delta = {}
+    for q in ("q10", "q50", "q90"):
+        winner = run_search(world, q, quantile=q, max_tries=1)
+        assert load_model_config(winner).min_improvement_by_quantile
+        mlflow.set_tracking_uri(
+            f"sqlite:///{(world / 'mlflow' / 'mlflow.db').as_posix()}"
+        )
+        [run] = mlflow.search_runs(
+            search_all_experiments=True, output_format="list",
+            filter_string=f"params.try = '0' and params.quantile = '{q}'",
+        )  # fmt: skip
+        min_delta[q] = run.data.metrics["early_stopping_min_delta"]
+    assert min_delta["q50"] > 0
+    assert min_delta["q10"] == pytest.approx(0.43 * min_delta["q50"])
+    assert min_delta["q90"] == pytest.approx(0.58 * min_delta["q50"])

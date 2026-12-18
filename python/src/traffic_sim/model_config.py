@@ -127,6 +127,11 @@ class ModelConfig(BaseModel):
     # validation MAE; quantile_lightgbm converts it to the pinball-loss units
     # early stopping measures (0: any improvement counts; issue #39)
     early_stopping_min_improvement: float = Field(default=0.0, ge=0)
+    # lightgbm with target_transform ``sqrt`` only: the q10 and q90 models'
+    # minimum improvement is the same share of their own error as q50's is of
+    # its (quantile_lightgbm.MIN_IMPROVEMENT_SHARES), not q50's own (Henry,
+    # 2026-12-18; spec #40, user story 49)
+    min_improvement_by_quantile: bool = False
     # lightgbm only: ``sqrt`` trains every quantile model on the square root of
     # the volume and squares its predictions back (negatives clipped to 0)
     # before any metric, band or prediction file; a quantile of the square
@@ -241,6 +246,7 @@ class ModelConfig(BaseModel):
                 or self.history_mask_share
                 or self.target_transform != "none"
                 or self.calibrate_band
+                or self.min_improvement_by_quantile
                 or self.typed_parameters
                 or self.quantile_settings is not None
                 or {
@@ -255,6 +261,7 @@ class ModelConfig(BaseModel):
                     "historical_average takes no features, hyperparameters, "
                     "num_boost_round, early_stopping_rounds, "
                     "early_stopping_min_rounds, early_stopping_min_improvement, "
+                    "min_improvement_by_quantile, "
                     "pandemic_weight, history_mask_share, target_transform, "
                     f"calibrate_band, {', '.join(TYPED_PARAMETERS)} "
                     "or quantile_settings "
@@ -274,6 +281,11 @@ class ModelConfig(BaseModel):
                         f"{name} is set, so hyperparameters can't also set "
                         f"{', '.join(twice)}"
                     )
+            if self.min_improvement_by_quantile and not self.sqrt_target:
+                raise ValueError(
+                    "min_improvement_by_quantile needs target_transform sqrt: its "
+                    "shares were measured in square-root units"
+                )
             if (self.bagging_fraction is None) != (self.bagging_freq is None):
                 raise ValueError(
                     "set both bagging_fraction and bagging_freq, or neither"
