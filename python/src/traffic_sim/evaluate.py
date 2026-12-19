@@ -17,18 +17,27 @@ Predictions table contract (any number of models and test sets):
 - ``is_peak`` (boolean): the hour is an AM or PM peak hour.
 - ``is_signalized`` (boolean): the intersection has a full traffic signal on a
   signal system (from the examples).
+- ``counted_before`` (boolean, optional): the model saw an earlier count at
+  the intersection, so its band is the ``counted before`` calibration group's
+  (issue #50). Without it, ``COUNTED_BEFORE`` decides.
 
 Metrics table: ``model``, ``test_set``, ``slice``, ``slice_value``, ``n``,
 ``mae`` (vehicles per hour), ``geh_under_5_share`` and ``band_coverage`` (share
 of rows with q10 <= volume <= q90). Slice ``all`` (value ``all``) is the whole
 test set. Slice ``headline`` (D6 on #13) is signalized intersections at
-peak hours: its ``true`` value is the headline number. The test sets are Study
-Area only, so it needs no Study Area flag. GEH = sqrt(2(m - c)^2 / (m + c))
-on hourly flows, taken as 0 when m + c = 0.
+peak hours: its ``true`` value is the headline number. Slice
+``calibration_group`` is ``counted before`` or ``never counted``. With
+``--filled COLUMNS`` (spec #40, user story 46), slice ``filled: <columns>`` is
+``all filled`` or ``any blank``, by the examples' columns the predictions table
+carries, whether or not the model uses them, so two runs on the same examples
+are compared on the same rows. The test
+sets are Study Area only, so it needs no Study Area flag. GEH =
+sqrt(2(m - c)^2 / (m + c)) on hourly flows, taken as 0 when m + c = 0.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import duckdb
@@ -65,7 +74,15 @@ SLICES = {
         ELSE '11+' END""",
     "peak": "is_peak::VARCHAR",
     "headline": "(is_signalized AND is_peak)::VARCHAR",
+    "calibration_group": """CASE WHEN counted_before THEN 'counted before'
+        ELSE 'never counted' END""",
 }
+
+COUNTED_BEFORE = "NOT never_counted AND years_since_last_count IS NOT NULL"
+"""SQL: the row's calibration group (issue #50), true where the intersection
+had an earlier count the model could see. Right for the test sets and for
+``predict``; a LightGBM run also takes out its selection rows at intersections
+whose history it blanked, and writes the ``counted_before`` column."""
 
 # a negative prediction is a flow of 0 for GEH
 GEH_UNDER_5 = """CASE WHEN greatest(q50, 0) + volume = 0 THEN 0
@@ -74,8 +91,9 @@ GEH_UNDER_5 = """CASE WHEN greatest(q50, 0) + volume = 0 THEN 0
 """SQL: the row's GEH (q50 against volume) is under 5."""
 
 
-def evaluate(predictions: Path, out: Path) -> None:
-    """Write the metrics table for ``predictions`` to ``out``.
+def evaluate(predictions: Path, out: Path, filled: Sequence[str] = ()) -> None:
+    """Write the metrics table for ``predictions`` to ``out``, with a slice by
+    whether the ``filled`` columns, if any are named, are all filled.
 
     Raises BuildError if the predictions table is missing or lacks a column.
     """
@@ -84,13 +102,22 @@ def evaluate(predictions: Path, out: Path) -> None:
     source = f"read_parquet({sql_string(predictions)})"
     con = duckdb.connect()
     present = set(con.sql(f"SELECT * FROM {source}").columns)
-    for column in PREDICTION_COLUMNS:
+    for column in [*PREDICTION_COLUMNS, *filled]:
         if column not in present:
             raise BuildError(f"{predictions} is missing column {column}")
+    slices = dict(SLICES)
+    all_filled = "true"
+    if filled:
+        blank = " OR ".join(f'"{column}" IS NULL' for column in filled)
+        all_filled = f"NOT ({blank})"
+        slices[f"filled: {', '.join(filled)}"] = (
+            "CASE WHEN all_filled THEN 'all filled' ELSE 'any blank' END"
+        )
     sliced = " UNION ALL ".join(
-        f"SELECT *, '{name}' AS slice, {value} AS slice_value FROM scored"
-        for name, value in SLICES.items()
+        f"SELECT *, {sql_string(name)} AS slice, {value} AS slice_value FROM scored"
+        for name, value in slices.items()
     )
+    counted_before = "counted_before" if "counted_before" in present else COUNTED_BEFORE
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     con.execute(f"""
         COPY (
@@ -98,6 +125,8 @@ def evaluate(predictions: Path, out: Path) -> None:
                 SELECT
                     model, test_set, never_counted, road_class_group,
                     years_since_last_count, is_peak, is_signalized,
+                    {counted_before} AS counted_before,
+                    {all_filled} AS all_filled,
                     abs(q50 - volume) AS error,
                     {GEH_UNDER_5} AS geh_under_5,
                     volume BETWEEN q10 AND q90 AS in_band

@@ -1,0 +1,87 @@
+# Model Config (ADR-0015): lightgbm_part2b_base.yaml with another seed, to
+# measure run-to-run noise (#52). Run with `train --q50-only`.
+name: lightgbm_part2b_base_seed20261220
+model: lightgbm
+features:
+  - hour
+  - day_of_week
+  - month
+  - year
+  - is_peak
+  - approach
+  - movement
+  - highest_road_class
+  - lowest_road_class
+  - leg_count
+  - road_class_group
+  - signal_system
+  - control_mode
+  - longitude
+  - latitude
+  - years_since_last_count
+  - layout_history_known
+  - street_neighbour_volume
+  - street_neighbour_km
+  - through_route_km
+  - crossing_route_km
+  - betweenness
+  - last_volume
+  - years_since_last_volume
+  - approach_lanes
+  - through_lanes
+  - left_turn_lanes
+  - right_turn_lanes
+  - effective_lanes
+  - approach_one_way
+  - exit_one_way
+  - onward_route_km
+  - movement_betweenness
+  - movement_betweenness_time
+  - expressway_ramp_km
+  - next_signal_km
+hyperparameters:
+  learning_rate: 0.1
+  num_leaves: 63
+  min_data_in_leaf: 50
+  feature_fraction: 0.9
+  lambda_l2: 1.0
+num_boost_round: 30000  # a safety net no run should reach (Henry, 2026-12-12, #39)
+early_stopping_rounds: 500
+early_stopping_min_rounds: 2000  # Henry, 2026-12-11 (#36)
+# stop once 500 rounds bring less than 0.05 vehicles of validation MAE,
+# about a twelfth of the MAE noise width (0.6); Henry, 2026-12-12 (#39)
+early_stopping_min_improvement: 0.05
+target_transform: sqrt  # train on sqrt(volume), square predictions back
+seed: 20261220
+split: ../../src/traffic_sim/reference/split.yaml
+# the sources and download dates of the examples; train refuses any others
+provenance:
+  - dataset: 3d-massing
+    download_date: 2026-12-14
+  - dataset: cycling-network
+    download_date: 2026-12-14
+  - dataset: eccc-climate-daily
+    download_date: 2026-12-17
+  - dataset: eccc-climate-hourly
+    download_date: 2026-12-17
+  - dataset: geofabrik-ontario
+    download_date: 2026-12-08
+  - dataset: geofabrik-ontario-snapshots
+    download_date: 2026-12-09
+  - dataset: intersection-file-city-of-toronto
+    download_date: 2026-12-04
+  - dataset: statcan-census
+    download_date: 2026-12-17
+  - dataset: toronto-centreline-tcl
+    download_date: 2026-12-04
+  - dataset: traffic-signals-tabular
+    download_date: 2026-12-04
+  - dataset: traffic-volumes-at-intersections-for-all-modes
+    download_date: 2026-12-04
+  - dataset: ttc-gtfs-archive
+    download_date: 2026-12-17
+  - dataset: ttc-routes-and-schedules
+    download_date: 2026-12-08
+pandemic_weight: 0.5  # pandemic-period training examples count half
+pandemic_end: 2022-12-31
+history_mask_share: 0.25

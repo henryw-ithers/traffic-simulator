@@ -11,6 +11,8 @@ from pathlib import Path
 
 import duckdb
 
+from traffic_sim.businesses import stage_osm_businesses
+from traffic_sim.census import stage_census_blocks
 from traffic_sim.layout_history import load_layout_history
 from traffic_sim.marts import (
     add_screening_fields,
@@ -20,14 +22,18 @@ from traffic_sim.marts import (
     build_signals_mart,
     build_turning_volumes_marts,
 )
+from traffic_sim.massing import stage_massing
 from traffic_sim.osm import stage_osm, stage_osm_history
 from traffic_sim.staging import (
     stage_centreline_intersections,
     stage_centreline_segments,
+    stage_cycling_network,
     stage_phase_events,
     stage_signals,
     stage_tmc,
 )
+from traffic_sim.ttc_timetables import build_ttc_marts
+from traffic_sim.weather import build_weather
 
 __all__ = ["LAYOUT_HISTORY_FILE", "STUDY_AREA_FILE", "build", "connect"]
 
@@ -84,6 +90,12 @@ def build(
         stage_phase_events(con, raw_dir, staged_dir)
         stage_osm(con, raw_dir, staged_dir, study_area)
         stage_osm_history(con, raw_dir, staged_dir, study_area)
+        stage_massing(con, raw_dir, staged_dir)
+        stage_osm_businesses(con, raw_dir, staged_dir, marts_dir)
         build_rapid_transit_stations_mart(
             con, raw_dir, marts_dir, Path(station_dates or STATION_DATES_FILE)
         )
+        build_ttc_marts(con, raw_dir, marts_dir)
+        stage_census_blocks(con, raw_dir, staged_dir, study_area)
+        stage_cycling_network(con, raw_dir, staged_dir)
+        build_weather(con, raw_dir, staged_dir, marts_dir)

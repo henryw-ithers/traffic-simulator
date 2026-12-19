@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 
@@ -68,12 +68,60 @@ TTC_GTFS_ZIP = Resource(
 )
 TTC_GTFS = Source("ttc-routes-and-schedules", (TTC_GTFS_ZIP,))
 
+# 3D Massing (issue #44): one building-footprint shapefile per year, 2016 to
+# 2025; the City published none for 2024. 2026's isn't fetched: it was
+# published after the latest count, 2026-11-24. Nor are the package's
+# Multipatch zips (3D solids of the same buildings).
+MASSING_RESOURCE_IDS = {
+    2016: "18cd7933-a44a-454b-92f1-73384661b61b",
+    2017: "2edb15fb-5f8a-4e70-b71b-57e11402dd1b",
+    2018: "97abd447-3119-4ded-a8d1-605e49f9efcd",
+    2019: "240bc13d-9e15-4e2a-95b4-73c3e45c0d19",
+    2020: "9166d5e7-0a94-4b32-99b4-221c53891ce7",
+    2021: "cfb74289-d120-4de9-bb9e-0a725a6fdfff",
+    2022: "e6e0596e-8cb5-4ec4-b543-22ba21acbc07",
+    2023: "246c8ae2-3d5a-40e4-a8c0-9d597725cf70",
+    2025: "667237d6-4d3c-4cf3-8cb7-e91c48d59375",
+}
+MASSING_PUBLISHED = {
+    2016: date(2016, 11, 15),
+    2017: date(2017, 11, 15),
+    2018: date(2018, 11, 14),
+    2019: date(2019, 11, 7),
+    2020: date(2020, 11, 20),
+    2021: date(2021, 11, 15),
+    2022: date(2022, 11, 30),
+    2023: date(2023, 12, 8),
+    2025: date(2025, 12, 2),
+}
+"""The day each snapshot was published: its CKAN resource's ``last_modified``,
+read 2026-12-18. None is before its shapefile's own date, and only 2019's is
+after it (2019-11-05). The resources' ``created`` dates, all 2026-04-13, are a
+re-upload's. See docs/data-sources.md."""
+
+
+def massing_shapefile(year: int) -> Resource:
+    """The 3D Massing shapefile of ``year``, as the City names it."""
+    return Resource(f"3DMassingShapefile_{year}_WGS84.zip", MASSING_RESOURCE_IDS[year])
+
+
+MASSING = Source(
+    "3d-massing", tuple(massing_shapefile(year) for year in MASSING_RESOURCE_IDS)
+)
+# The City's bikeways today, with install and upgrade years (issue #47).
+CYCLING_NETWORK_CSV = Resource(
+    "cycling-network-4326.csv", "264ec41d-7a88-4953-9675-0bfc7a527496"
+)
+CYCLING_NETWORK = Source("cycling-network", (CYCLING_NETWORK_CSV,))
+
 SOURCES: tuple[Source, ...] = (
     TRAFFIC_SIGNALS,
     CENTRELINE,
     INTERSECTIONS,
     TMC,
     TTC_GTFS,
+    MASSING,
+    CYCLING_NETWORK,
 )
 
 # Archived by content hash rather than skipped once downloaded, so it isn't in
@@ -104,6 +152,141 @@ SNAPSHOTS = Source("geofabrik-ontario-snapshots", ())
 def snapshot(year: int) -> Resource:
     """The January 1 snapshot of ``year``: ``ontario-YY0101.osm.pbf``."""
     return Resource(f"ontario-{year % 100:02}0101.osm.pbf", "")
+
+
+# Statistics Canada's census (issue #45), outside Toronto Open Data, so not in
+# SOURCES. Each census has a Geographic Attribute File (population and land
+# area by dissemination block) and a dissemination block digital boundary file
+# (ArcGIS shapefile), both under the Statistics Canada Open Licence. The
+# resource IDs are unused: each file has a fixed URL.
+STATCAN_CENSUS = Source("statcan-census", ())
+STATCAN = "https://www12.statcan.gc.ca/census-recensement/"
+
+
+@dataclass(frozen=True)
+class Census:
+    """One census: its year, census day, and its two raw files and their URLs."""
+
+    year: int
+    census_day: date
+    attributes: Resource
+    attributes_url: str
+    boundaries: Resource
+    boundaries_url: str
+
+
+def _census(year: int, day: date, attributes_url: str, boundaries_url: str) -> Census:
+    return Census(
+        year,
+        day,
+        Resource(attributes_url.rsplit("/", 1)[1], ""),
+        attributes_url,
+        Resource(boundaries_url.rsplit("/", 1)[1], ""),
+        boundaries_url,
+    )
+
+
+CENSUSES: tuple[Census, ...] = (
+    # 2011's attribute file comes as fixed-width text or Excel; Excel has a header.
+    _census(
+        2011,
+        date(2011, 5, 10),
+        STATCAN + "2011/geo/ref/files-fichiers/2011_92-151_XBB_xlsx.zip",
+        STATCAN + "2011/geo/bound-limit/files-fichiers/gdb_000a11a_e.zip",
+    ),
+    _census(
+        2016,
+        date(2016, 5, 10),
+        STATCAN + "2016/geo/ref/gaf/files-fichiers/2016_92-151_XBB_csv.zip",
+        STATCAN + "2011/geo/bound-limit/files-fichiers/2016/ldb_000a16a_e.zip",
+    ),
+    _census(
+        2021,
+        date(2021, 5, 11),
+        STATCAN + "2021/geo/aip-pia/attribute-attribs/files-fichiers/2021_92-151_X.zip",
+        STATCAN + "2021/geo/sip-pis/boundary-limites/files-fichiers/ldb_000a21a_e.zip",
+    ),
+)
+"""Census day is the census's reference date; a count uses the latest census
+taken on or before its date."""
+
+
+# Environment and Climate Change Canada climate data (#48), through the climate
+# site's bulk CSV download: one file per station-month (hourly) or station-year
+# (daily). Outside Toronto Open Data, so not in SOURCES.
+CLIMATE_URL = "https://climate.weather.gc.ca/climate_data/bulk_data_e.html"
+CLIMATE_HOURLY = Source("eccc-climate-hourly", ())
+CLIMATE_DAILY = Source("eccc-climate-daily", ())
+
+PEARSON_UNTIL_2013 = 5097  # Toronto Lester B. Pearson Int'l A, climate ID 6158733
+PEARSON = 51459  # Toronto Intl A, climate ID 6158731, its successor
+TORONTO_CITY = 31688  # Toronto City (Philosopher's Walk), climate ID 6158355
+
+
+@dataclass(frozen=True)
+class ClimateRecord:
+    """A station's hourly or daily record, fetched from ``first`` to ``last``
+    (year and month; ``None``: to this month)."""
+
+    station_id: int
+    hourly: bool
+    first: tuple[int, int]
+    last: tuple[int, int] | None = None
+
+    @property
+    def source(self) -> Source:
+        return CLIMATE_HOURLY if self.hourly else CLIMATE_DAILY
+
+
+# From the first count year, 1984. Pearson's old record ends in mid-June 2013
+# and its successor starts that month (ECCC Station Inventory, 2026-12-07);
+# Toronto City's hourly precipitation starts in December 2013.
+CLIMATE_RECORDS = (
+    ClimateRecord(PEARSON_UNTIL_2013, True, (1984, 1), (2013, 7)),
+    ClimateRecord(PEARSON, True, (2013, 6)),
+    ClimateRecord(TORONTO_CITY, True, (2013, 12)),
+    ClimateRecord(PEARSON_UNTIL_2013, False, (1984, 1), (2013, 12)),
+    ClimateRecord(PEARSON, False, (2013, 1)),
+)
+
+
+@dataclass(frozen=True)
+class ClimatePeriod:
+    """One station-month (hourly) or station-year (daily) file."""
+
+    record: ClimateRecord
+    year: int
+    month: int | None  # None: a daily file, the whole year
+
+    @property
+    def resource(self) -> Resource:
+        station = self.record.station_id
+        if self.month is None:
+            return Resource(f"daily_{station}_{self.year}.csv", "")
+        return Resource(f"hourly_{station}_{self.year}_{self.month:02}.csv", "")
+
+    @property
+    def last_day(self) -> date:
+        """The period's last day: a download made after it is complete."""
+        if self.month is None or self.month == 12:
+            return date(self.year, 12, 31)
+        return date(self.year, self.month + 1, 1) - timedelta(days=1)
+
+
+def climate_periods(record: ClimateRecord, today: date) -> list[ClimatePeriod]:
+    """The record's files, from its first period to its last, or to today's."""
+    last = record.last or (today.year, today.month)
+    if not record.hourly:
+        return [
+            ClimatePeriod(record, year, None)
+            for year in range(record.first[0], last[0] + 1)
+        ]
+    return [
+        ClimatePeriod(record, year, month)
+        for year in range(record.first[0], last[0] + 1)
+        for month in range(1, 13)
+        if record.first <= (year, month) <= last
+    ]
 
 
 @dataclass(frozen=True)
