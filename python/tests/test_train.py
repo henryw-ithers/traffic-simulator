@@ -25,6 +25,7 @@ from traffic_sim.cli import main
 from traffic_sim.importance import mae_importance
 from traffic_sim.model_config import ModelConfig, load_model_config
 from traffic_sim.raw import BuildError
+from traffic_sim.search import load_search_settings
 from traffic_sim.split import Split
 from traffic_sim.train import train
 
@@ -1247,11 +1248,16 @@ def test_the_typed_settings_are_lightgbm_only(field: str) -> None:
 
 
 def test_every_committed_config_still_validates() -> None:
-    configs = sorted(CONFIGS.rglob("*.yaml"))
+    searches = sorted((CONFIGS / "search").glob("*.yaml"))
+    configs = sorted(set(CONFIGS.rglob("*.yaml")) - set(searches))
     assert len(configs) > 40
+    # The only configs from after #49: the bases of the searches (#53).
+    bases = {load_search_settings(path).base_config.resolve() for path in searches}
+    assert bases
     for path in configs:
         config = load_model_config(path)
-        assert config.typed_parameters == {}  # all from before #49
+        typed = {"learning_rate": 0.1} if path.resolve() in bases else {}
+        assert config.typed_parameters == typed
         assert config.stopping_scale == 1
 
 
