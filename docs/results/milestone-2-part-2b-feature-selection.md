@@ -1,10 +1,10 @@
 # Milestone 2 part 2b: feature selection
 
-Issue [#52](https://github.com/henryw-ithers/traffic-simulator/issues/52), spec [#40](https://github.com/henryw-ithers/traffic-simulator/issues/40). The keep rule was written before any part 2b model was scored, and the thresholds were fixed before any feature group was trained. All of #52's runs are done.
+Issue [#52](https://github.com/henryw-ithers/traffic-simulator/issues/52), spec [#40](https://github.com/henryw-ithers/traffic-simulator/issues/40). The keep rule was written before any part 2b model was scored, and the thresholds were fixed before any feature group was trained. All of #52's runs are done, and the midblock run (#56) was added after them under the same rule.
 
 ## Result
 
-**No new feature group is kept.** None of the seven groups passes alone, and none of the three bundles passes, so nothing enters a kept set and there are no drop-one runs. Part 2b's model keeps part 2a's 36 features, and the settings search (#53) starts from the base.
+**One group is kept: midblock counts** ([#56](https://github.com/henryw-ithers/traffic-simulator/issues/56)), added after the first ten runs and tested by the same rule. None of the first seven groups passes alone, and none of the three bundles passes. Midblock counts lower validation MAE by 1.27 and never-seen MAE by 1.28, so they pass. As the only kept group there are no drop-one runs. Part 2b's model has part 2a's 36 features plus the six midblock columns, and the settings search (#53) starts from that.
 
 ## The keep rule
 
@@ -131,9 +131,33 @@ By rows where every column of the bundle is filled, and the rest:
 
 **Trip generators** don't help in the activity bundle either, so they are not kept.
 
+## Midblock counts (#56)
+
+Added after #52's ten runs, and judged by the same rule and thresholds, which were not changed. The group is six columns: for the street a movement enters on (approach) and the street it leaves on (exit), the hourly volume of the nearest City midblock count within 1 km along that street, its distance in km and its age in years. Only counts that ended before the turning count's date are used; the leak audit checks this.
+
+The run is the base plus these six columns, with the base's seed and settings (`python/configs/ablation/lightgbm_part2b_midblock.yaml`, trained 2026-12-20). Its examples are the part 2b examples rebuilt with the midblock columns: every row and the base's 36 features and label are identical, and floor space (not used here) differs on 36,192 rows by under a billionth of a square metre, from summation order.
+
+| Group | MLflow run | Best round | Validation MAE | Change | Never-seen change | 2024 rows change | GEH < 5 share | Passes alone |
+|---|---|---|---|---|---|---|---|---|
+| Midblock counts | 15136963 | 2,328 | 46.16 | −1.27 | −1.28 | −1.25 | 0.761 | **yes** |
+
+**It passes, narrowly.** The gain of 1.27 is just above the 1.21 needed, and against the mean of the five base seeds rather than the base run it is 1.18, just below. The rule compares with the base run, so the group is kept. Its two volume columns are the 7th and 9th most important features by permutation.
+
+**The gain comes from rows with both counts, and rows with neither get worse.** Changes against the base run, with the five base seeds' standard deviation on the same rows:
+
+| Rows | Validation rows | Average count | Change | Seed sd | GEH < 5 share |
+|---|---|---|---|---|---|
+| Approach and exit both have a count | 139,061 | 231.3 | −4.25 | 0.34 | 0.723 → 0.738 |
+| Approach only | 68,830 | 66.8 | −0.33 | 0.82 | 0.797 → 0.802 |
+| Exit only | 65,875 | 65.2 | +0.15 | 0.84 | 0.792 → 0.793 |
+| Neither | 98,114 | 128.8 | +1.35 | 0.31 | 0.740 → 0.744 |
+
+On rows with neither count, MAE rises by 1.35, about four seed standard deviations, so it is unlikely to be chance. Why wasn't tested. The GEH < 5 share still rises slightly on those rows, so the extra error is in large misses.
+
 ## What this does and doesn't show
 
-- It shows no gain of 1.21 vehicles an hour (2.6% of the base's error) or more from any group or bundle. One run each can't rule out smaller gains.
+- Apart from midblock counts, it shows no gain of 1.21 vehicles an hour (2.6% of the base's error) or more from any group or bundle. One run each can't rule out smaller gains.
+- Midblock counts are judged on one run, and their gain is close to the threshold.
 - It doesn't show that these things don't affect traffic. The base already has each intersection's location, road network and, where it was counted before, its past volumes, which may carry much of the same information; that wasn't tested.
 - Several sources cover only recent years, so many training rows are blank: businesses, floor space, TTC trips and population are each filled on 38% to 49% of all examples.
 - Two sources change over time for reasons other than the city itself: part of the growth in OpenStreetMap businesses is better mapping, and floor space jumps by about 15% between the 2016 and 2017 3D Massing models.

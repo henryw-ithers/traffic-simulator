@@ -1,5 +1,5 @@
 # Model Config (ADR-0015): the base of part 2b's settings searches (#53).
-# lightgbm_part2b_base.yaml (#52 kept no new feature group), with the learning
+# lightgbm_part2b_midblock.yaml (the one group kept, #52 and #56), with the learning
 # rate as the typed field and each quantile's own minimum improvement.
 name: lightgbm_part2b_search_base
 model: lightgbm
@@ -40,6 +40,12 @@ features:
   - movement_betweenness_time
   - expressway_ramp_km
   - next_signal_km
+  - midblock_approach_volume
+  - midblock_approach_km
+  - midblock_approach_years
+  - midblock_exit_volume
+  - midblock_exit_km
+  - midblock_exit_years
 hyperparameters:
   num_leaves: 63
   min_data_in_leaf: 50
@@ -85,6 +91,8 @@ provenance:
     download_date: 2026-12-17
   - dataset: ttc-routes-and-schedules
     download_date: 2026-12-08
+  - dataset: traffic-volumes-midblock-vehicle-speed-volume-and-classification-counts
+    download_date: 2026-12-20
 pandemic_weight: 0.5  # pandemic-period training examples count half
 pandemic_end: 2022-12-31
 history_mask_share: 0.25
