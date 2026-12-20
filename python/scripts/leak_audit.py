@@ -15,8 +15,9 @@ with issue #33's area trends.
     ``census_block_population`` or ``census_block_density`` (#45) from a census
     taken after it, no ``ttc_surface_trips`` (#46) from a later timetable, and
     no ``bike_facility`` (#47) but ``none`` from a bikeway installed or changed
-    in its year or later. The weather (#48) is the count's own hour's in
-    ``weather_hourly.parquet``, beside the examples.
+    in its year or later. No midblock volume (#56) comes from a midblock count
+    that ended on or after the example's date. The weather (#48) is the count's
+    own hour's in ``weather_hourly.parquet``, beside the examples.
 (b) None comes from a location test intersection, and no neighbour from a
     validation or Confirmation Set intersection (except a validation one in
     the refit's), nor any area trend neighbour; ``area_trend`` and
@@ -132,6 +133,12 @@ FEATURE_CHECKS = {
     "census_block_density": "(a) census day",
     "ttc_surface_trips": "(a) timetable date",
     "bike_facility": "(a) year its bikeway was installed or changed",
+    "midblock_approach_volume": "(a) midblock count's last day",
+    "midblock_approach_km": "(a): the same midblock count as its volume",
+    "midblock_approach_years": "(a): the same midblock count as its volume",
+    "midblock_exit_volume": "(a) midblock count's last day",
+    "midblock_exit_km": "(a): the same midblock count as its volume",
+    "midblock_exit_years": "(a): the same midblock count as its volume",
     "temperature_c": WEATHER,
     "rain_or_snow_falling": WEATHER,
     "rain_mm": WEATHER,
@@ -238,6 +245,13 @@ def main(examples: Path, config_path: Path) -> int:
         "(a) bike facility of a bikeway not dated before the example's year": """
             bike_facility <> 'none'
             AND NOT coalesce(bike_facility_known_from < year, false)""",
+        # Issue #56: only midblock counts that ended before the example's date.
+        "(a) midblock count missing or ended on or after the example date": " OR ".join(
+            f"""(coalesce(midblock_{leg}_volume, midblock_{leg}_km,
+                    midblock_{leg}_years) IS NOT NULL
+                AND NOT coalesce(midblock_{leg}_count_date < count_date, false))"""
+            for leg in ("approach", "exit")
+        ),
         # Issue #48: the weather the count saw, not another hour's.
         "(a) weather that isn't the example's own hour's": f"""
             coalesce({", ".join(f"{c}::VARCHAR" for c in WEATHER_COLUMNS)})

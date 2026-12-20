@@ -1,6 +1,6 @@
 # Data sources
 
-**Last updated:** 2026-12-14 (the Cycling Network and the `bike_facility` column, issue #47; Statistics Canada census blocks for the population features, issue #45). 2026-12-09 (OSM history from Geofabrik's January 1 snapshots instead of ohsome, ADR-0016 amendment 2, and turn restrictions in the examples, issue #30; OpenStreetMap from Geofabrik, the OSM coverage report and the station list from the TTC GTFS, issue #26). 2026-12-04: milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md); the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St the same day). OSM findings below date from the 2026-07-06 audit of the old corridor.
+**Last updated:** 2026-12-20 (midblock counts and the `midblock_*` columns, issue #56). 2026-12-14 (the Cycling Network and the `bike_facility` column, issue #47; Statistics Canada census blocks for the population features, issue #45). 2026-12-09 (OSM history from Geofabrik's January 1 snapshots instead of ohsome, ADR-0016 amendment 2, and turn restrictions in the examples, issue #30; OpenStreetMap from Geofabrik, the OSM coverage report and the station list from the TTC GTFS, issue #26). 2026-12-04: milestone 1 finished; Study Area coverage is in the [milestone 1 write-up](results/milestone-1-data-pipeline.md); the Study Area was extended west to the Humber River and north to Highway 401 west of Keele St the same day). OSM findings below date from the 2026-07-06 audit of the old corridor.
 **OSM coverage evidence:** [osm-lane-audit.md](osm-lane-audit.md)
 
 Raw and derived data are never committed; `/data` is gitignored. Toronto Open Data is the primary source. Other free, openly licensed sources are added when a specific need calls for them and are listed here with their licences.
@@ -308,7 +308,23 @@ Metrics table columns: `model`, `test_set`, `slice`, `slice_value`, `n`, `mae` (
 
 ## Midblock speeds and volumes
 
-[Traffic Volumes – Midblock Vehicle Speed, Volume and Classification Counts](https://open.toronto.ca/dataset/traffic-volumes-midblock-vehicle-speed-volume-and-classification-counts/) (`7a0ac637-43da-4e42-a79c-6d8279e21d85`) has continuous counts of 24 to 168 hours since 1993. They're point measurements, useful as spot checks on simulated link speeds and as possible Volume Model features. Coverage is unchecked.
+[Traffic Volumes – Midblock Vehicle Speed, Volume and Classification Counts](https://open.toronto.ca/dataset/traffic-volumes-midblock-vehicle-speed-volume-and-classification-counts/) (`7a0ac637-43da-4e42-a79c-6d8279e21d85`, Open Government Licence – Toronto, checked 2026-12-20: "Contains information licensed under the Open Government Licence – Toronto.") holds the City's counts between intersections since 1993, in 15-minute bins by direction, mostly one to seven days long. The speeds are also useful as spot checks on simulated link speeds (milestone 3).
+
+Issue #56 (under #40). `traffic-sim fetch` downloads the 20 raw files (`svc_raw_data_volume_*`, `_speed_*` and `_class_*`, 2.2 GB) to `/data/raw/<package>/<download date>/`. The City's server cut the largest one (2005 to 2009 volumes) short on both full attempts on 2026-12-20, so `fetch` resumes a download until it's as long as announced.
+
+`traffic-sim build` writes `staged/midblock_volumes.parquet` (`traffic_sim/midblock.py`): per count (`midblock_count_id`), block (`centreline_segment_id`), `direction`, `is_weekend` and `hour`, the mean `volume` over the count's full hours, the `days` it covers, and the count's `last_day`. It drops bins with no direction (960), a direction's whole day with no vehicles (a failed recorder, or the empty side of a one-way street), and every row of a count with an hour above 5,500 vehicles in one direction, which are recorder faults (Ookwemin St shows 9,472 in 15 minutes at 02:45; Lake Shore Blvd W's real peak is about 5,300). On the 2026-12-20 files, 45,132 of 45,202 counts are kept.
+
+Columns (`traffic_sim/examples/midblock.py`), each null when there's no such count:
+
+- `midblock_approach_volume`: vehicles in the example's hour heading towards the intersection on the approach's street; `midblock_approach_km`: the walk to the counted block's near end, 0 for the block touching the intersection; `midblock_approach_years`: the count's age.
+- `midblock_exit_volume`, `midblock_exit_km`, `midblock_exit_years`: the same for vehicles leaving the intersection on the movement's exit street.
+- `midblock_approach_count_date` and `midblock_exit_count_date`: the count's last day, for the leak audit; never features.
+
+The count is the nearest one along the street with that leg's name, the touching block first, up to 1 km away (Henry, 2026-12-20). It must have ended before the example's date and have the example's hour and kind of day, weekday or weekend. Of several on one block, the latest is used, however old. Directions are published as compass labels, so each is compared with the block's own bearing; labels within 10 degrees of a right angle to the block aren't used. On one-way streets counted in one direction, 93% of labels match the Centreline's legal direction (97% by volume); some of the rest are streets whose direction has since changed.
+
+**Check against TMCs.** Where a touching block was counted within a year of a TMC, weekdays at the same hour, the midblock volume heading towards the intersection is in the median 1.02 times the TMC's approach total, and the two differ by 22% of the mean.
+
+These are a separate City source, not TMCs, so they're used near location test intersections too: they would be there for a real intersection that was never counted.
 
 ## Queue observations
 

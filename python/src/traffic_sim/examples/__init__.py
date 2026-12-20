@@ -27,7 +27,9 @@ its relations on the connection and gives its CTEs:
 - ``population``: people in the touching census blocks and their density
   (issue #45);
 - ``weather``: temperature, rain or snow falling, rain amount and snow on the
-  ground, citywide for the count's hour (issue #48).
+  ground, citywide for the count's hour (issue #48);
+- ``midblock``: vehicles counted between intersections on the approach's and
+  the exit's street (issue #56).
 
 The point-in-time features use only what was known before the count date D:
 on a count dated D, the same-street neighbour volume, the last volume and the
@@ -41,7 +43,8 @@ OpenStreetMap January 1 snapshot on or before D (blank before the first, in
 before (blank before 2016), and the population from the latest census taken on
 or before D (blank before May 2011). The through-route, one-way and ramp
 features come from today's Centreline, and the lane features from today's
-OpenStreetMap. The weather is the count's own hour.
+OpenStreetMap. The weather is the count's own hour. The midblock volumes come
+from midblock counts that ended before D.
 """
 
 from __future__ import annotations
@@ -100,6 +103,11 @@ from traffic_sim.examples.lanes import (
     RUSH_HOUR_FILE,
     defaults_cte,
     lane_tables,
+)
+from traffic_sim.examples.midblock import (
+    MIDBLOCK,
+    midblock_cte,
+    midblock_tables,
 )
 from traffic_sim.examples.one_way import one_way_tables
 from traffic_sim.examples.population import (
@@ -273,6 +281,12 @@ def examples(
     else:
         print(f"no {CYCLING_NETWORK}: bike_facility is null")
         bike_sources = ""
+    midblock = data_dir / MIDBLOCK
+    midblock_sources = (
+        f", (SELECT any_value(provenance) FROM read_parquet({sql_string(midblock)}))"
+        if midblock.is_file()
+        else ""
+    )
     with connect() as con:
         turn_restriction_tables(con, data_dir / "staged", events)
         ends = segment_ends(con, t["segments"])
@@ -323,6 +337,7 @@ def examples(
         population_tables(con, data_dir, t["intersections"], t["hourly"])
         floor_space_tables(con, data_dir)
         business_tables(con, data_dir)
+        midblock_tables(con, data_dir, ends, counted)
         dropped = []
         failed: list[str] = []
         for name, condition in FILTERS:
@@ -354,6 +369,7 @@ def examples(
                 {bike_sources}
                 {business_sources}
                 {weather_sources}
+                {midblock_sources}
             )) AS provenance
             """
         [(sources,)] = con.execute(sources_sql).fetchall()
@@ -387,6 +403,7 @@ def examples(
                     f"read_parquet({sql_string(weather)})"
                     if weather.is_file() else None
                 )},
+                {midblock_cte()},
                 extra AS ({sources_sql})
                 SELECT h.count_id, h.count_date, h.centreline_intersection_id,
                     h.in_study_area,
@@ -473,6 +490,14 @@ def examples(
                     bz.businesses_500m, bz.businesses_snapshot_date,
                     w.temperature_c, w.rain_or_snow_falling, w.rain_mm,
                     w.snow_on_ground_cm,
+                    mb_a.volume AS midblock_approach_volume,
+                    mb_a.distance_km AS midblock_approach_km,
+                    mb_a.years AS midblock_approach_years,
+                    mb_a.last_day AS midblock_approach_count_date,
+                    mb_x.volume AS midblock_exit_volume,
+                    mb_x.distance_km AS midblock_exit_km,
+                    mb_x.years AS midblock_exit_years,
+                    mb_x.last_day AS midblock_exit_count_date,
                     h.layout_history_known,
                     h.volume,
                     list_distinct(list_concat(h.provenance, extra.provenance))
@@ -566,6 +591,16 @@ def examples(
                     ON bl.centreline_intersection_id = h.centreline_intersection_id
                     AND bl.count_date = h.count_date AND bl.approach = h.approach
                 LEFT JOIN weather AS w ON w.hour_start = h.hour_start
+                LEFT JOIN midblock AS mb_a
+                    ON mb_a.centreline_intersection_id = h.centreline_intersection_id
+                    AND mb_a.count_date = h.count_date
+                    AND mb_a.hour = hour(h.hour_start)
+                    AND mb_a.side = h.approach AND mb_a.towards
+                LEFT JOIN midblock AS mb_x
+                    ON mb_x.centreline_intersection_id = h.centreline_intersection_id
+                    AND mb_x.count_date = h.count_date
+                    AND mb_x.hour = hour(h.hour_start)
+                    AND mb_x.side = h.exit_side AND NOT mb_x.towards
                 ORDER BY h.count_id, h.hour_start, h.approach, h.movement
             ) TO {sql_string(out)} (FORMAT parquet)
             """)

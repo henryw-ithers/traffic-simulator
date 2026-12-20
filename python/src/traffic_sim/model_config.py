@@ -42,6 +42,8 @@ NOT_FEATURES = {
     "floor_space_snapshot_date",  # issue #44
     "businesses_snapshot_date",
     "bike_facility_known_from",  # issue #47
+    "midblock_approach_count_date",  # issue #56
+    "midblock_exit_count_date",
     # Which source filled the lane features (issue #31).
     "lanes_source",
     "parking_source",

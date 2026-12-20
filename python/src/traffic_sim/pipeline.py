@@ -23,6 +23,7 @@ from traffic_sim.marts import (
     build_turning_volumes_marts,
 )
 from traffic_sim.massing import stage_massing
+from traffic_sim.midblock import stage_midblock_volumes
 from traffic_sim.osm import stage_osm, stage_osm_history
 from traffic_sim.staging import (
     stage_centreline_intersections,
@@ -98,4 +99,5 @@ def build(
         build_ttc_marts(con, raw_dir, marts_dir)
         stage_census_blocks(con, raw_dir, staged_dir, study_area)
         stage_cycling_network(con, raw_dir, staged_dir)
+        stage_midblock_volumes(con, raw_dir, staged_dir)
         build_weather(con, raw_dir, staged_dir, marts_dir)
