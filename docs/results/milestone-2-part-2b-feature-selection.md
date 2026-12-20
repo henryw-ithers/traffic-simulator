@@ -1,6 +1,10 @@
 # Milestone 2 part 2b: feature selection
 
-Issue [#52](https://github.com/henryw-ithers/traffic-simulator/issues/52), spec [#40](https://github.com/henryw-ithers/traffic-simulator/issues/40). In progress: the keep rule was written before any part 2b model was scored, and the thresholds were fixed before any feature group was trained. The single-group runs are done; the bundles are not.
+Issue [#52](https://github.com/henryw-ithers/traffic-simulator/issues/52), spec [#40](https://github.com/henryw-ithers/traffic-simulator/issues/40). The keep rule was written before any part 2b model was scored, and the thresholds were fixed before any feature group was trained. All of #52's runs are done.
+
+## Result
+
+**No new feature group is kept.** None of the seven groups passes alone, and none of the three bundles passes, so nothing enters a kept set and there are no drop-one runs. Part 2b's model keeps part 2a's 36 features, and the settings search (#53) starts from the base.
 
 ## The keep rule
 
@@ -91,3 +95,46 @@ One further cut, chosen after seeing the results and not part of the rule: on th
 ### Trip generators
 
 The trip-generator group gives no measurable gain alone: MAE rises by 0.25 overall and by 0.46 at never-seen intersections, both within noise. On the 129,492 rows with a trip generator within 500 m, the change is +0.06.
+
+## Bundle runs
+
+The three bundles were declared in spec #40 before any result. Each run is the base plus all of the bundle's columns (`lightgbm_part2b_bundle_<name>.yaml`, trained 2026-12-19) and faces the same test as a single group. Changes are in validation MAE against the base run; negative is better.
+
+| Bundle | MLflow run | Best round | Validation MAE | Change | Never-seen change | 2024 rows change | GEH < 5 share | Passes |
+|---|---|---|---|---|---|---|---|---|
+| Population, TTC trips | e3fd9165 | 4,580 | 47.57 | +0.14 | +0.21 | +0.06 | 0.753 | no |
+| Street space (bike lanes, TTC trips) | 29271449 | 3,914 | 47.67 | +0.24 | +0.22 | +0.26 | 0.755 | no |
+| Activity (population, businesses, floor space, trip generators) | 84b21aa2 | 3,609 | 47.77 | +0.34 | +0.80 | −0.24 | 0.753 | no |
+
+Against the groups alone:
+
+| Bundle | Change | Sum of its groups' changes | Its best single group |
+|---|---|---|---|
+| Population, TTC trips | +0.14 | −0.03 | −0.14 (population) |
+| Street space | +0.24 | +0.16 | +0.05 (bike lanes) |
+| Activity | +0.34 | +0.65 | −0.14 (population) |
+
+All of these are within half a noise width, so they show no sign that the groups work better together.
+
+By rows where every column of the bundle is filled, and the rest:
+
+| Bundle | Rows | Count | Base MAE | Change | Seed standard deviation |
+|---|---|---|---|---|---|
+| Population, TTC trips | filled | 120,276 | 40.05 | +0.16 | 0.22 |
+| | any blank | 251,604 | 50.96 | +0.13 | 0.48 |
+| Street space | filled | 219,843 | 39.99 | +0.32 | 0.21 |
+| | any blank | 152,037 | 58.19 | +0.13 | 0.70 |
+| Activity | filled | 128,364 | 38.52 | +0.02 | 0.19 |
+| | any blank | 243,516 | 52.12 | +0.52 | 0.50 |
+
+**The bike lanes lead didn't hold up.** On approaches with a bike facility, where bike lanes alone lowered MAE by 1.10, the street space bundle, which includes the same column, lowers it by 0.20, inside the seed-to-seed variation of 0.28.
+
+**Trip generators** don't help in the activity bundle either, so they are not kept.
+
+## What this does and doesn't show
+
+- It shows no gain of 1.21 vehicles an hour (2.6% of the base's error) or more from any group or bundle. One run each can't rule out smaller gains.
+- It doesn't show that these things don't affect traffic. The base already has each intersection's location, road network and, where it was counted before, its past volumes, which may carry much of the same information; that wasn't tested.
+- Several sources cover only recent years, so many training rows are blank: businesses, floor space, TTC trips and population are each filled on 38% to 49% of all examples.
+- Two sources change over time for reasons other than the city itself: part of the growth in OpenStreetMap businesses is better mapping, and floor space jumps by about 15% between the 2016 and 2017 3D Massing models.
+- No test set or Confirmation Set label was used.
