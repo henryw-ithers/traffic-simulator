@@ -29,6 +29,7 @@ again.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import shutil
@@ -71,21 +72,41 @@ CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 HttpGet = Callable[[str], bytes]
 HttpDownload = Callable[[str, Path], None]
 
+RESUMES = 10
+"""How often ``http_get`` picks up a download the server cut short."""
+
 PAUSE_SECONDS = 1.0
 """The pause between climate requests, to download politely (tests set 0)."""
 
 
 def http_get(url: str) -> bytes:
-    # The climate site answers Python's default User-Agent with a web page.
-    request = urllib.request.Request(url, headers={"User-Agent": "traffic-sim"})
-    with urllib.request.urlopen(request, timeout=300) as response:
-        return response.read()
+    """The whole body, resumed where the server cut it short: the City's does
+    so on the largest midblock file (#56)."""
+    body = b""
+    for _ in range(RESUMES):
+        # The climate site answers Python's default User-Agent with a web page.
+        headers = {"User-Agent": "traffic-sim"}
+        if body:
+            headers["Range"] = f"bytes={len(body)}-"
+        request = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(request, timeout=300) as response:
+            if response.status != 206:  # the whole file, not the rest of it
+                body = b""
+            try:
+                return body + response.read()
+            except http.client.IncompleteRead as cut:
+                body += cut.partial
+    raise BuildError(f"{url} was cut short {RESUMES} times, at {len(body):,} bytes")
 
 
 def http_download(url: str, dest: Path) -> None:
-    """Stream ``url`` to ``dest``; the extract is too big to hold in memory."""
+    """Stream ``url`` to ``dest``; the extract is too big to hold in memory.
+    Raises BuildError if the server sends less than it announced."""
     with urllib.request.urlopen(url, timeout=300) as response, dest.open("wb") as out:
+        size = response.headers["Content-Length"]
         shutil.copyfileobj(response, out, length=1 << 20)
+        if size is not None and out.tell() != int(size):
+            raise BuildError(f"{url} was cut short: {out.tell():,} of {size} bytes")
 
 
 def resource_url(resource: Resource, get: HttpGet) -> str:
@@ -103,7 +124,8 @@ def discovered_resources(source: Source, get: HttpGet) -> tuple[Resource, ...]:
     query = urllib.parse.urlencode({"id": source.name})
     body = get(f"{CKAN_BASE}/api/3/action/package_show?{query}")
     return tuple(
-        Resource(item["name"], item["id"])
+        # Some CSVs' resource names lack the extension (the midblock counts').
+        Resource(item["name"].removesuffix(".csv") + ".csv", item["id"])
         for item in json.loads(body)["result"]["resources"]
         if item["format"].upper() == "CSV"
         and re.fullmatch(source.resource_pattern, item["name"])

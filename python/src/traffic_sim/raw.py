@@ -113,6 +113,13 @@ CYCLING_NETWORK_CSV = Resource(
     "cycling-network-4326.csv", "264ec41d-7a88-4953-9675-0bfc7a527496"
 )
 CYCLING_NETWORK = Source("cycling-network", (CYCLING_NETWORK_CSV,))
+# Counts between intersections (issue #56), in 15-minute bins: one file per
+# kind of count (volume, speed, vehicle class) and five years.
+MIDBLOCK = Source(
+    "traffic-volumes-midblock-vehicle-speed-volume-and-classification-counts",
+    (),
+    resource_pattern=r"svc_raw_data_(volume|speed|class)_\d{4}_\d{4}(\.csv)?",
+)
 
 SOURCES: tuple[Source, ...] = (
     TRAFFIC_SIGNALS,
@@ -122,6 +129,7 @@ SOURCES: tuple[Source, ...] = (
     TTC_GTFS,
     MASSING,
     CYCLING_NETWORK,
+    MIDBLOCK,
 )
 
 # Archived by content hash rather than skipped once downloaded, so it isn't in
