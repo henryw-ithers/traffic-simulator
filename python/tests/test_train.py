@@ -1251,9 +1251,11 @@ def test_every_committed_config_still_validates() -> None:
     searches = sorted((CONFIGS / "search").glob("*.yaml"))
     configs = sorted(set(CONFIGS.rglob("*.yaml")) - set(searches))
     assert len(configs) > 40
-    # The only configs from after #49: the bases of the searches (#53).
+    # The only configs from after #49: the bases of the searches and their
+    # searched settings (#53).
     bases = {load_search_settings(path).base_config.resolve() for path in searches}
     assert bases
+    bases.add((CONFIGS / "lightgbm_part2b_searched.yaml").resolve())
     for path in configs:
         config = load_model_config(path)
         typed = {"learning_rate": 0.1} if path.resolve() in bases else {}
