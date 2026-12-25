@@ -1,6 +1,6 @@
 # ADR-0019: TTC real-time vehicle positions for streetcar validation
 
-**Status:** Accepted (Henry, 2026-12-25); amendment 1 Proposed
+**Status:** Accepted (Henry, 2026-12-25); amendment 1 accepted (Henry, 2026-12-25)
 **Date:** 2026-12-25
 **Deciders:** Henry
 
@@ -30,7 +30,7 @@ Decoding GTFS-Realtime needs `gtfs-realtime-bindings`, Google's published protob
 
 ## Amendment 1: record all day
 
-**Status:** Proposed (2026-12-25)
+**Status:** Accepted (Henry, 2026-12-25)
 
 **Context.** Section 2 stops at 20:00 because every planned check falls between 07:00 and 19:00: the AM peak, off-peak stop dwell and the PM peak. But the feed has no archive, so a later check can't get back an evening that wasn't recorded, and the 505 runs from about 05:00 until after 01:00. A full day is a few megabytes, so storage doesn't decide it.
 
