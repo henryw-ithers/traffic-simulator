@@ -1,9 +1,10 @@
 """The 505 streetcar collector (ADR-0019), on a feed built like the TTC's."""
 
 import csv
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from datetime import time as clock
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from google.transit import gtfs_realtime_pb2
 
@@ -114,7 +115,7 @@ def test_collect_polls_every_30_seconds_from_start_until_the_end(
 def test_collect_started_again_appends_and_after_the_end_does_nothing(
     tmp_path: Path,
 ) -> None:
-    clock_now = [datetime(2026, 12, 25, 19, 59, 10, tzinfo=TORONTO)]
+    clock_now = [datetime(2026, 12, 25, 23, 59, 10, tzinfo=TORONTO)]
 
     def sleep(seconds: float) -> None:
         clock_now[0] += timedelta(seconds=seconds)
@@ -124,11 +125,28 @@ def test_collect_started_again_appends_and_after_the_end_does_nothing(
             tmp_path, get=lambda url: feed(), now=lambda: clock_now[0], sleep=sleep
         )
 
-    assert run() == 2  # 19:59:10 and 19:59:40
-    clock_now[0] = datetime(2026, 12, 25, 19, 59, 50, tzinfo=TORONTO)
+    assert run() == 2  # 23:59:10 and 23:59:40: the default end is midnight
+    clock_now[0] = datetime(2026, 12, 25, 23, 59, 50, tzinfo=TORONTO)
     assert run() == 1
-    clock_now[0] = datetime(2026, 12, 25, 20, 0, 0, tzinfo=TORONTO)
-    assert run() == 0
+    stop = clock(23, 59, 50)
+    assert collect(tmp_path, until=stop, now=lambda: clock_now[0], sleep=sleep) == 0
     folder = tmp_path / "ttc-gtfs-realtime" / "2026-12-25"
     assert len(read(folder / "polls.csv")) == 3
     assert len(read(folder / "positions.csv")) == 6
+
+
+def test_the_day_the_clocks_go_back_is_recorded_for_25_hours(tmp_path: Path) -> None:
+    clock_now = [datetime(2026, 11, 1, 0, 0, tzinfo=ZoneInfo("America/Toronto"))]
+
+    def sleep(seconds: float) -> None:
+        clock_now[0] = clock_now[0].astimezone(UTC) + timedelta(seconds=seconds)
+
+    polls = collect(
+        tmp_path, get=lambda url: feed(), now=lambda: clock_now[0], sleep=sleep
+    )
+    assert polls == 25 * 120
+    log = read(tmp_path / "ttc-gtfs-realtime" / "2026-11-01" / "polls.csv")
+    assert (log[0]["poll_time"], log[-1]["poll_time"]) == (
+        "2026-11-01T00:00:00-04:00",
+        "2026-11-01T23:59:30-05:00",
+    )

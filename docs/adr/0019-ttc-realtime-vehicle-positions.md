@@ -1,6 +1,6 @@
 # ADR-0019: TTC real-time vehicle positions for streetcar validation
 
-**Status:** Accepted (Henry, 2026-12-25)
+**Status:** Accepted (Henry, 2026-12-25); amendment 1 Proposed
 **Date:** 2026-12-25
 **Deciders:** Henry
 
@@ -27,6 +27,14 @@ Rows are appended to one file per day under `data/raw/ttc-gtfs-realtime/<date>/`
 ### 4. Dependency
 
 Decoding GTFS-Realtime needs `gtfs-realtime-bindings`, Google's published protobuf bindings for the format (Apache 2.0), added with `uv add`.
+
+## Amendment 1: record all day
+
+**Status:** Proposed (2026-12-25)
+
+**Context.** Section 2 stops at 20:00 because every planned check falls between 07:00 and 19:00: the AM peak, off-peak stop dwell and the PM peak. But the feed has no archive, so a later check can't get back an evening that wasn't recorded, and the 505 runs from about 05:00 until after 01:00. A full day is a few megabytes, so storage doesn't decide it.
+
+**Decision.** Section 2 becomes: the collector polls about every 30 seconds all day, midnight to midnight in Toronto, every day. Task Scheduler starts it at 00:00. It stops itself at midnight; if an earlier day's run is somehow still going when the next one starts, the new run stops it. A day is a Toronto calendar day, so the days the clocks change are 23 and 25 hours long. Hours with no 505 cars are still polled and logged, with no positions. Sections 1, 3 and 4 are unchanged. Recording from 20:00 on 2026-12-25 starts the day it's accepted; 2026-12-25 itself has 06:00 to 20:00 and whatever is recorded after that.
 
 ## Options considered
 

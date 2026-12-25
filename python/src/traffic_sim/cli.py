@@ -176,10 +176,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     collect_parser.add_argument("--raw-dir", type=Path, default=DATA_DIR / "raw")
     collect_parser.add_argument(
-        "--start", type=time.fromisoformat, default=START, help="HH:MM, default 06:00"
+        "--start", type=time.fromisoformat, default=START, help="HH:MM, default 00:00"
     )
     collect_parser.add_argument(
-        "--until", type=time.fromisoformat, default=UNTIL, help="HH:MM, default 20:00"
+        "--until",
+        type=time.fromisoformat,
+        default=UNTIL,
+        help="HH:MM, default midnight at the end of the day",
     )
 
     args = parser.parse_args(argv)

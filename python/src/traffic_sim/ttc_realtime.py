@@ -1,14 +1,15 @@
 """The collect-ttc command: record the 505 streetcar's live positions (ADR-0019).
 
 The TTC's GTFS-Realtime feed has no public archive, so a day not saved is lost.
-``collect`` polls the feed about every 30 seconds between ``start`` and
-``until`` (06:00 to 20:00 by default) and appends, for each poll, the route 505
+``collect`` polls the feed about every 30 seconds from ``start`` until
+``until``, all day by default (amendment 1), and appends, for each poll, the route 505
 vehicles to ``<raw_dir>/ttc-gtfs-realtime/<date>/positions.csv`` and one line
 to ``polls.csv`` beside it: its time, outcome, how many vehicles the feed had
 and how many were on route 505. A failed poll is logged and the next one goes
 ahead, so gaps show in the log. Started again the same day, it appends.
 
-Times are the PC's local clock (Toronto). ``feed_timestamp`` is the feed's own
+Times are Toronto's (``poll_time`` with its UTC offset), and a day runs
+midnight to midnight in Toronto. ``feed_timestamp`` is the feed's own
 time for each position, in seconds since 1970 UTC, as published.
 """
 
@@ -18,19 +19,22 @@ import csv
 import time
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
 
+TORONTO = ZoneInfo("America/Toronto")
 FEED_URL = "https://bustime.ttc.ca/gtfsrt/vehicles"
 SOURCE = "ttc-gtfs-realtime"
 ROUTE = "505"
 INTERVAL = timedelta(seconds=30)
-START = clock(6)
-UNTIL = clock(20)
+START = clock(0)
+UNTIL: clock | None = None
+"""No end time: the end of the day, midnight."""
 TIMEOUT_SECONDS = 20
 
 POSITION_COLUMNS = [
@@ -109,6 +113,7 @@ def append_rows(path: Path, columns: list[str], rows: list[dict[str, object]]) -
 
 def poll(raw_dir: Path, poll_time: datetime, get: FeedGet = feed_get) -> str:
     """One poll: appends its positions and its log line; returns the outcome."""
+    poll_time = poll_time.astimezone(TORONTO)
     folder = raw_dir / SOURCE / poll_time.date().isoformat()
     log = {"poll_time": poll_time.isoformat(timespec="seconds"), "error": ""}
     try:
@@ -130,27 +135,35 @@ def poll(raw_dir: Path, poll_time: datetime, get: FeedGet = feed_get) -> str:
 def collect(
     raw_dir: Path,
     start: clock = START,
-    until: clock = UNTIL,
+    until: clock | None = UNTIL,
     get: FeedGet = feed_get,
-    now: Now = lambda: datetime.now().astimezone(),
+    now: Now = lambda: datetime.now(TORONTO),
     sleep: Sleep = time.sleep,
 ) -> int:
     """Poll every ``INTERVAL`` from ``start`` (waiting for it) until ``until``,
-    today. Returns the number of polls; 0 if ``until`` has already passed."""
-    today = now().date()
-    tz = now().tzinfo
-    begin = datetime.combine(today, start, tz)
-    end = datetime.combine(today, until, tz)
-    if now() < begin:
-        sleep(max(0.0, (begin - now()).total_seconds()))
+    today in Toronto, or until midnight if ``until`` is None. Returns the number
+    of polls; 0 if the end has already passed."""
+
+    def utc_now() -> datetime:
+        return now().astimezone(UTC)
+
+    def utc(day: date, at: clock) -> datetime:
+        return datetime.combine(day, at, TORONTO).astimezone(UTC)
+
+    # In UTC, so the days the clocks change are 23 or 25 hours long.
+    today = now().astimezone(TORONTO).date()
+    begin = utc(today, start)
+    end = utc(today, until) if until else utc(today + timedelta(days=1), clock(0))
+    if utc_now() < begin:
+        sleep(max(0.0, (begin - utc_now()).total_seconds()))
     polls = 0
-    slot = max(begin, now())
+    slot = max(begin, utc_now())
     while slot < end:
         poll(raw_dir, now(), get)
         polls += 1
         # The next 30-second slot after this poll, so a slow poll doesn't drift.
-        while slot <= now():
+        while slot <= utc_now():
             slot += INTERVAL
         if slot < end:
-            sleep(max(0.0, (slot - now()).total_seconds()))
+            sleep(max(0.0, (slot - utc_now()).total_seconds()))
     return polls
