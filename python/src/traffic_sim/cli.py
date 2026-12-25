@@ -1,10 +1,11 @@
 """Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples``,
-``split``, ``train``, ``search``, ``evaluate`` and ``predict``."""
+``split``, ``train``, ``search``, ``evaluate``, ``predict`` and ``collect-ttc``."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from datetime import time
 from pathlib import Path
 
 from traffic_sim.coverage import coverage
@@ -18,6 +19,7 @@ from traffic_sim.saved_model import predict
 from traffic_sim.search import load_search_settings, search
 from traffic_sim.split import add_confirmation_set, split
 from traffic_sim.train import train
+from traffic_sim.ttc_realtime import START, UNTIL, collect
 
 # /data at the repo root (gitignored). The package lives at python/src/traffic_sim.
 # shortcut: resolves only from a repo checkout (editable install); pass
@@ -168,7 +170,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     predict_parser.add_argument("--out", type=Path, required=True)
 
+    collect_parser = commands.add_parser(
+        "collect-ttc",
+        help="record the 505 streetcar's live positions today (ADR-0019)",
+    )
+    collect_parser.add_argument("--raw-dir", type=Path, default=DATA_DIR / "raw")
+    collect_parser.add_argument(
+        "--start", type=time.fromisoformat, default=START, help="HH:MM, default 00:00"
+    )
+    collect_parser.add_argument(
+        "--until",
+        type=time.fromisoformat,
+        default=UNTIL,
+        help="HH:MM, default midnight at the end of the day",
+    )
+
     args = parser.parse_args(argv)
+    if args.command == "collect-ttc":
+        polls = collect(args.raw_dir, args.start, args.until)
+        print(f"{polls:,} polls; wrote {args.raw_dir / 'ttc-gtfs-realtime'}")
+        return 0
     if args.command == "fetch":
         fetch(args.raw_dir, force=args.force)
         return 0
