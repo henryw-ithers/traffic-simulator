@@ -12,6 +12,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from traffic_sim.examples import PANDEMIC_END, PANDEMIC_START
+from traffic_sim.examples.street_neighbours import OTHER_LEGS
 from traffic_sim.raw import BuildError
 from traffic_sim.split import DatasetDownload
 
@@ -49,6 +50,16 @@ NOT_FEATURES = {
     "parking_source",
     # The census the population features came from (issue #45).
     "census_year",
+    # The other legs' neighbours' sources and refit copies (issue #57).
+    *(
+        f"{prefix}{leg}_neighbour_{column}"
+        for leg in OTHER_LEGS
+        for prefix, columns in (
+            ("", ("id", "count_date")),
+            ("refit_", ("volume", "km", "id", "count_date")),
+        )
+        for column in columns
+    ),
 }
 """Example columns that are labels, identifiers or split bookkeeping."""
 

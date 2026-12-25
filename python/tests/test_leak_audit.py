@@ -134,6 +134,36 @@ def test_weather_without_a_weather_mart_fails(
         ({"bike_facility_known_from": "NULL::INTEGER"}, "bike facility"),
         ({"midblock_approach_count_date": "count_date"}, "midblock count"),
         ({"midblock_exit_count_date": "NULL::DATE"}, "midblock count"),
+        (
+            {
+                "far_side_neighbour_volume": "30.0",
+                "far_side_neighbour_count_date": "count_date",
+            },
+            "far_side neighbour missing",
+        ),
+        (
+            {
+                "refit_left_neighbour_volume": "30.0",
+                "refit_left_neighbour_count_date": "NULL::DATE",
+            },
+            "refit_left neighbour missing",
+        ),
+        (
+            {
+                "right_neighbour_volume": "30.0",
+                "right_neighbour_id": "999",
+                "right_neighbour_count_date": "count_date - 1",
+            },
+            "right neighbour at a held-out",
+        ),
+        (
+            {
+                "refit_far_side_neighbour_volume": "30.0",
+                "refit_far_side_neighbour_id": "998",
+                "refit_far_side_neighbour_count_date": "count_date - 1",
+            },
+            "refit_far_side neighbour at a held-out",
+        ),
         ({"temperature_c": "21.0"}, "weather"),
         ({"rain_or_snow_falling": "true"}, "weather"),
         ({"rain_mm": "1.5"}, "weather"),

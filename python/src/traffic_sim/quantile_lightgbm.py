@@ -64,6 +64,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from traffic_sim.evaluate import COUNTED_BEFORE, QUANTILE_COLUMNS
+from traffic_sim.examples.street_neighbours import OTHER_LEGS
 from traffic_sim.importance import mae_importance
 from traffic_sim.model_config import HISTORY_COLUMNS, PANDEMIC_START, ModelConfig
 from traffic_sim.raw import BuildError
@@ -79,7 +80,9 @@ from traffic_sim.split import (
 )
 from traffic_sim.staging import sql_string
 
-REFIT_NEIGHBOURS = ["street_neighbour_volume", "street_neighbour_km"]
+REFIT_NEIGHBOURS = ["street_neighbour_volume", "street_neighbour_km"] + [
+    f"{leg}_neighbour_{value}" for leg in OTHER_LEGS for value in ("volume", "km")
+]  # the other legs' (issue #57)
 """Features whose ``refit_`` column (see ``examples``) the refit reads instead."""
 
 

@@ -62,11 +62,13 @@ def side_sql(bearing: str) -> str:
     return f"'{SIDES}'[CAST(round({bearing} / 90) AS INTEGER) % 4 + 1]"
 
 
+def stepped_side_sql(approach: str, steps: str) -> str:
+    """SQL for ``exit_side`` of the ``approach`` column and the SQL ``steps``."""
+    return f"'{SIDES}'[(instr('{SIDES}', {approach}) - 1 + {steps}) % 4 + 1]"
+
+
 def exit_side_sql(approach: str = "approach", movement: str = "movement") -> str:
     """SQL for ``exit_side`` of the ``approach`` and ``movement`` columns; null
     for a movement not in ``TURN_STEPS``."""
     steps = " ".join(f"WHEN '{m}' THEN {n}" for m, n in TURN_STEPS.items())
-    return (
-        f"'{SIDES}'[(instr('{SIDES}', {approach}) - 1"
-        f" + CASE {movement} {steps} END) % 4 + 1]"
-    )
+    return stepped_side_sql(approach, f"CASE {movement} {steps} END")

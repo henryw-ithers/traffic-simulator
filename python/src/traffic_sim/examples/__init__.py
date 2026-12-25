@@ -122,6 +122,8 @@ from traffic_sim.examples.road_class import (
 )
 from traffic_sim.examples.street_neighbours import (
     neighbour_cte,
+    other_leg_columns,
+    other_leg_joins,
     street_neighbour_ctes,
     street_neighbour_tables,
 )
@@ -440,6 +442,7 @@ def examples(
                     rn.distance_km AS refit_street_neighbour_km,
                     rn.neighbour_id AS refit_street_neighbour_id,
                     rn.neighbour_count_date AS refit_street_neighbour_count_date,
+                    {other_leg_columns()},
                     l.last_volume_count_date,
                     g.area_trend_source_date, g.area_trend_neighbour_ids,
                     rg.recent_area_trend_source_date,
@@ -521,6 +524,7 @@ def examples(
                     ON rn.centreline_intersection_id = h.centreline_intersection_id
                     AND rn.count_date = h.count_date
                     AND rn.hour = hour(h.hour_start) AND rn.approach = h.approach
+                {other_leg_joins()}
                 LEFT JOIN last AS l
                     ON l.centreline_intersection_id = h.centreline_intersection_id
                     AND l.count_date = h.count_date

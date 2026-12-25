@@ -16,7 +16,8 @@ with issue #33's area trends.
     taken after it, no ``ttc_surface_trips`` (#46) from a later timetable, and
     no ``bike_facility`` (#47) but ``none`` from a bikeway installed or changed
     in its year or later. No midblock volume (#56) comes from a midblock count
-    that ended on or after the example's date. The weather (#48) is the count's
+    that ended on or after the example's date. Each other leg's neighbour (#57) meets
+    the street neighbour's rules here and in (b). The weather (#48) is the count's
     own hour's in ``weather_hourly.parquet``, beside the examples.
 (b) None comes from a location test intersection, and no neighbour from a
     validation or Confirmation Set intersection (except a validation one in
@@ -54,6 +55,7 @@ from pathlib import Path
 
 import duckdb
 
+from traffic_sim.examples.street_neighbours import OTHER_LEGS
 from traffic_sim.model_config import HISTORY_COLUMNS, load_model_config
 from traffic_sim.quantile_lightgbm import blank_history
 from traffic_sim.raw import CENSUSES
@@ -99,6 +101,11 @@ FEATURE_CHECKS = {
     "years_since_last_count": "(c)",
     "street_neighbour_volume": "(a), (b)",
     "street_neighbour_km": "(a), (b): the same neighbour as its volume",
+    **{
+        f"{leg}_neighbour_{value}": "(a), (b): that leg's street neighbour (#57)"
+        for leg in OTHER_LEGS
+        for value in ("volume", "km")
+    },
     "rapid_transit_km": "stations open on the count date (part 1)",
     "trip_generator_impact_500m": "places open on the count date (#42)",
     "trip_generator_impact_2km": "places open on the count date (#42)",
@@ -261,6 +268,23 @@ def main(examples: Path, config_path: Path) -> int:
                     f"(examples.{c} IS NULL OR examples.{c} = w.{c})"
                     for c in WEATHER_COLUMNS
                 )})""",
+        # Issue #57: each other leg's neighbour follows the street neighbour's
+        # rules, its refit copy included.
+        **{
+            f"(a) {prefix}{leg} neighbour missing a source or from on or after"
+            " the example date": f"""
+            {prefix}{leg}_neighbour_volume IS NOT NULL
+            AND NOT coalesce({prefix}{leg}_neighbour_count_date < count_date, false)"""
+            for leg in OTHER_LEGS
+            for prefix in ("", "refit_")
+        },
+        **{
+            f"(b) {prefix}{leg} neighbour at a held-out intersection": f"""
+            {prefix}{leg}_neighbour_volume IS NOT NULL
+            AND {prefix}{leg}_neighbour_id IN ({ids})"""
+            for leg in OTHER_LEGS
+            for prefix, ids in (("", held_out), ("refit_", refit_held_out))
+        },
         "(b) neighbour at a held-out or Confirmation Set intersection": f"""
             street_neighbour_volume IS NOT NULL
             AND street_neighbour_id IN ({held_out})""",

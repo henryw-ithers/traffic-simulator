@@ -1,5 +1,8 @@
 """Same-street neighbour features (issue #20): ``street_neighbour_volume`` and
-``street_neighbour_km``, and their ``refit_`` columns (issue #28).
+``street_neighbour_km``, and their ``refit_`` columns (issue #28). The other
+legs' neighbours (issue #57): ``<leg>_neighbour_volume`` and ``_km`` for the
+``OTHER_LEGS``, each the ``street_neighbour_*`` of the intersection's leg in
+that position from the approach, with the same sources and ``refit_`` columns.
 
 A neighbour is a counted intersection up the approach's street within
 ``network_features.NEIGHBOUR_MAX_KM`` (``street_neighbours``); its volume is
@@ -14,8 +17,11 @@ from __future__ import annotations
 import duckdb
 import pandas as pd
 
-from traffic_sim.compass import exit_side_sql
+from traffic_sim.compass import TURN_STEPS, exit_side_sql, stepped_side_sql
 from traffic_sim.network_features import street_neighbours
+
+OTHER_LEGS = {"far_side": "through", "left": "left", "right": "right"}
+"""Each other leg's name, by the movement from the approach that leaves on it."""
 
 
 def street_neighbour_tables(
@@ -72,3 +78,35 @@ def street_neighbour_ctes(hourly: str, validation: str) -> str:
                 {neighbour_cte("neighbour", f"c.neighbour_id NOT IN ({validation})"
                     if validation else "true")},
                 {neighbour_cte("refit_neighbour", "true")}"""
+
+
+def other_leg_columns() -> str:
+    """The ``SELECT`` entries of the other legs' neighbours: per leg, the
+    features (volume, km), their sources (id, count date) and ``refit_`` copies."""
+    columns = []
+    for prefix, cte in (("", "n"), ("refit_", "rn")):
+        for leg in OTHER_LEGS:
+            alias, name = f"{cte}_{leg}", f"{prefix}{leg}_neighbour"
+            columns += [
+                f"{alias}.volume AS {name}_volume",
+                f"{alias}.distance_km AS {name}_km",
+                f"{alias}.neighbour_id AS {name}_id",
+                f"{alias}.neighbour_count_date AS {name}_count_date",
+            ]
+    return ",\n".join(columns)
+
+
+def other_leg_joins() -> str:
+    """``LEFT JOIN``s of ``neighbour`` and ``refit_neighbour`` on each other leg
+    of the example ``h``'s intersection, for ``other_leg_columns``."""
+    joins = []
+    for cte, short in (("neighbour", "n"), ("refit_neighbour", "rn")):
+        for leg, movement in OTHER_LEGS.items():
+            side = stepped_side_sql("h.approach", str(TURN_STEPS[movement]))
+            alias = f"{short}_{leg}"
+            joins.append(f"""LEFT JOIN {cte} AS {alias}
+                    ON {alias}.centreline_intersection_id = h.centreline_intersection_id
+                    AND {alias}.count_date = h.count_date
+                    AND {alias}.hour = hour(h.hour_start)
+                    AND {alias}.approach = {side}""")
+    return "\n".join(joins)
