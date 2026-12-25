@@ -383,6 +383,62 @@ def street_neighbours(
     )
 
 
+def street_blocks(ends: pd.DataFrame, starts: set[int], max_km: float) -> pd.DataFrame:
+    """The blocks (segments) along the same street from each of ``starts``.
+
+    One row per (``centreline_intersection_id``, ``side``, ``segment``):
+    walking out of the intersection's ``side`` leg along segments with that
+    leg's street name, the block's near end is ``distance_km`` away (0 for the
+    leg itself, at most ``max_km``), and travelling along it back towards the
+    intersection heads ``bearing_towards``. Sides are ``street_neighbours``'.
+    """
+    # intersection -> [(name, other end, km, bearing here, towards here, segment)]
+    legs = defaultdict(list)
+    for r in ends.itertuples(index=False):
+        if r.a == r.b:
+            continue
+        km = r.length_m / 1000
+        a_to_b = _mean_bearing(r.a_bearing, r.b_bearing + 180)
+        legs[r.a].append((r.street_name, r.b, km, r.a_bearing, a_to_b + 180, r.segment))
+        legs[r.b].append((r.street_name, r.a, km, r.b_bearing, a_to_b, r.segment))
+    out = []
+    for start in sorted(starts & legs.keys()):
+        for leg_side, i in leg_per_side([leg[3] for leg in legs[start]]).items():
+            name, first, km, _, towards, segment = legs[start][i]
+            out.append((start, leg_side, segment, 0.0, towards % 360))
+            if pd.isna(name):
+                continue
+            queue = [(km, first)]
+            seen = {start}
+            walked = {segment}
+            while queue:
+                dist, node = heappop(queue)
+                if node in seen or dist > max_km:
+                    continue
+                seen.add(node)
+                for n, other, step, _, towards, segment in legs[node]:
+                    if n != name or segment in walked or other == start:
+                        continue
+                    walked.add(segment)
+                    out.append((start, leg_side, segment, dist, towards % 360))
+                    heappush(queue, (dist + step, other))
+    return pd.DataFrame(
+        out,
+        columns=[
+            "centreline_intersection_id",
+            "side",
+            "segment",
+            "distance_km",
+            "bearing_towards",
+        ],
+    )
+
+
+def _mean_bearing(b1: float, b2: float) -> float:
+    """The bearing halfway between two, the short way round."""
+    return b1 + ((b2 - b1 + 180) % 360 - 180) / 2
+
+
 def road_neighbours(
     ends: pd.DataFrame, starts: set[int], neighbours: set[int]
 ) -> pd.DataFrame:

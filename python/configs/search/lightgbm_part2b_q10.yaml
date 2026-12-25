@@ -1,0 +1,20 @@
+# Search settings (ADR-0018): part 2b's search for the low-estimate model, q10 (#53).
+# Ranges, budget, uncut tries and pruning rule from spec #40, stories 49-56.
+# Run with `traffic-sim search`; rerun the same file to resume.
+name: lightgbm_part2b_search_q10
+base_config: ../ablation/lightgbm_part2b_search_base.yaml
+quantile: q10
+seed: 20261222  # its own seed, so its first tries differ from q50's
+time_budget_hours: 12
+uncut_tries: 10
+pruning_candidates: [250, 500, 1000, 2000]  # rounds at learning rate 0.1
+min_rank_correlation: 0.9
+bagging_freq: 1
+ranges:
+  num_leaves: {low: 15, high: 255, log: true}
+  min_data_in_leaf: {low: 20, high: 1000, log: true}
+  feature_fraction: {low: 0.5, high: 1.0}
+  bagging_fraction: {low: 0.5, high: 1.0}
+  lambda_l2: {low: 0.001, high: 10, log: true}
+  lambda_l1: {low: 0.001, high: 10, log: true}
+  learning_rate: {low: 0.05, high: 0.1, log: true}

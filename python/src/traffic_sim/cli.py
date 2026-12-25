@@ -1,5 +1,5 @@
 """Command line: ``traffic-sim fetch``, ``build``, ``coverage``, ``examples``,
-``split``, ``train``, ``evaluate`` and ``predict``."""
+``split``, ``train``, ``search``, ``evaluate`` and ``predict``."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from traffic_sim.model_config import load_model_config
 from traffic_sim.pipeline import REFERENCE_DIR, STUDY_AREA_FILE, build
 from traffic_sim.raw import BuildError
 from traffic_sim.saved_model import predict
+from traffic_sim.search import load_search_settings, search
 from traffic_sim.split import add_confirmation_set, split
 from traffic_sim.train import train
 
@@ -88,6 +89,12 @@ def main(argv: list[str] | None = None) -> int:
     split_parser.add_argument(
         "--force", action="store_true", help="overwrite an existing split file"
     )
+    split_parser.add_argument(
+        "--replace-confirmation-set",
+        action="store_true",
+        help="with --confirmation-seed: return the existing Confirmation Set's "
+        "intersections to training and draw a new one",
+    )
 
     train_parser = commands.add_parser(
         "train",
@@ -109,8 +116,26 @@ def main(argv: list[str] | None = None) -> int:
     train_parser.add_argument(
         "--confirm",
         action="store_true",
-        help="with --q50-only: also score the Confirmation Set, once (issue #36)",
+        help="also score the Confirmation Set, once: with --q50-only the q50 "
+        "model (issue #36); without it, selection's three models and their "
+        "calibrated band, with no refit and no test set (issue #50)",
     )
+
+    search_parser = commands.add_parser(
+        "search",
+        help="search one quantile model's LightGBM settings with Optuna and write "
+        "the winner as a Model Config; rerun to resume",
+    )
+    search_parser.add_argument("settings", type=Path, help="a search settings file")
+    search_parser.add_argument(
+        "--examples", type=Path, default=DATA_DIR / "marts" / "examples.parquet"
+    )
+    search_parser.add_argument(
+        "--out-dir",
+        type=Path,
+        help="the study, curves and winner; default: data/searches/<its name>",
+    )
+    search_parser.add_argument("--mlflow-dir", type=Path, default=DATA_DIR / "mlflow")
 
     evaluate_parser = commands.add_parser(
         "evaluate",
@@ -119,6 +144,13 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_parser.add_argument("predictions", type=Path)
     evaluate_parser.add_argument(
         "--out", type=Path, help="default: metrics.parquet next to the predictions"
+    )
+    evaluate_parser.add_argument(
+        "--filled",
+        nargs="+",
+        default=[],
+        metavar="COLUMN",
+        help="also slice by whether these examples columns are all filled",
     )
 
     predict_parser = commands.add_parser(
@@ -155,7 +187,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "split" and args.confirmation_seed is not None:
             drawn = add_confirmation_set(
-                args.examples, args.out, seed=args.confirmation_seed
+                args.examples,
+                args.out,
+                seed=args.confirmation_seed,
+                replace=args.replace_confirmation_set,
             )
             print(f"Confirmation Set intersections: {len(drawn.confirmation.ids):,}")
             print(f"wrote {args.out}")
@@ -180,13 +215,20 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"wrote {out_dir}; MLflow run {run_id}")
             return 0
+        if args.command == "search":
+            out_dir = args.out_dir or (
+                DATA_DIR / "searches" / load_search_settings(args.settings).name
+            )
+            winner = search(args.settings, args.examples, out_dir, args.mlflow_dir)
+            print(f"wrote {winner}")
+            return 0
         if args.command == "predict":
             rows = predict(args.model_dir, args.examples, args.out)
             print(f"predicted {rows:,} rows; wrote {args.out}")
             return 0
         if args.command == "evaluate":
             out = args.out or args.predictions.with_name("metrics.parquet")
-            evaluate(args.predictions, out)
+            evaluate(args.predictions, out, args.filled)
             print(f"wrote {out}")
             return 0
         build(args.raw_dir, args.out_dir, study_area=args.study_area)

@@ -31,6 +31,12 @@ be confirmed once on intersections no decision touched. Its 2024 examples
 leave validation's next-year half; the location and time test sets are
 unchanged.
 
+A Confirmation Set is replaced only when asked (``replace``, issue #41): the
+old one's intersections return to training (their last-year examples to
+validation's next-year half), a new seeded ``CONFIRMATION_SHARE`` is drawn
+from the same pool, and the file records the old seed as ``previous_seed``.
+Validation's intersections and both test sets are unchanged.
+
 ``never_counted`` is true for location test rows: the model never saw a count
 at that intersection.
 """
@@ -81,6 +87,8 @@ class Confirmation(BaseModel):
     share: float
     drawn: date
     ids: list[int]
+    # The seed of the Confirmation Set this one replaced (issue #41), if any
+    previous_seed: int | None = None
 
 
 class Split(BaseModel):
@@ -145,7 +153,9 @@ def split(examples: Path, out: Path, *, seed: int, force: bool = False) -> Split
     Path(out).write_text(
         "# The frozen Volume Model split (issue #16): written once by\n"
         "# `traffic-sim split`; see traffic_sim/split.py for the set rules.\n"
-        + yaml.safe_dump(split.model_dump(), sort_keys=False),
+        # exclude_none: no ``confirmation: null`` for add_confirmation_set to
+        # duplicate when it appends the key
+        + yaml.safe_dump(split.model_dump(exclude_none=True), sort_keys=False),
         encoding="utf-8",
     )
     return split
@@ -183,17 +193,32 @@ def id_list(ids: list[int]) -> str:
     return ", ".join(map(str, ids)) or "NULL"
 
 
-def add_confirmation_set(examples: Path, path: Path, *, seed: int) -> Split:
+def add_confirmation_set(
+    examples: Path, path: Path, *, seed: int, replace: bool = False
+) -> Split:
     """Draw the Confirmation Set with ``seed`` and append it to the split file
     at ``path``, leaving the file's existing bytes as they are.
 
+    With ``replace`` (issue #41), an existing Confirmation Set is replaced: its
+    block is cut from the end of the file, its intersections return to the
+    pool (so to training), and the new block records its seed as
+    ``previous_seed``. Everything before the old block is left byte for byte.
+
     Raises BuildError if ``examples`` or the split file is missing, or if the
-    split file already has a Confirmation Set.
+    split file already has a Confirmation Set and ``replace`` is false.
     """
     existing = load_split(path)
-    if existing.confirmation is not None:
-        raise BuildError(f"{path} already has a Confirmation Set; it is frozen")
+    if existing.confirmation is not None and not replace:
+        raise BuildError(
+            f"{path} already has a Confirmation Set; it is frozen "
+            "(--replace-confirmation-set to replace it)"
+        )
     require_examples(examples)
+    kept = Path(path).read_text("utf-8")
+    previous_seed = None
+    if existing.confirmation is not None:
+        kept = without_confirmation_block(kept, path)
+        previous_seed = existing.confirmation.seed
     held_out = id_list(existing.location_test_ids + existing.validation_ids)
     pool = [row[0] for row in duckdb.sql(f"""SELECT DISTINCT centreline_intersection_id
             FROM read_parquet({sql_string(examples)})
@@ -207,17 +232,47 @@ def add_confirmation_set(examples: Path, path: Path, *, seed: int) -> Split:
         ids=sorted(
             random.Random(seed).sample(pool, round(CONFIRMATION_SHARE * len(pool)))
         ),
+        previous_seed=previous_seed,
     )
-    with Path(path).open("a", encoding="utf-8") as file:
-        file.write(
+    if previous_seed is None:
+        comment = (
             "# The Confirmation Set (issue #27): appended by `traffic-sim split\n"
             "# --confirmation-seed`, before any part 2 comparison; the lines\n"
             "# above are unchanged.\n"
-            + yaml.safe_dump(
-                {"confirmation": confirmation.model_dump()}, sort_keys=False
-            )
         )
+    else:
+        comment = (
+            "# The Confirmation Set, replaced (issue #41) by `traffic-sim split\n"
+            "# --confirmation-seed --replace-confirmation-set`: the Confirmation\n"
+            f"# Set drawn with seed {previous_seed} returned to training and this\n"
+            "# one was drawn; the lines above are unchanged.\n"
+        )
+    Path(path).write_text(
+        kept
+        + comment
+        + yaml.safe_dump(
+            {"confirmation": confirmation.model_dump(exclude_none=True)},
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
     return existing.model_copy(update={"confirmation": confirmation})
+
+
+def without_confirmation_block(text: str, path: Path) -> str:
+    """``text`` (a split file) up to its Confirmation Set block: the top-level
+    ``confirmation:`` key, which is always last, and the comment lines just
+    above it."""
+    lines = text.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if line.startswith("confirmation:")]
+    if not starts or any(
+        line[:1] not in (" ", "-", "\n", "\r") for line in lines[starts[-1] + 1 :]
+    ):
+        raise BuildError(f"{path}: the Confirmation Set block isn't the file's last")
+    start = starts[-1]
+    while start > 0 and lines[start - 1].startswith("#"):
+        start -= 1
+    return "".join(lines[:start])
 
 
 def load_split(path: Path) -> Split:

@@ -25,6 +25,7 @@ from traffic_sim.cli import main
 from traffic_sim.importance import mae_importance
 from traffic_sim.model_config import ModelConfig, load_model_config
 from traffic_sim.raw import BuildError
+from traffic_sim.search import load_search_settings
 from traffic_sim.split import Split
 from traffic_sim.train import train
 
@@ -615,11 +616,9 @@ def test_confirm_keeps_confirmation_set_labels_out_of_every_fit(
 
 
 @pytest.mark.parametrize("q50_only", [False, True])
-def test_confirm_is_refused_outside_q50_only_or_without_a_confirmation_set(
+def test_confirm_is_refused_without_a_confirmation_set(
     run_dir: Path, q50_only: bool
 ) -> None:
-    if not q50_only:
-        with_confirmation_set(run_dir)
     config = write_config(run_dir / "c.yaml")
     with pytest.raises(BuildError, match="--confirm"):
         train(config, run_dir / "examples.parquet", run_dir / "out",
@@ -861,6 +860,218 @@ def test_a_full_run_logs_its_saved_model_to_mlflow(run_dir: Path) -> None:
     )
 
 
+def test_a_model_saved_without_calibration_predicts_its_raw_band(
+    run_dir: Path,
+) -> None:
+    # Models saved before issue #50 have no widenings: predict leaves them be.
+    trained = run_lightgbm(run_dir, "plain", target_transform="sqrt")
+    assert not (run_dir / "plain" / "model" / "calibration.yaml").exists()
+    predicted = predict_saved(run_dir, "plain")
+    tests = trained[trained.test_set.isin(["location_test", "time_test"])]
+    both = tests.merge(predicted, on=KEYS, suffixes=("", "_saved"))
+    for q in ("q10", "q90"):
+        np.testing.assert_allclose(both[f"{q}_saved"], both[q], rtol=1e-12)
+
+
+# --- Band calibration (issue #50) -------------------------------------------
+
+CALIBRATED = {"target_transform": "sqrt", "calibrate_band": True}
+GROUPS = {True: "counted_before", False: "never_counted"}
+
+
+def widening(band: pd.DataFrame) -> float:
+    """The conformal widening, in square roots, that brings ``band`` (one
+    group's validation rows) to 80%: the ceil((n + 1) * 0.8)-th smallest of
+    each row's distance outside its band."""
+    root = np.sqrt(band.volume)
+    score = np.maximum(np.sqrt(band.q10) - root, root - np.sqrt(band.q90))
+    k = int(np.ceil((len(band) + 1) * 0.8))
+    return float(np.sort(score)[k - 1])
+
+
+def widened(raw: pd.DataFrame, by_group: dict[bool, float]) -> pd.DataFrame:
+    """``raw``'s band widened in square roots by its rows' group's widening."""
+    w = raw.counted_before.map(by_group)
+    low = np.square(np.clip(np.sqrt(raw.q10) - w, 0, None))
+    high = np.square(np.clip(np.sqrt(raw.q90) + w, 0, None))
+    return pd.DataFrame(
+        {"q10": np.minimum(low, raw.q50), "q50": raw.q50,
+         "q90": np.maximum(high, raw.q50)}  # fmt: skip
+    )
+
+
+def calibrated_run(run_dir: Path, name: str, **fields) -> tuple[pd.DataFrame, str]:
+    config = write_config(run_dir / f"{name}.yaml", **CALIBRATED, **fields)
+    run_id = train(config, run_dir / "examples.parquet", run_dir / name,
+                   run_dir / "mlflow")  # fmt: skip
+    return read(run_dir / name / "predictions.parquet"), run_id
+
+
+def test_the_calibration_group_is_whether_the_model_saw_an_earlier_count(
+    run_dir: Path,
+) -> None:
+    preds, _ = calibrated_run(run_dir, "cal")
+    group = preds.groupby(["test_set", "counted_before"]).size().to_dict()
+    # validation: intersection 3 looks unseen (7 counts); 2024 at the nine others
+    # was counted in 2023. Location test: never counted. Time test: 2025 at
+    # 3 to 10, counted in 2024.
+    assert group == {
+        ("validation", False): 7 * 12,
+        ("validation", True): 9 * 12,
+        ("location_test", False): 2 * 8 * 12,
+        ("time_test", True): 8 * 12,
+    }
+
+
+def test_two_widenings_come_from_each_group_s_validation_rows(run_dir: Path) -> None:
+    raw = run_lightgbm(run_dir, "raw", target_transform="sqrt")
+    preds, run_id = calibrated_run(run_dir, "cal")
+    raw["counted_before"] = preds.counted_before
+    valid = raw[raw.test_set == "validation"]
+    expected = {
+        counted: widening(valid[valid.counted_before == counted]) for counted in GROUPS
+    }
+    params = mlflow.get_run(run_id).data.params
+    for counted, name in GROUPS.items():
+        assert np.isclose(float(params[f"widening_{name}"]), expected[counted])
+    # the models are the same; only the band moves, by its group's widening
+    pd.testing.assert_series_equal(preds.q50, raw.q50)
+    pd.testing.assert_frame_equal(
+        preds[["q10", "q50", "q90"]], widened(raw, expected), rtol=1e-12
+    )
+    # each group's validation rows are now about 80% inside the band: at least
+    # the k = ceil((n + 1) * 0.8) rows whose scores are within the widening,
+    # the k-th on the band's edge
+    metrics = mlflow.get_run(run_id).data.metrics
+    for counted, name in GROUPS.items():
+        n = (valid.counted_before == counted).sum()
+        k = int(np.ceil((n + 1) * 0.8))
+        assert k / n <= metrics[f"validation_band_coverage_{name}"] <= 0.9
+
+
+def test_the_refit_s_test_bands_take_the_widenings_unchanged(run_dir: Path) -> None:
+    raw = run_lightgbm(run_dir, "raw", target_transform="sqrt")
+    preds, run_id = calibrated_run(run_dir, "cal")
+    raw["counted_before"] = preds.counted_before
+    params = mlflow.get_run(run_id).data.params
+    by_group = {c: float(params[f"widening_{n}"]) for c, n in GROUPS.items()}
+    tests = preds.test_set.isin(["location_test", "time_test"])
+    pd.testing.assert_frame_equal(
+        preds.loc[tests, ["q10", "q50", "q90"]],
+        widened(raw[tests], by_group),
+        rtol=1e-12,
+    )
+    # evaluate reports the test sets' band coverage per calibration group
+    metrics = mlflow.get_run(run_id).data.metrics
+    in_band = (preds.q10 <= preds.volume) & (preds.volume <= preds.q90)
+    assert np.isclose(
+        metrics["location_test_band_coverage_never_counted"],
+        in_band[preds.test_set == "location_test"].mean(),
+    )
+    assert np.isclose(
+        metrics["time_test_band_coverage_counted_before"],
+        in_band[preds.test_set == "time_test"].mean(),
+    )
+
+
+def test_no_held_out_or_confirmation_label_reaches_the_widenings(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    runs = []
+    for value in (0, 100_000):
+        write_examples(run_dir / "examples.parquet", held_out_volume=value)
+        set_confirmation_volume(run_dir, value)
+        preds, run_id = calibrated_run(run_dir, f"v{value}")
+        runs.append((preds, mlflow.get_run(run_id).data.params))
+    (zeros, zero_params), (huge, huge_params) = runs
+    pd.testing.assert_frame_equal(
+        zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
+    )
+    for name in GROUPS.values():
+        key = f"widening_{name}"
+        assert zero_params[key] == huge_params[key]
+
+
+def test_the_saved_model_stores_the_widenings_and_predict_applies_them(
+    run_dir: Path,
+) -> None:
+    preds, run_id = calibrated_run(run_dir, "cal")
+    saved = yaml.safe_load(
+        (run_dir / "cal" / "model" / "calibration.yaml").read_text("utf-8")
+    )
+    params = mlflow.get_run(run_id).data.params
+    for name in GROUPS.values():
+        assert np.isclose(saved[name], float(params[f"widening_{name}"]))
+    logged = {a.path for a in mlflow.MlflowClient().list_artifacts(run_id, "model")}
+    assert "model/calibration.yaml" in logged
+    predicted = predict_saved(run_dir, "cal")
+    tests = preds[preds.test_set.isin(["location_test", "time_test"])]
+    both = tests.merge(predicted, on=KEYS, suffixes=("", "_saved"))
+    assert len(both) == len(tests)
+    for q in ("q10", "q50", "q90"):
+        np.testing.assert_allclose(both[f"{q}_saved"], both[q], rtol=1e-12)
+
+
+def test_calibrate_band_is_for_lightgbm_only() -> None:
+    with pytest.raises(ValidationError, match="calibrate_band"):
+        ModelConfig(name="b", model="historical_average", seed=0, split="s.yaml",
+                    calibrate_band=True)  # fmt: skip
+
+
+def confirm_band(run_dir: Path, name: str) -> tuple[pd.DataFrame, str]:
+    config = write_config(run_dir / f"{name}.yaml", **CALIBRATED)
+    run_id = train(config, run_dir / "examples.parquet", run_dir / name,
+                   run_dir / "mlflow", confirm=True)  # fmt: skip
+    return read(run_dir / name / "predictions.parquet"), run_id
+
+
+def test_the_confirm_step_reports_calibrated_band_coverage(run_dir: Path) -> None:
+    with_confirmation_set(run_dir)
+    preds, run_id = confirm_band(run_dir, "confirmed")
+    # selection's three models only: no refit, no test set opened, no saved model
+    assert set(preds.test_set) == {"validation", "confirmation"}
+    assert not (run_dir / "confirmed" / "model").exists()
+    full, full_id = calibrated_run(run_dir, "full")
+    valid = preds.test_set == "validation"
+    pd.testing.assert_frame_equal(
+        preds[valid].reset_index(drop=True),
+        full[full.test_set == "validation"].reset_index(drop=True),
+    )
+    params = mlflow.get_run(run_id).data.params
+    full_params = mlflow.get_run(full_id).data.params
+    for name in GROUPS.values():
+        assert params[f"widening_{name}"] == full_params[f"widening_{name}"]
+    # the Confirmation Set looks never counted, and its band is widened as such
+    rows = preds[preds.test_set == "confirmation"]
+    assert len(rows) == 7 * 12 and not rows.counted_before.any()
+    in_band = (rows.q10 <= rows.volume) & (rows.volume <= rows.q90)
+    metrics = mlflow.get_run(run_id).data.metrics
+    assert np.isclose(metrics["confirmation_band_coverage"], in_band.mean())
+    assert np.isclose(
+        metrics["confirmation_band_coverage_never_counted"], in_band.mean()
+    )
+    assert mlflow.get_run(run_id).data.tags["confirm"] == "true"
+    assert not any(k.startswith(("location_test", "time_test")) for k in metrics)
+
+
+def test_the_confirm_step_keeps_confirmation_labels_out_of_fits_and_widenings(
+    run_dir: Path,
+) -> None:
+    with_confirmation_set(run_dir)
+    runs = []
+    for value in (0, 100_000):
+        set_confirmation_volume(run_dir, value)
+        preds, run_id = confirm_band(run_dir, f"v{value}")
+        runs.append((preds, mlflow.get_run(run_id).data.params))
+    (zeros, zero_params), (huge, huge_params) = runs
+    pd.testing.assert_frame_equal(
+        zeros[["q10", "q50", "q90"]], huge[["q10", "q50", "q90"]]
+    )
+    for name in GROUPS.values():
+        assert zero_params[f"widening_{name}"] == huge_params[f"widening_{name}"]
+
+
 def test_q50_only_saves_no_model_and_predict_refuses_a_folder_without_one(
     run_dir: Path, capsys
 ) -> None:
@@ -874,3 +1085,371 @@ def test_q50_only_saves_no_model_and_predict_refuses_a_folder_without_one(
     out = str(run_dir / "out.parquet")
     assert main([*args, str(run_dir / "examples.parquet"), "--out", out]) == 1
     assert "no saved model" in capsys.readouterr().err
+
+
+# --- Typed training settings and scaled stopping (issue #49) ---------------
+
+BASE_HYPERPARAMETERS = {"num_leaves": 7, "min_data_in_leaf": 5}
+TYPED = {"learning_rate": 0.05, "bagging_fraction": 0.5, "bagging_freq": 2,
+         "lambda_l1": 3.0}  # fmt: skip
+
+
+def saved_parameters(model_file: Path) -> dict[str, str]:
+    """The ``[name: value]`` parameters LightGBM wrote into a saved model."""
+    text = model_file.read_text("utf-8").split("parameters:")[1]
+    pairs = (line.strip("[]").split(": ", 1) for line in text.splitlines())
+    return {p[0]: p[1] for p in pairs if len(p) == 2}
+
+
+def test_the_typed_settings_reach_lightgbm_and_are_logged(run_dir: Path) -> None:
+    config = write_config(
+        run_dir / "typed.yaml", hyperparameters=BASE_HYPERPARAMETERS, **TYPED
+    )
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / "typed", run_dir / "mlflow"
+    )
+    for name in ("q10", "q50", "q90"):
+        saved = saved_parameters(run_dir / "typed" / "model" / f"{name}.txt")
+        assert float(saved["learning_rate"]) == 0.05
+        assert float(saved["bagging_fraction"]) == 0.5
+        assert int(saved["bagging_freq"]) == 2
+        assert float(saved["lambda_l1"]) == 3.0
+    params = mlflow.get_run(run_id).data.params
+    for key, value in TYPED.items():
+        assert params[f"hp_{key}"] == str(value)
+
+
+def test_each_typed_setting_changes_the_model(run_dir: Path) -> None:
+    plain, _ = run_rounds(
+        run_dir, "plain", hyperparameters=BASE_HYPERPARAMETERS, learning_rate=0.1
+    )
+    for setting in ({"bagging_fraction": 0.5, "bagging_freq": 1},
+                    {"lambda_l1": 50.0}, {"learning_rate": 0.3}):  # fmt: skip
+        changed, _ = run_rounds(
+            run_dir, next(iter(setting)), hyperparameters=BASE_HYPERPARAMETERS,
+            **({"learning_rate": 0.1} | setting),
+        )  # fmt: skip
+        assert not np.allclose(plain.q50, changed.q50), setting
+
+
+STOPPING = {"num_boost_round": 400, "early_stopping_rounds": 1,
+            "early_stopping_min_rounds": 20}  # fmt: skip
+
+
+def test_at_0_05_the_minimum_rounds_and_patience_double(run_dir: Path) -> None:
+    typed, params = run_rounds(
+        run_dir, "typed", hyperparameters=BASE_HYPERPARAMETERS, learning_rate=0.05,
+        **STOPPING,
+    )  # fmt: skip
+    assert (params["early_stopping_rounds_used"],
+            params["early_stopping_min_rounds_used"]) == ("2", "40")  # fmt: skip
+    # the same run with the learning rate in hyperparameters (unscaled) and the
+    # stopping settings doubled by hand
+    doubled, doubled_params = run_rounds(
+        run_dir, "doubled",
+        hyperparameters=BASE_HYPERPARAMETERS | {"learning_rate": 0.05},
+        num_boost_round=400, early_stopping_rounds=2, early_stopping_min_rounds=40,
+    )  # fmt: skip
+    pd.testing.assert_frame_equal(typed, doubled)
+    for key in ("best_iteration_q50", "rounds_trained_q50"):
+        assert params[key] == doubled_params[key]
+    # and doubling matters on this world: undoubled, the run stops sooner
+    _, undoubled = run_rounds(
+        run_dir, "undoubled",
+        hyperparameters=BASE_HYPERPARAMETERS | {"learning_rate": 0.05}, **STOPPING,
+    )  # fmt: skip
+    assert int(undoubled["rounds_trained_q50"]) < int(params["rounds_trained_q50"])
+    assert int(params["rounds_trained_q50"]) >= 40
+
+
+def full_run(run_dir: Path, name: str, **fields) -> tuple[pd.DataFrame, dict]:
+    config = write_config(run_dir / f"{name}.yaml", **fields)
+    run_id = train(
+        config, run_dir / "examples.parquet", run_dir / name, run_dir / "mlflow"
+    )
+    return read(run_dir / name / "predictions.parquet"), (
+        mlflow.get_run(run_id).data.params
+    )
+
+
+def test_at_0_1_a_run_matches_part_2a_exactly(run_dir: Path) -> None:
+    # part 2a's final stopping: a minimum, patience, a minimum improvement and
+    # the square-root target, with the learning rate in hyperparameters
+    part_2a = STOPPING | {"early_stopping_min_improvement": 0.5,
+                          "target_transform": "sqrt"}  # fmt: skip
+    before, before_params = full_run(
+        run_dir, "part_2a",
+        hyperparameters=BASE_HYPERPARAMETERS | {"learning_rate": 0.1}, **part_2a,
+    )  # fmt: skip
+    typed, params = full_run(
+        run_dir, "typed", hyperparameters=BASE_HYPERPARAMETERS, learning_rate=0.1,
+        **part_2a,
+    )  # fmt: skip
+    pd.testing.assert_frame_equal(
+        before.drop(columns="model"), typed.drop(columns="model")
+    )
+    for q in ("q10", "q50", "q90"):
+        for key in (f"best_iteration_{q}", f"rounds_trained_{q}"):
+            assert params[key] == before_params[key]
+        # stopping ended these fits, so it had to match to get here
+        assert int(params[f"rounds_trained_{q}"]) < STOPPING["num_boost_round"]
+    assert (
+        params["early_stopping_min_delta"] == before_params["early_stopping_min_delta"]
+    )
+    for q in ("q10", "q50", "q90"):
+        assert saved_trees(run_dir / "typed", q) == saved_trees(run_dir / "part_2a", q)
+
+
+def saved_trees(run: Path, quantile: str) -> str:
+    """A saved refit model's trees: its text before the parameters."""
+    return (
+        (run / "model" / f"{quantile}.txt").read_text("utf-8").split("parameters:")[0]
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"learning_rate": 0}, "learning_rate"),
+        ({"learning_rate": 1.5}, "learning_rate"),
+        ({"bagging_fraction": 0}, "bagging_fraction"),
+        ({"bagging_fraction": 0.5}, "bagging_freq"),
+        ({"bagging_freq": 1}, "bagging_fraction"),
+        ({"bagging_fraction": 0.5, "bagging_freq": 0}, "bagging_freq"),
+        ({"lambda_l1": -1}, "lambda_l1"),
+        # set twice: typed and in hyperparameters, by name or alias
+        ({"learning_rate": 0.1}, "learning_rate"),  # write_config's 0.1
+        (
+            {"lambda_l1": 1, "hyperparameters": {"reg_alpha": 1}},
+            "reg_alpha",
+        ),
+        (
+            {"bagging_fraction": 0.5, "bagging_freq": 1,
+             "hyperparameters": {"subsample": 0.5}},
+            "subsample",
+        ),  # fmt: skip
+    ],
+)
+def test_a_bad_typed_setting_is_refused_naming_it(
+    tmp_path: Path, fields: dict, message: str
+) -> None:
+    config = write_config(tmp_path / "bad.yaml", **fields)
+    with pytest.raises(BuildError, match=message):
+        load_model_config(config)
+
+
+@pytest.mark.parametrize("field", ["learning_rate", "lambda_l1"])
+def test_the_typed_settings_are_lightgbm_only(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        ModelConfig(
+            name="b", model="historical_average", seed=0, split="s.yaml",
+            **{field: 0.1},
+        )  # fmt: skip
+
+
+def test_every_committed_config_still_validates() -> None:
+    searches = sorted((CONFIGS / "search").glob("*.yaml"))
+    configs = sorted(set(CONFIGS.rglob("*.yaml")) - set(searches))
+    assert len(configs) > 40
+    # The only configs from after #49: the bases of the searches, their
+    # searched settings (#53) and its reseeded copies (#57).
+    bases = {load_search_settings(path).base_config.resolve() for path in searches}
+    assert bases
+    bases |= {p.resolve() for p in CONFIGS.rglob("lightgbm_part2b_searched*.yaml")}
+    for path in configs:
+        config = load_model_config(path)
+        typed = {"learning_rate": 0.1} if path.resolve() in bases else {}
+        assert config.typed_parameters == typed
+        assert config.stopping_scale == 1
+
+
+def test_part_2a_s_final_config_keeps_its_stopping_with_a_typed_rate() -> None:
+    config = load_model_config(CONFIGS / "ablation" / "lightgbm_part2a_kept_sqrt.yaml")
+    assert config.learning_rate is None  # as committed: in hyperparameters
+    assert config.hyperparameters["learning_rate"] == 0.1
+    hyperparameters = dict(config.hyperparameters)
+    typed = config.model_copy(
+        update={"learning_rate": hyperparameters.pop("learning_rate"),
+                "hyperparameters": hyperparameters}
+    )  # fmt: skip
+    for c in (config, typed):
+        assert (c.scaled_early_stopping_rounds,
+                c.scaled_early_stopping_min_rounds) == (500, 2000)  # fmt: skip
+
+
+def test_stopping_scales_by_0_1_over_the_learning_rate() -> None:
+    def config(**fields) -> ModelConfig:
+        return ModelConfig(
+            name="c", model="lightgbm", features=["hour"], seed=0, split="s.yaml",
+            early_stopping_rounds=500, early_stopping_min_rounds=2000,
+            early_stopping_min_improvement=0.05, **fields,
+        )  # fmt: skip
+
+    def stopping(c: ModelConfig) -> tuple:
+        return (c.scaled_early_stopping_rounds, c.scaled_early_stopping_min_rounds,
+                c.early_stopping_min_improvement)  # fmt: skip
+
+    # spec #40 user story 52: a 4,000-round minimum and a patience of 1,000
+    assert stopping(config(learning_rate=0.05)) == (1000, 4000, 0.05)
+    assert stopping(config(learning_rate=0.1)) == (500, 2000, 0.05)
+    assert stopping(config(learning_rate=0.08)) == (625, 2500, 0.05)
+    # unset, or in hyperparameters as before #49: unscaled
+    assert stopping(config()) == (500, 2000, 0.05)
+    legacy = config(hyperparameters={"learning_rate": 0.05})
+    assert stopping(legacy) == (500, 2000, 0.05)
+
+
+# --- Settings for each quantile model (ADR-0015 amendment 1) ----------------
+
+SHARED = {"hyperparameters": BASE_HYPERPARAMETERS, "learning_rate": 0.1,
+          "bagging_fraction": 0.8, "bagging_freq": 1}  # fmt: skip
+Q90 = {"learning_rate": 0.05, "bagging_fraction": 0.5, "lambda_l1": 3.0,
+       "hyperparameters": {"num_leaves": 3}}  # fmt: skip
+Q90_WHOLE = {"learning_rate": 0.05, "bagging_fraction": 0.5, "bagging_freq": 1,
+             "lambda_l1": 3.0,
+             "hyperparameters": BASE_HYPERPARAMETERS | {"num_leaves": 3}}  # fmt: skip
+
+
+def test_a_quantile_s_settings_train_only_its_model(run_dir: Path) -> None:
+    shared, shared_params = full_run(run_dir, "shared", **SHARED, **STOPPING)
+    whole, whole_params = full_run(run_dir, "whole", **Q90_WHOLE, **STOPPING)
+    _, params = full_run(
+        run_dir, "mixed", quantile_settings={"q90": Q90}, **SHARED, **STOPPING
+    )
+    # q10 and q50 are the shared config's refit models, q90 is that of a config
+    # whose shared settings are q90's, min_data_in_leaf and bagging_freq
+    # included, which the entry leaves to the shared settings.
+    for q, run, its_params in [("q10", "shared", shared_params),
+                               ("q50", "shared", shared_params),
+                               ("q90", "whole", whole_params)]:  # fmt: skip
+        assert saved_trees(run_dir / "mixed", q) == saved_trees(run_dir / run, q)
+        for key in (f"best_iteration_{q}", f"rounds_trained_{q}"):
+            assert params[key] == its_params[key]
+    assert saved_trees(run_dir / "shared", "q90") != saved_trees(
+        run_dir / "whole", "q90"
+    )
+    saved = saved_parameters(run_dir / "mixed" / "model" / "q90.txt")
+    assert (saved["num_leaves"], saved["min_data_in_leaf"]) == ("3", "5")
+    # MLflow has what each model trained with, its scaled stopping included
+    assert params["hp_learning_rate"] == "0.1"
+    logged = {
+        q: [params[f"{name}_{q}"] for name in (
+            "hp_learning_rate", "hp_bagging_fraction", "hp_bagging_freq",
+            "hp_num_leaves", "hp_min_data_in_leaf", "early_stopping_rounds_used",
+            "early_stopping_min_rounds_used")]
+        for q in ("q10", "q50", "q90")
+    }  # fmt: skip
+    assert logged == {
+        "q10": ["0.1", "0.8", "1", "7", "5", "1", "20"],
+        "q50": ["0.1", "0.8", "1", "7", "5", "1", "20"],
+        "q90": ["0.05", "0.5", "1", "3", "5", "2", "40"],
+    }
+    assert params["hp_lambda_l1_q90"] == "3.0"
+    assert "hp_lambda_l1_q10" not in params
+    # and a config without the section logs none of these
+    assert not any(k.endswith(("_used_q50", "leaves_q50")) for k in shared_params)
+
+
+def test_q50_only_and_confirm_use_the_quantile_s_settings(run_dir: Path) -> None:
+    with_confirmation_set(run_dir)
+    entry = {"learning_rate": 0.05, "hyperparameters": {"num_leaves": 3}}
+    whole = {"learning_rate": 0.05,
+             "hyperparameters": BASE_HYPERPARAMETERS | {"num_leaves": 3}}  # fmt: skip
+    shared = {"learning_rate": 0.1, "hyperparameters": BASE_HYPERPARAMETERS}
+    configs = {
+        "mixed": shared | {"quantile_settings": {"q50": entry}},
+        "whole": whole,
+        "shared": shared,
+    }
+    for q50_only in (True, False):
+        q50 = {}
+        for name, fields in configs.items():
+            path = write_config(run_dir / f"{name}.yaml", **fields)
+            out = run_dir / f"{name}_{q50_only}"
+            train(path, run_dir / "examples.parquet", out, run_dir / "mlflow",
+                  q50_only=q50_only, confirm=True)  # fmt: skip
+            curve = pd.read_parquet(out / "validation_curve.parquet")
+            q50[name] = curve.validation_pinball_loss
+        pd.testing.assert_series_equal(q50["mixed"], q50["whole"])
+        assert not q50["mixed"].equals(q50["shared"])
+
+
+@pytest.mark.parametrize(
+    ("section", "message"),
+    [
+        ({"q25": {"learning_rate": 0.1}}, "q25"),
+        ({"q10": {"num_boost_round": 5}}, "num_boost_round"),
+        ({"q10": {"learning_rate": 2}}, "learning_rate"),
+        ({"q90": {"hyperparameters": {"objective": "l2"}}}, "objective"),
+        # checked once combined with the shared settings
+        ({"q90": {"bagging_fraction": 0.5}}, "bagging_freq"),
+        ({"q90": {"learning_rate": 0.05}}, "learning_rate"),  # shared has it
+    ],
+)
+def test_a_bad_quantile_setting_is_refused_naming_it(
+    tmp_path: Path, section: dict, message: str
+) -> None:
+    config = write_config(tmp_path / "bad.yaml", quantile_settings=section)
+    with pytest.raises(BuildError, match=message):
+        load_model_config(config)
+
+
+def test_quantile_settings_are_lightgbm_only() -> None:
+    with pytest.raises(ValidationError, match="quantile_settings"):
+        ModelConfig(
+            name="b", model="historical_average", seed=0, split="s.yaml",
+            quantile_settings={"q10": {"lambda_l1": 1}},
+        )  # fmt: skip
+
+
+# --- Each quantile model's own minimum improvement (spec #40, story 49) -----
+
+
+def test_each_model_can_stop_on_its_own_share_of_the_minimum_improvement(
+    run_dir: Path,
+) -> None:
+    fields = {
+        "num_boost_round": 400,
+        "early_stopping_rounds": 1,
+        "hyperparameters": BASE_HYPERPARAMETERS,
+        "target_transform": "sqrt",
+    }
+    same, same_params = full_run(
+        run_dir, "same", early_stopping_min_improvement=4, **fields
+    )
+    _, params = full_run(
+        run_dir, "shares", early_stopping_min_improvement=4,
+        min_improvement_by_quantile=True, **fields,
+    )  # fmt: skip
+    shared = float(same_params["early_stopping_min_delta"])
+    for q, share in [("q10", 0.43), ("q50", 1), ("q90", 0.58)]:
+        assert float(same_params[f"early_stopping_min_delta_{q}"]) == shared
+        own = float(params[f"early_stopping_min_delta_{q}"])
+        assert np.isclose(own, share * shared)
+    assert float(params["early_stopping_min_delta"]) == shared  # q50's, as before
+    assert params["hp_min_improvement_by_quantile"] == "True"
+    assert "hp_min_improvement_by_quantile" in same_params
+    assert saved_trees(run_dir / "shares", "q50") == saved_trees(
+        run_dir / "same", "q50"
+    )
+    # q10 stops where a config with 0.43 of the minimum improvement stops it
+    _, scaled = full_run(
+        run_dir, "scaled", early_stopping_min_improvement=4 * 0.43, **fields
+    )
+    assert params["best_iteration_q10"] == scaled["best_iteration_q10"]
+    assert params["best_iteration_q10"] != same_params["best_iteration_q10"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"model": "historical_average", "features": [], "hyperparameters": {}}],
+)
+def test_a_minimum_improvement_by_quantile_needs_lightgbm_and_sqrt(
+    tmp_path: Path, fields: dict
+) -> None:
+    config = write_config(
+        tmp_path / "bad.yaml", min_improvement_by_quantile=True, **fields
+    )
+    with pytest.raises(BuildError, match="min_improvement_by_quantile") as error:
+        load_model_config(config)
+    assert "Extra inputs" not in str(error.value)

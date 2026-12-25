@@ -254,6 +254,39 @@ def test_refit_neighbour_may_read_a_validation_intersection_but_no_location_test
     assert feature(made, "n3_test", 2, "S", "refit_street_neighbour_volume") == 40
 
 
+def test_each_row_sees_the_other_legs_neighbours_by_position(made: Path) -> None:
+    # At N2, the S approach's far side is the N leg (fed by N3) and the N
+    # approach's is the S leg (fed by N1); its left leg is W, right leg E.
+    assert feature(made, "n3_free", 2, "S", "far_side_neighbour_volume") == 20
+    assert feature(made, "n3_free", 2, "S", "far_side_neighbour_id") == N3
+    assert feature(made, "n3_free", 2, "N", "far_side_neighbour_volume") == 40
+    km = feature(made, "n3_free", 2, "N", "far_side_neighbour_km")
+    assert 0.21 < km < 0.23
+    assert str(feature(made, "n3_free", 2, "N", "far_side_neighbour_count_date")) == (
+        "2021-05-04"
+    )
+    # Each is the leg's own street_neighbour_*, moved onto this row.
+    assert feature(made, "n3_free", 2, "N", "left_neighbour_volume") == feature(
+        made, "n3_free", 2, "E", "street_neighbour_volume"
+    )
+    assert feature(made, "n3_free", 2, "S", "right_neighbour_volume") == feature(
+        made, "n3_free", 2, "E", "street_neighbour_volume"
+    )
+    # Side St (E) reaches no counted intersection.
+    assert feature(made, "n3_free", 2, "N", "left_neighbour_volume") is None
+
+
+def test_other_legs_neighbours_follow_the_held_out_rules(made: Path) -> None:
+    for run in ("n3_test", "n3_validation", "n3_confirmation"):
+        assert feature(made, run, 2, "S", "far_side_neighbour_volume") is None
+    # The refit's may read validation, never the location test.
+    refit = "refit_far_side_neighbour_volume"
+    assert feature(made, "n3_validation", 2, "S", refit) == 20
+    assert feature(made, "n3_validation", 2, "S", "refit_far_side_neighbour_id") == N3
+    assert feature(made, "n3_test", 2, "S", refit) is None
+    assert feature(made, "n3_test", 2, "N", refit) == 40
+
+
 def test_neighbours_follow_the_street_name(made: Path) -> None:
     # East of N2 is Side St, which reaches no counted intersection.
     assert feature(made, "n3_free", 2, "E", "street_neighbour_volume") is None

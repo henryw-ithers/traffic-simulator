@@ -11,15 +11,30 @@ one on disk. Every check is appended to ``<raw_dir>/<source>/checks.csv``.
 
 OpenStreetMap (ADR-0016) follows the skip-unless-forced rule: Geofabrik's
 Ontario extract. Its January 1 snapshots (amendment 2), from 2014 to this year,
-never change, so each is downloaded once, even with ``force``.
+never change, so each is downloaded once, even with ``force``. So do the
+archived TTC timetables (issue #46, ``ttc_timetables``).
+
+Statistics Canada's census files (issue #45) follow the skip-unless-forced
+rule too. Its servers have refused automated downloads, so a refused file is
+reported with its URL and the path to save it at by hand, and the rest of the
+fetch carries on.
+
+Environment and Climate Change Canada's climate data (#48) is one small CSV per
+station-month or station-year, fetched one at a time with a pause between
+requests. A file is skipped once downloaded after its period ended, unless
+``force`` is set; one downloaded while its period was still running is fetched
+again.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import shutil
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -27,6 +42,9 @@ from datetime import date
 from pathlib import Path
 
 from traffic_sim.raw import (
+    CENSUSES,
+    CLIMATE_RECORDS,
+    CLIMATE_URL,
     FIRST_SNAPSHOT_YEAR,
     GEOFABRIK,
     GEOFABRIK_SNAPSHOT_URL,
@@ -36,29 +54,59 @@ from traffic_sim.raw import (
     SIGNAL_TIMING_CHECKS,
     SNAPSHOTS,
     SOURCES,
+    STATCAN_CENSUS,
     TIMING_ZIP,
+    BuildError,
+    ClimatePeriod,
     Resource,
     Source,
+    climate_periods,
     download_folder,
     downloads,
     snapshot,
 )
+from traffic_sim.ttc_timetables import fetch_archive
 
 CKAN_BASE = "https://ckan0.cf.opendata.inter.prod-toronto.ca"
 
 HttpGet = Callable[[str], bytes]
 HttpDownload = Callable[[str, Path], None]
 
+RESUMES = 10
+"""How often ``http_get`` picks up a download the server cut short."""
+
+PAUSE_SECONDS = 1.0
+"""The pause between climate requests, to download politely (tests set 0)."""
+
 
 def http_get(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=300) as response:
-        return response.read()
+    """The whole body, resumed where the server cut it short: the City's does
+    so on the largest midblock file (#56)."""
+    body = b""
+    for _ in range(RESUMES):
+        # The climate site answers Python's default User-Agent with a web page.
+        headers = {"User-Agent": "traffic-sim"}
+        if body:
+            headers["Range"] = f"bytes={len(body)}-"
+        request = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(request, timeout=300) as response:
+            if response.status != 206:  # the whole file, not the rest of it
+                body = b""
+            try:
+                return body + response.read()
+            except http.client.IncompleteRead as cut:
+                body += cut.partial
+    raise BuildError(f"{url} was cut short {RESUMES} times, at {len(body):,} bytes")
 
 
 def http_download(url: str, dest: Path) -> None:
-    """Stream ``url`` to ``dest``; the extract is too big to hold in memory."""
+    """Stream ``url`` to ``dest``; the extract is too big to hold in memory.
+    Raises BuildError if the server sends less than it announced."""
     with urllib.request.urlopen(url, timeout=300) as response, dest.open("wb") as out:
+        size = response.headers["Content-Length"]
         shutil.copyfileobj(response, out, length=1 << 20)
+        if size is not None and out.tell() != int(size):
+            raise BuildError(f"{url} was cut short: {out.tell():,} of {size} bytes")
 
 
 def resource_url(resource: Resource, get: HttpGet) -> str:
@@ -76,7 +124,8 @@ def discovered_resources(source: Source, get: HttpGet) -> tuple[Resource, ...]:
     query = urllib.parse.urlencode({"id": source.name})
     body = get(f"{CKAN_BASE}/api/3/action/package_show?{query}")
     return tuple(
-        Resource(item["name"], item["id"])
+        # Some CSVs' resource names lack the extension (the midblock counts').
+        Resource(item["name"].removesuffix(".csv") + ".csv", item["id"])
         for item in json.loads(body)["result"]["resources"]
         if item["format"].upper() == "CSV"
         and re.fullmatch(source.resource_pattern, item["name"])
@@ -173,6 +222,79 @@ def fetch_snapshots(raw_dir: Path, today: date, download: HttpDownload) -> None:
         print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
 
 
+def fetch_census(
+    raw_dir: Path, today: date, force: bool, download: HttpDownload
+) -> list[tuple[str, Path]]:
+    """Download each census's two files, skipping those already downloaded
+    unless ``force``. Statistics Canada may refuse automated downloads: a
+    refused file is reported, not raised, and returned as ``(url, dest)``."""
+    refused = []
+    for census in CENSUSES:
+        for resource, url in (
+            (census.attributes, census.attributes_url),
+            (census.boundaries, census.boundaries_url),
+        ):
+            existing = downloads(raw_dir, STATCAN_CENSUS, resource)
+            if existing and not force:
+                print(f"exists, skipping (use --force to refetch): {existing[-1].path}")
+                continue
+            dest = download_folder(raw_dir, STATCAN_CENSUS, today) / resource.filename
+            partial = dest.with_name(dest.name + ".partial")
+            print(f"fetching {url} ...")
+            try:
+                partial.parent.mkdir(parents=True, exist_ok=True)
+                download(url, partial)
+            except urllib.error.URLError as error:  # HTTPError included
+                partial.unlink(missing_ok=True)
+                if not any(partial.parent.iterdir()):
+                    partial.parent.rmdir()
+                print(f"refused: {url} ({error})")
+                refused.append((url, dest))
+                continue
+            partial.replace(dest)
+            print(f"wrote {dest} ({dest.stat().st_size:,} bytes)")
+    if refused:
+        print(
+            "Statistics Canada refused automated downloads. Please download by "
+            "hand: open each URL in a browser and save the file, unchanged, at "
+            "the path shown (the folder name is the download date):"
+        )
+        for url, dest in refused:
+            print(f"  {url}\n    -> {dest}")
+    return refused
+
+
+def climate_url(period: ClimatePeriod) -> str:
+    """The bulk CSV of one station-month (``timeframe`` 1, hourly) or
+    station-year (2, daily)."""
+    query = {
+        "format": "csv",
+        "stationID": period.record.station_id,
+        "Year": period.year,
+        "Month": period.month or 1,
+        "Day": 1,
+        "timeframe": 1 if period.month else 2,
+    }
+    return f"{CLIMATE_URL}?{urllib.parse.urlencode(query)}"
+
+
+def fetch_climate(raw_dir: Path, today: date, force: bool, get: HttpGet) -> None:
+    for record in CLIMATE_RECORDS:
+        for period in climate_periods(record, today):
+            found = downloads(raw_dir, record.source, period.resource)
+            if not force and any(f.download_date > period.last_day for f in found):
+                continue
+            url = climate_url(period)
+            print(f"fetching {url} ...")
+            dest = download_folder(raw_dir, record.source, today)
+            payload = get(url)
+            # The site can answer 200 with its HTML page instead of the CSV.
+            if not payload.removeprefix(b"\xef\xbb\xbf").startswith(b'"Longitude (x)"'):
+                raise BuildError(f"{url} returned {payload[:40]!r}, not a climate CSV")
+            write_whole(dest / period.resource.filename, payload)
+            time.sleep(PAUSE_SECONDS)
+
+
 def fetch(
     raw_dir: Path,
     force: bool = False,
@@ -189,3 +311,6 @@ def fetch(
     archive_signal_timing(raw_dir, today, get)
     fetch_extract(raw_dir, today, force, download)
     fetch_snapshots(raw_dir, today, download)
+    fetch_archive(raw_dir, today, download)
+    fetch_census(raw_dir, today, force, download)
+    fetch_climate(raw_dir, today, force, get)
